@@ -294,7 +294,7 @@ DisplayConnectivityState InventatoryScanApp::connectivityState() const {
     return DisplayConnectivityState::Offline;
   }
   if (!pcOnline_) return DisplayConnectivityState::PcSearching;
-  if (!outbox_.empty() || pendingResultAck_.length() > 0 || activeLookupId_.length() > 0 ||
+  if (!outbox_.empty() || outbox_.desktopPending() || pendingResultAck_.length() > 0 || activeLookupId_.length() > 0 ||
       pendingQuickLabelPrintId_.length() > 0) {
     return DisplayConnectivityState::Syncing;
   }
@@ -310,7 +310,8 @@ bool InventatoryScanApp::scannerFaulted() const {
 void InventatoryScanApp::updateConnectivityDisplay() {
   display_.setQueueUnreadable(outbox_.unreadable());
   const bool wifiOnline = WiFi.isConnected();
-  display_.setConnectivity(connectivityState(), outbox_.size());
+  if (!wifiOnline || !pcOnline_) localModeSequenceEnd_ = outbox_.nextSequence();
+  display_.setConnectivity(connectivityState(), outbox_.size(), outbox_.desktopPending());
   if (state_ == State::AwaitQuantity && activeLookupId_.length() > 0) {
     display_.updateQuantityLookup(wifiOnline ? String("Checking inventory") : String("Waiting for PC"),
                                   wifiOnline ? QuantityLookupState::Pending

@@ -16,6 +16,10 @@ namespace {
 
 constexpr char kHeaderKey[] = "hdr";
 constexpr char kLegacyStateKey[] = "state";
+constexpr char kDeviceIdKey[] = "device";
+
+// Tries before a failed NVS read is believed.
+constexpr uint8_t kReadAttempts = 3;
 
 constexpr std::size_t kLegacyCodeLen = 96;
 constexpr std::size_t kLegacyV4CodeLen = 65;
@@ -35,7 +39,7 @@ struct LegacyState {
   uint16_t head = 0;
   uint16_t reserved = 0;
   uint32_t nextSequence = 1;
-  LegacyRecord records[OutboxStore::kCapacity]{};
+  LegacyRecord records[OutboxStore::kOldCapacity]{};
 };
 
 // Version 4 kept the whole queue in one 4112-byte blob.
@@ -57,7 +61,7 @@ struct LegacyStateV4 {
   uint16_t head = 0;
   uint16_t reserved = 0;
   uint32_t nextSequence = 1;
-  LegacyRecordV4 records[OutboxStore::kCapacity]{};
+  LegacyRecordV4 records[OutboxStore::kOldCapacity]{};
 };
 
 // Version 2 and 4 layouts keep the shared header fields at the same offsets, so their count and
@@ -86,6 +90,7 @@ bool OutboxStore::begin(const char* namespaceName, const char* deviceId, uint32_
   namespaceName_ = namespaceName == nullptr ? String() : String(namespaceName);
   deviceId_ = deviceId == nullptr ? String() : String(deviceId);
   freshSequenceStart_ = freshSequenceStart == 0 ? 1U : freshSequenceStart;
+  deviceIdSettled_ = false;
   storageReady_ = false;
   loaded_ = false;
   return ensureStorage();
@@ -96,12 +101,19 @@ bool OutboxStore::ensureStorage() {
   // refuse scans for the rest of the session.
   if (storageReady_) return true;
   if (namespaceName_.length() == 0 || namespaceName_.length() > kMaxNamespaceLength) return false;
-  storageReady_ = prefs_.begin(namespaceName_.c_str(), false);
+  // Both must open: a queue in the old place that cannot be read must not look like an empty one.
+  storageReady_ = prefs_.begin(namespaceName_.c_str(), false, kOutboxPartition) &&
+                  oldPrefs_.begin(namespaceName_.c_str(), false);
+  if (!storageReady_) {
+    prefs_.end();
+    oldPrefs_.end();
+  }
   return storageReady_;
 }
 
 void OutboxStore::end() {
   prefs_.end();
+  oldPrefs_.end();
   storageReady_ = false;
   loaded_ = false;
 }
@@ -144,18 +156,40 @@ DeviceEventRecord OutboxStore::fromRecord(const Record& record) const {
   return event;
 }
 
+bool OutboxStore::acceptPrefix(std::size_t accepted, uint16_t desktopPending) {
+  // An unreadable queue sends nothing, so an answer that takes no scan is still a good answer.
+  if (!accepted && (!loaded_ || desktopPending == desktopPending_)) return true;
+  if (!loaded_ || accepted > count_) return false;
+  // A single durable header transfers ownership. A power cut cannot count a
+  // submitted scan both in the local queue and on the desktop.
+  auto next = makeOutboxQueueState(head_, count_, tail_, nextSequence_);
+  for (std::size_t n = 0; n < accepted; ++n) {
+    if (!prepareOutboxPop(next, kCapacity, next)) return false;
+  }
+  const auto previous = desktopPending_;
+  desktopPending_ = desktopPending;
+  if (!writeHeader(next, generation_)) {
+    desktopPending_ = previous;
+    return false;
+  }
+  const auto oldHead = head_;
+  head_ = next.head;
+  count_ = next.count;
+  tail_ = next.tail;
+  for (std::size_t n = 0; n < accepted; ++n) eraseSlot(generation_, (oldHead + n) % kCapacity);
+  return true;
+}
+
 bool OutboxStore::writeHeader(const OutboxQueueState& state, uint8_t generation) {
   Header header;
   header.magic = kMagic;
   header.version = generation == 0 ? kVersion : kVersionAltSlots;
   header.count = static_cast<uint16_t>(state.count);
   header.head = static_cast<uint16_t>(state.head);
+  header.desktopPending = desktopPending_;
   header.nextSequence = state.nextSequence;
+  header.takenOverEnd = takenOverEnd_;
   return prefs_.putBytes(kHeaderKey, &header, sizeof(header)) == sizeof(header);
-}
-
-bool OutboxStore::writeSlot(std::size_t slot) {
-  return writeSlot(generation_, slot, records_[slot]);
 }
 
 bool OutboxStore::writeSlot(uint8_t generation, std::size_t slot, const Record& record) {
@@ -164,11 +198,11 @@ bool OutboxStore::writeSlot(uint8_t generation, std::size_t slot, const Record& 
   return prefs_.putBytes(key, &record, sizeof(Record)) == sizeof(Record);
 }
 
-bool OutboxStore::readSlot(std::size_t slot) {
+bool OutboxStore::readRecord(Preferences& prefs, uint8_t generation, std::size_t slot, Record& record) {
   char key[8];
-  slotKey(generation_, slot, key);
-  if (prefs_.getBytesLength(key) != sizeof(Record)) return false;
-  return prefs_.getBytes(key, &records_[slot], sizeof(Record)) == sizeof(Record);
+  slotKey(generation, slot, key);
+  return prefs.getBytesLength(key) == sizeof(Record) &&
+         prefs.getBytes(key, &record, sizeof(Record)) == sizeof(Record);
 }
 
 void OutboxStore::eraseSlot(uint8_t generation, std::size_t slot) {
@@ -177,50 +211,128 @@ void OutboxStore::eraseSlot(uint8_t generation, std::size_t slot) {
   if (prefs_.isKey(key)) prefs_.remove(key);
 }
 
-OutboxStore::HeaderState OutboxStore::readHeader(Header& header) {
-  if (!prefs_.isKey(kHeaderKey)) return HeaderState::Absent;
-  header = Header{};
-  if (prefs_.getBytesLength(kHeaderKey) != sizeof(Header) ||
-      prefs_.getBytes(kHeaderKey, &header, sizeof(header)) != sizeof(header) || header.magic != kMagic) {
+// isKey() also returns false after a read error, and a header taken for missing is written over. So a
+// key counts as missing only when several lookups agree.
+bool OutboxStore::isStored(Preferences& prefs, const char* key) {
+  for (uint8_t attempt = 0; attempt < kReadAttempts; ++attempt) {
+    if (prefs.isKey(key)) return true;
+  }
+  return false;
+}
+
+OutboxStore::HeaderState OutboxStore::readHeader(StoredQueue& stored) {
+  auto& prefs = *stored.prefs;
+  auto& header = stored.header;
+  if (!isStored(prefs, kHeaderKey)) return HeaderState::Absent;
+  if (prefs.getBytesLength(kHeaderKey) != stored.headerBytes ||
+      prefs.getBytes(kHeaderKey, &header, stored.headerBytes) != stored.headerBytes || header.magic != kMagic) {
     return HeaderState::Invalid;
   }
   // Version 5 uses "e<n>" slots, version 6 "f<n>" slots. Any other version is another layout.
   if (header.version != kVersion && header.version != kVersionAltSlots) return HeaderState::OtherVersion;
-  if (!outboxHeaderFieldsValid(header.head, header.count, header.nextSequence, kCapacity)) {
+  if (!outboxHeaderFieldsValid(header.head, header.count, header.nextSequence, stored.capacity)) {
     return HeaderState::Invalid;
   }
   return HeaderState::Valid;
 }
 
-// Replaces an empty header of another layout. The event sequence carries over, so no id is reused.
-bool OutboxStore::adoptEmptyOtherVersionHeader(uint32_t nextSequence) {
-  if (!writeHeader(makeOutboxQueueState(0, 0, 0, nextSequence), 0)) return false;
-  head_ = 0;
-  count_ = 0;
-  tail_ = 0;
-  generation_ = 0;
-  nextSequence_ = nextSequence;
-  unreadable_ = false;
-  incompatible_ = false;
+OutboxStore::StoredQueue OutboxStore::newQueue() {
+  StoredQueue stored;
+  stored.prefs = &prefs_;
+  stored.capacity = kCapacity;
+  stored.headerBytes = sizeof(Header);
+  stored.state = readHeader(stored);
+  return stored;
+}
+
+OutboxStore::StoredQueue OutboxStore::oldQueue() {
+  StoredQueue stored;
+  stored.prefs = &oldPrefs_;
+  stored.capacity = kOldCapacity;
+  stored.headerBytes = kOldHeaderBytes;
+  stored.state = readHeader(stored);
+  return stored;
+}
+
+// The new place wins as soon as it has a header. Until then the old place holds the queue.
+OutboxStore::StoredQueue OutboxStore::findStoredQueue() {
+  const auto stored = newQueue();
+  return stored.state == HeaderState::Absent ? oldQueue() : stored;
+}
+
+bool OutboxStore::everyRecordReadable(const StoredQueue& stored) const {
+  Record record;
+  for (std::size_t offset = 0; offset < stored.header.count; ++offset) {
+    const auto slot = (stored.header.head + offset) % stored.capacity;
+    if (!readRecord(*stored.prefs, generationOf(stored.header.version), slot, record)) return false;
+  }
   return true;
 }
 
-bool OutboxStore::loadQueue(const Header& header) {
-  generation_ = generationOf(header.version);
-  count_ = header.count;
-  head_ = header.head;
-  tail_ = (head_ + count_) % kCapacity;
-  nextSequence_ = header.nextSequence;
-  for (std::size_t offset = 0; offset < count_; ++offset) {
-    if (!readSlot((head_ + offset) % kCapacity)) {
-      // A queued event lost its record; treat the whole queue as unreadable
-      // rather than syncing an event with blank fields. Keep the NVS contents
-      // intact so a transient read failure can be retried on the next boot.
-      unreadable_ = true;
+void OutboxStore::useQueue(const OutboxQueueState& state, uint8_t generation) {
+  head_ = state.head;
+  count_ = state.count;
+  tail_ = state.tail;
+  nextSequence_ = state.nextSequence;
+  generation_ = generation;
+}
+
+// Commits records already written to slots 0 to count - 1. Until this header is stored, the queue
+// they were copied from stays the valid one.
+bool OutboxStore::commitNewQueue(std::size_t count, uint32_t nextSequence, uint8_t generation) {
+  const auto state = makeOutboxQueueState(0, count, count % kCapacity, nextSequence);
+  if (!writeHeader(state, generation)) return false;
+  useQueue(state, generation);
+  return true;
+}
+
+void OutboxStore::eraseOldQueue() {
+  if (!loaded_) return;
+  const auto old = oldQueue();
+  if (old.state == HeaderState::Valid && (old.header.count == 0 || old.header.nextSequence == takenOverEnd_)) {
+    oldPrefs_.clear();
+  } else if (old.state == HeaderState::Absent && oldPrefs_.isKey(kLegacyStateKey)) {
+    oldPrefs_.remove(kLegacyStateKey);
+  }
+}
+
+// The scans keep the id they were queued under. See settleDeviceId().
+bool OutboxStore::copyOldDeviceId() {
+  const auto queuedUnder = isStored(oldPrefs_, kDeviceIdKey) ? oldPrefs_.getString(kDeviceIdKey, "") : String();
+  return queuedUnder.length() == 0 || prefs_.putString(kDeviceIdKey, queuedUnder) == queuedUnder.length();
+}
+
+// Adds the scans of the old place behind the ones here. The header write is the single commit, and it also
+// records which queue was taken over. The event ids stay, so the desktop knows a scan it already has.
+bool OutboxStore::takeOverOldQueue(const StoredQueue& old) {
+  if (old.header.count > kCapacity - count_) return false;
+  Record record;
+  for (std::size_t offset = 0; offset < old.header.count; ++offset) {
+    const auto slot = (old.header.head + offset) % old.capacity;
+    if (!readRecord(*old.prefs, generationOf(old.header.version), slot, record) ||
+        !writeSlot(generation_, (tail_ + offset) % kCapacity, record)) {
       return false;
     }
   }
+  const auto next = makeOutboxQueueState(head_, count_ + old.header.count, (tail_ + old.header.count) % kCapacity,
+                                         nextSequence_);
+  const auto previous = takenOverEnd_;
+  takenOverEnd_ = old.header.nextSequence;
+  if (!writeHeader(next, generation_)) {
+    takenOverEnd_ = previous;
+    return false;
+  }
+  useQueue(next, generation_);
   return true;
+}
+
+// Runs after the queue here is loaded. The old place then holds nothing, a queue already taken over, or one
+// that older firmware went on with after a rollback. What cannot be taken over now stays there.
+void OutboxStore::takeOverNewerOldQueue() {
+  const auto old = oldQueue();
+  if (old.state == HeaderState::Valid && old.header.count > 0 && old.header.nextSequence != takenOverEnd_) {
+    takeOverOldQueue(old);
+  }
 }
 
 // A failed header write keeps the old sequence; the next boot tries again.
@@ -233,31 +345,8 @@ void OutboxStore::raiseLowSequenceOfEmptyQueue() {
   }
 }
 
-bool OutboxStore::persistQueue() {
-  for (std::size_t offset = 0; offset < count_; ++offset) {
-    if (!writeSlot((head_ + offset) % kCapacity)) return false;
-  }
-  return writeHeader(makeOutboxQueueState(head_, count_, tail_, nextSequence_), generation_);
-}
-
-bool OutboxStore::adoptMigratedRecords(std::size_t count, uint32_t nextSequence) {
-  count_ = count;
-  head_ = 0;
-  tail_ = count_ % kCapacity;
-  nextSequence_ = nextSequence == 0 ? 1U : nextSequence;
-  generation_ = 0;
-  if (persistQueue()) {
-    // Drop the old blob only once the new layout is durable.
-    prefs_.remove(kLegacyStateKey);
-    return true;
-  }
-  // Keep the legacy blob in place so a failed migration can be retried on the next boot.
-  clear();
-  return false;
-}
-
 OutboxStore::MigrationResult OutboxStore::migrateLegacyState() {
-  const auto storedLength = prefs_.getBytesLength(kLegacyStateKey);
+  const auto storedLength = oldPrefs_.getBytesLength(kLegacyStateKey);
   if (storedLength != sizeof(LegacyState) && storedLength != sizeof(LegacyStateV4)) {
     return MigrationResult::NotRecognized;
   }
@@ -265,19 +354,17 @@ OutboxStore::MigrationResult OutboxStore::migrateLegacyState() {
   // The version 4 blob is 4 KiB, so it is read from the heap, not the task stack.
   const auto buffer = static_cast<uint8_t*>(malloc(storedLength));
   if (buffer == nullptr) return MigrationResult::WriteFailed;
-  const bool read = prefs_.getBytes(kLegacyStateKey, buffer, storedLength) == storedLength;
+  const bool read = oldPrefs_.getBytes(kLegacyStateKey, buffer, storedLength) == storedLength;
 
   auto outcome = MigrationResult::NotRecognized;
   if (read && storedLength == sizeof(LegacyStateV4)) {
     const auto* legacy = reinterpret_cast<const LegacyStateV4*>(buffer);
     if (legacy->magic == kMagic && legacy->version == 4 &&
-        outboxHeaderFieldsValid(legacy->head, legacy->count, legacy->nextSequence, kCapacity)) {
-      resetRecords();
-      const auto count = std::min<std::size_t>(legacy->count, kCapacity);
-      const auto legacyHead = std::min<std::size_t>(legacy->head, kCapacity - 1U);
-      for (std::size_t offset = 0; offset < count; ++offset) {
-        const auto& source = legacy->records[(legacyHead + offset) % kCapacity];
-        auto& record = records_[offset];
+        outboxHeaderFieldsValid(legacy->head, legacy->count, legacy->nextSequence, kOldCapacity)) {
+      bool stored = true;
+      for (std::size_t offset = 0; stored && offset < legacy->count; ++offset) {
+        const auto& source = legacy->records[(legacy->head + offset) % kOldCapacity];
+        Record record;
         record.sequence = source.sequence;
         record.value = source.value;
         record.kind = source.kind;
@@ -288,27 +375,27 @@ OutboxStore::MigrationResult OutboxStore::migrateLegacyState() {
                    boundedString(source.manufacturerPartNumber, sizeof(source.manufacturerPartNumber)));
         copyString(record.encodedPartName, sizeof(record.encodedPartName),
                    boundedString(source.encodedPartName, sizeof(source.encodedPartName)));
+        stored = writeSlot(0, offset, record);
       }
-      outcome = adoptMigratedRecords(count, legacy->nextSequence) ? MigrationResult::Migrated
-                                                                 : MigrationResult::WriteFailed;
+      outcome = stored && commitNewQueue(legacy->count, legacy->nextSequence, 0) ? MigrationResult::Migrated
+                                                                                : MigrationResult::WriteFailed;
     }
   } else if (read) {
     const auto* legacy = reinterpret_cast<const LegacyState*>(buffer);
     if (legacy->magic == kMagic && legacy->version == 2 &&
-        outboxHeaderFieldsValid(legacy->head, legacy->count, legacy->nextSequence, kCapacity)) {
-      resetRecords();
-      const auto count = std::min<std::size_t>(legacy->count, kCapacity);
-      const auto legacyHead = std::min<std::size_t>(legacy->head, kCapacity - 1U);
-      for (std::size_t offset = 0; offset < count; ++offset) {
-        const auto& source = legacy->records[(legacyHead + offset) % kCapacity];
-        auto& record = records_[offset];
+        outboxHeaderFieldsValid(legacy->head, legacy->count, legacy->nextSequence, kOldCapacity)) {
+      bool stored = true;
+      for (std::size_t offset = 0; stored && offset < legacy->count; ++offset) {
+        const auto& source = legacy->records[(legacy->head + offset) % kOldCapacity];
+        Record record;
         record.sequence = source.sequence;
         record.value = source.delta;
         record.kind = static_cast<uint8_t>(DeviceEventKind::InventoryAdjust);
         copyString(record.code, sizeof(record.code), boundedString(source.code, sizeof(source.code)));
+        stored = writeSlot(0, offset, record);
       }
-      outcome = adoptMigratedRecords(count, legacy->nextSequence) ? MigrationResult::Migrated
-                                                                 : MigrationResult::WriteFailed;
+      outcome = stored && commitNewQueue(legacy->count, legacy->nextSequence, 0) ? MigrationResult::Migrated
+                                                                                : MigrationResult::WriteFailed;
     }
   }
 
@@ -317,6 +404,26 @@ OutboxStore::MigrationResult OutboxStore::migrateLegacyState() {
 }
 
 bool OutboxStore::load() {
+  if (!loadStoredQueue()) return false;
+  settleDeviceId();
+  return true;
+}
+
+// Event ids are built from the device id, so a new id applies only once the queue is empty.
+bool OutboxStore::settleDeviceId() {
+  if (deviceIdSettled_ || deviceId_.length() == 0) return true;
+  const auto stored = isStored(prefs_, kDeviceIdKey) ? prefs_.getString(kDeviceIdKey, "") : String();
+  if (count_ > 0 && stored.length() > 0) {
+    deviceId_ = stored;
+    deviceIdSettled_ = true;
+  } else {
+    // A queue from firmware that did not store the id was made under the one it was built with.
+    deviceIdSettled_ = stored == deviceId_ || prefs_.putString(kDeviceIdKey, deviceId_) == deviceId_.length();
+  }
+  return deviceIdSettled_;
+}
+
+bool OutboxStore::loadStoredQueue() {
   loaded_ = false;
   unreadable_ = false;
   incompatible_ = false;
@@ -325,26 +432,50 @@ bool OutboxStore::load() {
     return false;
   }
 
-  Header header{};
-  const auto state = readHeader(header);
-  if (state == HeaderState::Valid) {
-    if (loadQueue(header)) {
-      raiseLowSequenceOfEmptyQueue();
-      loaded_ = true;
-      return true;
+  const auto stored = findStoredQueue();
+  const auto& header = stored.header;
+  if (stored.state == HeaderState::Valid) {
+    if (!everyRecordReadable(stored)) {
+      // A queued event lost its record; treat the whole queue as unreadable rather than syncing an
+      // event with blank fields. Keep the NVS contents, so a transient read failure can be retried
+      // on the next boot.
+      clear();
+      unreadable_ = true;
+      return false;
     }
     clear();
-    return false;
-  }
-
-  if (state == HeaderState::OtherVersion && header.count == 0 && header.nextSequence != 0 &&
-      adoptEmptyOtherVersionHeader(header.nextSequence)) {
-    // An empty queue left by an update from another layout. Nothing is lost; the sequence carries on.
+    desktopPending_ = header.desktopPending;
+    if (isOld(stored)) {
+      nextSequence_ = header.nextSequence + kTakeOverSequenceGap;
+      if (!copyOldDeviceId() || !takeOverOldQueue(stored)) {
+        // The old queue is untouched and still the valid one. The next load tries again.
+        clear();
+        return false;
+      }
+    } else {
+      takenOverEnd_ = header.takenOverEnd;
+      useQueue(makeOutboxQueueState(header.head, header.count, (header.head + header.count) % kCapacity,
+                                    header.nextSequence),
+               generationOf(header.version));
+      takeOverNewerOldQueue();
+    }
+    raiseLowSequenceOfEmptyQueue();
     loaded_ = true;
     return true;
   }
 
-  if (state == HeaderState::Invalid || state == HeaderState::OtherVersion) {
+  if (stored.state == HeaderState::OtherVersion && header.count == 0 && header.nextSequence != 0) {
+    // An empty queue left by an update from another layout. Nothing is lost; the sequence carries on,
+    // so no id is reused.
+    clear();
+    if (commitNewQueue(0, header.nextSequence + (isOld(stored) ? kTakeOverSequenceGap : 0U), 0)) {
+      if (!isOld(stored)) takeOverNewerOldQueue();
+      loaded_ = true;
+      return true;
+    }
+  }
+
+  if (stored.state != HeaderState::Absent) {
     // Unreadable header: scans from another layout (e.g. after an OTA rollback), damage, out-of-range
     // fields, or an empty header that could not be replaced. Leave the bytes for an operator repair.
     // Migration never runs here, so an older blob cannot overwrite a live queue.
@@ -354,9 +485,10 @@ bool OutboxStore::load() {
     return false;
   }
 
-  // No current header: migrate an older layout. An unrecognised blob is kept and reported,
+  // No header in either place: migrate an older layout. An unrecognised blob is kept and reported,
   // as it may hold the only copy of the queue.
-  if (prefs_.isKey(kLegacyStateKey)) {
+  clear();
+  if (isStored(oldPrefs_, kLegacyStateKey)) {
     const auto migration = migrateLegacyState();
     if (migration == MigrationResult::Migrated) {
       loaded_ = true;
@@ -370,9 +502,7 @@ bool OutboxStore::load() {
   }
 
   // Nothing stored: a new or erased outbox. The sequence starts at a random point so ids do not repeat.
-  clear();
-  nextSequence_ = freshSequenceStart_;
-  if (!writeHeader(makeOutboxQueueState(head_, count_, tail_, nextSequence_), generation_)) return false;
+  if (!commitNewQueue(0, freshSequenceStart_, 0)) return false;
   loaded_ = true;
   return true;
 }
@@ -386,6 +516,8 @@ OutboxStore::EnqueueResult OutboxStore::enqueue(DeviceEventKind kind, const Stri
   if (!ensureStorage()) return EnqueueResult::StorageFailed;
   if (!loaded_ && !load()) return EnqueueResult::StorageFailed;
   if (full()) return EnqueueResult::QueueFull;
+  // A scan stored under an id the next boot does not know would change its event id there.
+  if (!settleDeviceId()) return EnqueueResult::StorageFailed;
 
   const auto current = makeOutboxQueueState(head_, count_, tail_, nextSequence_);
   OutboxQueueState next;
@@ -405,76 +537,59 @@ OutboxStore::EnqueueResult OutboxStore::enqueue(DeviceEventKind kind, const Stri
     return EnqueueResult::StorageFailed;
   }
 
-  records_[slot] = record;
-  head_ = next.head;
-  count_ = next.count;
-  tail_ = next.tail;
-  nextSequence_ = next.nextSequence;
+  useQueue(next, generation_);
   if (created != nullptr) *created = fromRecord(record);
   return EnqueueResult::Queued;
 }
 
 bool OutboxStore::peek(std::size_t offset, DeviceEventRecord& event) const {
-  if (!loaded_ || offset >= count_) return false;
-  event = fromRecord(records_[(head_ + offset) % kCapacity]);
+  Record record;
+  if (!loaded_ || offset >= count_ ||
+      !readRecord(prefs_, generation_, (head_ + offset) % kCapacity, record)) {
+    return false;
+  }
+  event = fromRecord(record);
   return true;
 }
 
 bool OutboxStore::pop(DeviceEventRecord* event) {
   if (!loaded_ || empty()) return false;
-  const auto slot = head_;
-  const auto current = makeOutboxQueueState(head_, count_, tail_, nextSequence_);
-  OutboxQueueState next;
-  if (!prepareOutboxPop(current, kCapacity, next)) return false;
-
-  // Commit the header before changing RAM or erasing the payload; on failure the event stays queued.
-  if (!writeHeader(next, generation_)) return false;
-
-  if (event != nullptr) *event = fromRecord(records_[slot]);
-  head_ = next.head;
-  count_ = next.count;
-  tail_ = next.tail;
-  nextSequence_ = next.nextSequence;
-  // A power cut after the commit can leave this payload, now unreferenced, to reclaim later.
-  eraseSlot(generation_, slot);
-  return true;
+  if (event != nullptr && !peek(0, *event)) return false;
+  return acceptPrefix(1, desktopPending_);
 }
 
 void OutboxStore::clear() {
-  resetRecords();
+  desktopPending_ = 0;
   count_ = head_ = tail_ = 0;
   nextSequence_ = 1;
   generation_ = 0;
+  takenOverEnd_ = 0;
 }
 
-void OutboxStore::resetRecords() {
-  // Assign a default Record: memset gives the same bytes, but -Wclass-memaccess rejects it for types
-  // with default member initialisers.
-  for (auto& record : records_) record = Record();
-}
-
-OutboxStore::RepairResult OutboxStore::discardUnreadableQueue(std::size_t& dropped) {
+OutboxStore::RepairResult OutboxStore::discardUnreadableQueue(bool oldIsLost, std::size_t& dropped) {
   dropped = 0;
   for (uint8_t generation = 0; generation < 2; ++generation) {
     for (std::size_t slot = 0; slot < kCapacity; ++slot) {
       char key[8];
       slotKey(generation, slot, key);
-      if (prefs_.isKey(key)) ++dropped;
+      if (prefs_.isKey(key) || (oldIsLost && oldPrefs_.isKey(key))) ++dropped;
     }
   }
 
   // Write the empty header first: a power cut leaves the old unreadable bytes (repairable again) or
   // an empty queue. Orphaned slots and any legacy blob are erased after that commit. The sequence
   // restarts at this boot's random point, so discarded ids are not reused in practice.
-  if (!writeHeader(makeOutboxQueueState(0, 0, 0, freshSequenceStart_), 0)) return RepairResult::StorageFailed;
+  if (!commitNewQueue(0, freshSequenceStart_, 0)) return RepairResult::StorageFailed;
   for (std::size_t slot = 0; slot < kCapacity; ++slot) {
     eraseSlot(0, slot);
     eraseSlot(1, slot);
   }
-  if (prefs_.isKey(kLegacyStateKey)) prefs_.remove(kLegacyStateKey);
-
-  clear();
-  nextSequence_ = freshSequenceStart_;
+  // Scans of older firmware are not part of what the operator gave up here.
+  if (oldIsLost) {
+    oldPrefs_.clear();
+  } else {
+    takeOverNewerOldQueue();
+  }
   loaded_ = true;
   unreadable_ = false;
   incompatible_ = false;
@@ -482,12 +597,10 @@ OutboxStore::RepairResult OutboxStore::discardUnreadableQueue(std::size_t& dropp
 }
 
 // Reads one record for repair, retrying a transient NVS failure before the record counts as lost.
-bool OutboxStore::readRecordForRepair(const char* key, Record& record) {
-  constexpr uint8_t kReadAttempts = 3;
+bool OutboxStore::readRecordForRepair(const StoredQueue& stored, std::size_t offset, Record& record) {
+  const auto slot = (stored.header.head + offset) % stored.capacity;
   for (uint8_t attempt = 0; attempt < kReadAttempts; ++attempt) {
-    if (prefs_.getBytesLength(key) == sizeof(Record) && prefs_.getBytes(key, &record, sizeof(Record)) == sizeof(Record)) {
-      return true;
-    }
+    if (readRecord(*stored.prefs, generationOf(stored.header.version), slot, record)) return true;
   }
   return false;
 }
@@ -497,54 +610,39 @@ OutboxStore::RepairResult OutboxStore::repair(std::size_t& salvaged, std::size_t
   dropped = 0;
   if (!storageReady_ || !unreadable_) return RepairResult::NothingToRepair;
 
-  Header header{};
-  if (readHeader(header) != HeaderState::Valid) {
+  const auto stored = findStoredQueue();
+  if (stored.state != HeaderState::Valid) {
     // An unreadable header cannot locate the records, so the whole queue is discarded.
     // Runs only after the operator confirms the repair.
-    return discardUnreadableQueue(dropped);
+    return discardUnreadableQueue(isOld(stored), dropped);
   }
 
-  const std::size_t count = header.count;
-  const std::size_t head = header.head;
-  const uint8_t oldGeneration = generationOf(header.version);
-  const uint8_t newGeneration = static_cast<uint8_t>(oldGeneration ^ 1U);
+  if (load()) return RepairResult::NothingToRepair;  // The read failure was a passing one.
+  takenOverEnd_ = isOld(stored) ? stored.header.nextSequence : stored.header.takenOverEnd;
 
-  // records_ doubles as scratch space while unreadable_ is set; a stack array would be about 4 KB.
-  Record* const kept = records_;
-
-  for (std::size_t offset = 0; offset < count; ++offset) {
-    char key[8];
-    slotKey(oldGeneration, (head + offset) % kCapacity, key);
-    if (readRecordForRepair(key, kept[salvaged])) {
-      salvaged++;
-      continue;
+  // Readable records go into the slot set that the current header does not use. The header write is the
+  // single commit; a power cut before it leaves the old queue repairable again.
+  const uint8_t oldGeneration = generationOf(stored.header.version);
+  const uint8_t newGeneration = isOld(stored) ? 0U : static_cast<uint8_t>(oldGeneration ^ 1U);
+  if (isOld(stored) && !copyOldDeviceId()) return RepairResult::StorageFailed;
+  Record record;
+  for (std::size_t offset = 0; offset < stored.header.count; ++offset) {
+    if (!readRecordForRepair(stored, offset, record)) {
+      ++dropped;
+    } else if (writeSlot(newGeneration, salvaged, record)) {
+      ++salvaged;
+    } else {
+      return RepairResult::StorageFailed;
     }
-    dropped++;
   }
+  const uint32_t nextSequence = stored.header.nextSequence + (isOld(stored) ? kTakeOverSequenceGap : 0U);
+  if (!commitNewQueue(salvaged, nextSequence, newGeneration)) return RepairResult::StorageFailed;
+  if (!isOld(stored)) {
+    for (std::size_t slot = 0; slot < kCapacity; ++slot) eraseSlot(oldGeneration, slot);
+    takeOverNewerOldQueue();
+  }
+  settleDeviceId();
 
-  if (dropped == 0) {
-    load();
-    return RepairResult::NothingToRepair;
-  }
-
-  // Salvaged records go into the other slot set, which the current header does not reference. The
-  // header write is the single commit; a power cut before it leaves the old queue repairable again.
-  for (std::size_t i = 0; i < salvaged; ++i) {
-    if (!writeSlot(newGeneration, i, kept[i])) return RepairResult::StorageFailed;
-  }
-  if (!writeHeader(makeOutboxQueueState(0, salvaged, salvaged % kCapacity, header.nextSequence), newGeneration)) {
-    return RepairResult::StorageFailed;
-  }
-  for (std::size_t i = 0; i < kCapacity; ++i) {
-    eraseSlot(oldGeneration, i);
-  }
-
-  // records_[i] is now slot i of the new set, so the in-memory queue matches NVS as written.
-  generation_ = newGeneration;
-  head_ = 0;
-  count_ = salvaged;
-  tail_ = salvaged % kCapacity;
-  nextSequence_ = header.nextSequence;
   loaded_ = true;
   unreadable_ = false;
   incompatible_ = false;

@@ -103,6 +103,20 @@ class SignFirmwareTests(unittest.TestCase):
         with self.assertRaises(sf.SignError):
             sf.build_package(self.key, self.image, "Inventatory-Scanner-R1", "waveshare-esp32s3-nano", "x" * 32, 1)
 
+    def test_signs_up_to_the_size_of_both_update_slots(self):
+        rows = [[cell.strip() for cell in line.split(",")]
+                for line in (Path(__file__).resolve().parent.parent / "partitions.csv").read_text().splitlines()]
+        slots = {row[2]: int(row[4], 0) for row in rows if len(row) > 4 and row[1] == "app"}
+        self.assertEqual(slots, {"ota_0": sf.PARTITION_BYTES, "ota_1": sf.PARTITION_BYTES})
+
+    def test_queue_area_claimed_at_run_time_matches_the_partition_table(self):
+        root = Path(__file__).resolve().parent.parent
+        rows = [[cell.strip() for cell in line.split(",")] for line in (root / "partitions.csv").read_text().splitlines()]
+        outbox = next(row for row in rows if row[0] == "outbox")
+        source = (root / "src/storage/queue_partition.cpp").read_text()
+        self.assertIn(f"kQueuePartitionOffset = {outbox[3]};", source)
+        self.assertIn(f"kQueuePartitionBytes = {outbox[4]};", source)
+
     def test_der_round_trip(self):
         raw = bytes(range(1, 33)) + bytes(range(2, 34))
         self.assertEqual(sf.der_signature_to_raw(sf.raw_signature_to_der(raw)), raw)

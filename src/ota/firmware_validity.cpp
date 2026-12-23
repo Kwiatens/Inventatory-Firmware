@@ -29,6 +29,7 @@ namespace {
 constexpr char kOtaNamespace[] = "inv_ota";
 static_assert(sizeof(kOtaNamespace) <= 16, "NVS namespace exceeds ESP32's 15-character limit");
 constexpr char kMinimumCounterKey[] = "min_counter";
+bool confirmed = false;
 
 uint32_t storedMinimumCounter() {
   Preferences prefs;
@@ -58,7 +59,6 @@ uint32_t minimumFirmwareSecurityCounter() {
 
 void confirmRunningFirmware(const char* reason) {
 #ifdef CONFIG_APP_ROLLBACK_ENABLE
-  static bool confirmed = false;
   if (confirmed) return;
   esp_ota_img_states_t state;
   const esp_partition_t* running = esp_ota_get_running_partition();
@@ -75,6 +75,25 @@ void confirmRunningFirmware(const char* reason) {
     deviceLog.println(reason);
     raiseMinimumCounter();
   }
+#else
+  (void)reason;
+  confirmed = true;
+#endif
+}
+
+bool runningFirmwareConfirmed() { return confirmed; }
+
+void rejectRunningFirmware(const char* reason) {
+#ifdef CONFIG_APP_ROLLBACK_ENABLE
+  esp_ota_img_states_t state;
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  if (running == nullptr || esp_ota_get_state_partition(running, &state) != ESP_OK ||
+      state != ESP_OTA_IMG_PENDING_VERIFY) {
+    return;
+  }
+  deviceLog.print("Firmware rejected, going back to the previous one: ");
+  deviceLog.println(reason);
+  esp_ota_mark_app_invalid_rollback_and_reboot();
 #else
   (void)reason;
 #endif

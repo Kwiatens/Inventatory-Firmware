@@ -60,7 +60,7 @@ FirmwareInstallPolicy policyWith(const FirmwareTrustedKey& slot0, const Firmware
   policy.product = "Inventatory-Scanner-R1";
   policy.hardware = "waveshare-esp32s3-nano";
   policy.minimumSecurityCounter = minimumCounter;
-  policy.partitionBytes = 0x190000U;
+  policy.partitionBytes = 0x300000U;
   policy.keys = gKeys;
   policy.keyCount = kFirmwareTrustedKeySlots;
   return policy;

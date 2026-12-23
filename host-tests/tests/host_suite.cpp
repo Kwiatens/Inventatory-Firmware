@@ -15,6 +15,7 @@ void test_nvs_shim_free_entries_track_writes();
 void runHostOutboxDurabilityTests();
 void runHostOutboxRecoveryTests();
 void runHostOutboxMigrationTests();
+void runHostOutboxMoveTests();
 void runHostSetupStateTests();
 void runHostClientFramingTests();
 void runHostBatteryStateTests();
@@ -32,6 +33,7 @@ void runHostSuite() {
   runHostOutboxDurabilityTests();
   runHostOutboxRecoveryTests();
   runHostOutboxMigrationTests();
+  runHostOutboxMoveTests();
   runHostSetupStateTests();
   runHostClientFramingTests();
   runHostBatteryStateTests();

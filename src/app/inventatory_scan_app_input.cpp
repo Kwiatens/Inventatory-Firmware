@@ -69,26 +69,8 @@ bool isShortKeyPress(InventatoryKeyEventType type) {
 }  // namespace
 
 void InventatoryScanApp::pollScanner() {
-  if (state_ != State::WaitingForResult && deferredScan_.length() > 0) {
-    const auto code = deferredScan_;
-    deferredScan_.clear();
-    handleScan(code);
-    return;
-  }
   String code;
-  if (scanner_.poll(code)) {
-    // Keep one scan while a result is pending. The scanner is still drained so UART bytes cannot
-    // overflow. A further scan is reported, not silently lost.
-    if (state_ == State::WaitingForResult) {
-      if (deferredScan_.length() == 0) {
-        deferredScan_ = code;
-      } else {
-        deviceLog.println("Scan ignored: a previous scan is already waiting for the result.");
-      }
-      return;
-    }
-    handleScan(code);
-  }
+  if (scanner_.poll(code)) handleScan(code);
 }
 
 void InventatoryScanApp::handleScan(const String& code) {
@@ -312,12 +294,6 @@ void InventatoryScanApp::handleKey(const InventatoryKeyEvent& event) {
     } else if (!updating) {
       // Standby during an update would drop the request but leave the OTA listener open; C cancels it first.
       enterStandby();
-    }
-    return;
-  }
-  if (state_ == State::WaitingForResult) {
-    if (event.type == InventatoryKeyEventType::Cancel) {
-      deviceLog.println("Waiting for Inventatory to confirm the submitted change.");
     }
     return;
   }
@@ -587,6 +563,7 @@ void InventatoryScanApp::confirmRepair() {
 
 void InventatoryScanApp::confirmDiscard() {
   if (outbox_.pop()) {
+    display_.noteDiscarded();
     outboxBlockedHead_.recordProgress();
     display_.setSyncBlocked(false);
     deviceLog.println("Discarded the oldest queued scan at the operator request.");
@@ -605,25 +582,27 @@ void InventatoryScanApp::submitCurrent(char action) {
     }
 
     const auto quantity = quantity_.consume(true);
-    String eventId;
     const auto queued = queueEvent(DeviceEventKind::InventoryReceive,
-                                   scannedEventCode_.length() > 0 ? scannedEventCode_ : scannedCode_, quantity, &eventId,
+                                   scannedEventCode_.length() > 0 ? scannedEventCode_ : scannedCode_, quantity,
                                    scannedManufacturer_, scannedManufacturerPartNumber_,
                                    scannedPartName_);
+    const String item = scannedPartName_.length() > 0 ? scannedPartName_ : scannedCode_;
     resetPending();
     if (!queued) return;  // The failure screen is already showing.
     deviceLog.print("Queued decoded-component quantity ");
     deviceLog.println(String(quantity).c_str());
-    waitForInventoryResult(eventId);
+    returnToReady();
+    display_.noteStored(item, quantity);
     return;
   }
 
   const auto delta = quantity_.consume(action == 'A');
-  String eventId;
-  const auto queued = queueEvent(DeviceEventKind::InventoryAdjust, scannedCode_, delta, &eventId);
+  const auto queued = queueEvent(DeviceEventKind::InventoryAdjust, scannedCode_, delta);
+  const String item = String("Code ") + scannedCode_;
   resetPending();
   if (!queued) return;  // The failure screen is already showing.
-  waitForInventoryResult(eventId);
+  returnToReady();
+  display_.noteStored(item, delta);
 }
 
 // Nothing is queued or added, and the scanner stays ready. The screen shows the short reason;
@@ -633,12 +612,11 @@ void InventatoryScanApp::showScanRefusal(const char* screenMessage, const char* 
   deviceLog.println(logMessage);
 }
 
-bool InventatoryScanApp::queueEvent(DeviceEventKind kind, const String& code, int value, String* eventId,
+bool InventatoryScanApp::queueEvent(DeviceEventKind kind, const String& code, int value,
                                     const String& manufacturer, const String& manufacturerPartNumber,
                                     const String& encodedPartName) {
-  DeviceEventRecord event;
   const auto queueResult =
-      outbox_.enqueue(kind, code, value, &event, manufacturer, manufacturerPartNumber, encodedPartName);
+      outbox_.enqueue(kind, code, value, nullptr, manufacturer, manufacturerPartNumber, encodedPartName);
   if (queueResult != OutboxStore::EnqueueResult::Queued) {
     const bool full = queueResult == OutboxStore::EnqueueResult::QueueFull;
     const bool storage = queueResult == OutboxStore::EnqueueResult::StorageFailed;
@@ -650,16 +628,9 @@ bool InventatoryScanApp::queueEvent(DeviceEventKind kind, const String& code, in
     deviceLog.println(result.message.c_str());
     return false;
   }
-  if (eventId != nullptr) *eventId = event.eventId;
   deviceLog.println("Queued protocol v1 inventory event.");
   lastSyncAttempt_ = 0;
   return true;
-}
-
-void InventatoryScanApp::waitForInventoryResult(const String& eventId) {
-  awaitingResultEventId_ = eventId;
-  state_ = State::WaitingForResult;
-  display_.showSending();
 }
 
 void InventatoryScanApp::setAwaitingQuantity() {

@@ -34,12 +34,13 @@ class InventatoryScanApp {
  public:
   bool begin();
   void loop();
+  // No rollback can follow any more, so what older firmware left behind can go.
+  void firmwareConfirmed() { outbox_.eraseOldQueue(); }
 
  private:
   enum class State {
     Idle,
     AwaitQuantity,
-    WaitingForResult,
     Menu,
     FaultDetail,
     QuickLabels,
@@ -71,10 +72,9 @@ class InventatoryScanApp {
   void handleScan(const String& code);
   void pollScanner();
   void showScanRefusal(const char* screenMessage, const char* logMessage);
-  bool queueEvent(DeviceEventKind kind, const String& code, int value, String* eventId = nullptr,
+  bool queueEvent(DeviceEventKind kind, const String& code, int value,
                   const String& manufacturer = String(), const String& manufacturerPartNumber = String(),
                   const String& encodedPartName = String());
-  void waitForInventoryResult(const String& eventId);
   void handleKey(const InventatoryKeyEvent& event);
   void handleDigit(char digit);
   void handleCancel();
@@ -251,7 +251,6 @@ class InventatoryScanApp {
   String scannedManufacturer_;
   String scannedManufacturerPartNumber_;
   String scannedPartName_;
-  String deferredScan_;
   State state_ = State::Idle;
   // The screen the fault details were opened from, so C returns to it.
   State faultDetailReturn_ = State::Idle;
@@ -307,7 +306,8 @@ class InventatoryScanApp {
   String debugJobMessage_;
   String debugJobLevel_;
   String pendingResultAck_;
-  String awaitingResultEventId_;
+  // Scans numbered below this were made without the PC; the queue screen reports them together.
+  uint32_t localModeSequenceEnd_ = 0;
   String activeLookupId_;
   String activeLookupCode_;
   std::atomic_ulong lastReconnectAttempt_{0};

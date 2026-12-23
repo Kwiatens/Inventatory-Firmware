@@ -103,6 +103,10 @@ void Gm65Scanner::openPort() {
 
 void Gm65Scanner::end() {
   serial_.end();
+  // A closed port leaves the TX pin undriven, and a floating or low line wakes a sleeping module.
+  // The UART idle level keeps it asleep.
+  digitalWrite(GM65_TX_PIN, HIGH);
+  pinMode(GM65_TX_PIN, OUTPUT);
   active_ = false;
   frames_.reset();
   acceptAfterMs_ = 0;
@@ -313,7 +317,7 @@ bool Gm65Scanner::poll(String& code) {
     }
     const unsigned long now = millis();
     if (static_cast<long>(now - acceptAfterMs_) < 0) {
-      frames_.reset();
+      frames_.ignore(static_cast<uint8_t>(raw), now);
       continue;
     }
     // A frame is reported only once its CR, LF or end-of-transmission terminator arrives.

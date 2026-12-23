@@ -31,6 +31,12 @@ struct Faults {
   long long writesBeforePowerCut = -1;
   // Fails every write and remove, like a full or broken partition.
   bool failWrites = false;
+  // Fails one write after this many good ones; the later writes work again (negative: never).
+  long long failOneWriteAfter = -1;
+  // Fails the next key lookups. The device cannot tell such an error from a missing key.
+  int failLookups = 0;
+  // Fails to open the default partition.
+  bool failDefaultPartition = false;
 };
 
 inline std::map<std::string, Namespace>& storage() {
@@ -56,6 +62,7 @@ inline void reboot() { faults() = Faults{}; }
 inline bool allowWrite() {
   Faults& current = faults();
   if (current.failWrites) return false;
+  if (current.failOneWriteAfter >= 0 && current.failOneWriteAfter-- == 0) return false;
   if (current.writesBeforePowerCut == 0) return false;
   if (current.writesBeforePowerCut > 0) --current.writesBeforePowerCut;
   return true;
@@ -69,11 +76,14 @@ inline bool validName(const char* name) {
 
 class Preferences {
  public:
-  bool begin(const char* name, bool readOnly = false) {
+  // Each partition keeps its own namespaces, as on the device. No label means the default "nvs".
+  bool begin(const char* name, bool readOnly = false, const char* partition = nullptr) {
     end();
     if (!host_nvs::validName(name)) return false;
-    if (readOnly && host_nvs::storage().count(name) == 0) return false;
-    name_ = name;
+    if (partition == nullptr && host_nvs::faults().failDefaultPartition) return false;
+    const auto stored = partition == nullptr ? std::string(name) : std::string(partition) + "/" + name;
+    if (readOnly && host_nvs::storage().count(stored) == 0) return false;
+    name_ = stored;
     readOnly_ = readOnly;
     open_ = true;
     return true;
@@ -96,6 +106,10 @@ class Preferences {
   }
 
   bool isKey(const char* key) {
+    if (host_nvs::faults().failLookups > 0) {
+      --host_nvs::faults().failLookups;
+      return false;
+    }
     return open_ && validKey(key) && find(key) != nullptr;
   }
 

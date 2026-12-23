@@ -21,6 +21,7 @@ void test_host_outbox_version4_queue_migrates_in_order_across_the_wrap();
 void test_host_outbox_version2_queue_migrates_with_its_values();
 void test_host_outbox_failed_migration_write_keeps_the_legacy_blob();
 void test_host_outbox_power_cut_at_every_migration_write_keeps_the_queue();
+void test_host_outbox_one_failed_migration_write_loses_nothing();
 void test_host_outbox_version4_blob_with_bad_head_is_refused_and_kept();
 void test_host_outbox_version4_blob_with_wrong_magic_is_refused_and_kept();
 void test_host_outbox_version4_sized_blob_of_another_version_is_refused_and_kept();
@@ -101,10 +102,12 @@ void storeLegacy(const void* data, std::size_t length) {
   TEST_ASSERT_EQUAL_UINT32(length, prefs.putBytes(kLegacyKey, data, length));
 }
 
+// True when the key is in the queue's own partition or in the old place.
 bool storedKey(const char* key) {
-  Preferences prefs;
-  TEST_ASSERT_TRUE(prefs.begin(kNamespace, true));
-  return prefs.isKey(key);
+  Preferences current;
+  Preferences old;
+  return (current.begin(kNamespace, true, kOutboxPartition) && current.isKey(key)) ||
+         (old.begin(kNamespace, true) && old.isKey(key));
 }
 
 bool bootOutbox(OutboxStore& outbox) { return outbox.begin(kNamespace, kDevice) && outbox.load(); }
@@ -140,7 +143,9 @@ void test_host_outbox_version4_queue_migrates_in_order_across_the_wrap() {
   TEST_ASSERT_EQUAL_STRING("R1-TEST-38", second.eventId.c_str());
   TEST_ASSERT_EQUAL_UINT32(40, outbox.nextSequence());
 
-  // Only a committed migration removes the legacy blob.
+  // The blob stays for a rollback until this firmware is confirmed.
+  TEST_ASSERT_TRUE(storedKey(kLegacyKey));
+  outbox.eraseOldQueue();
   TEST_ASSERT_FALSE(storedKey(kLegacyKey));
   TEST_ASSERT_TRUE(storedKey("hdr"));
 
@@ -197,7 +202,7 @@ void test_host_outbox_failed_migration_write_keeps_the_legacy_blob() {
 }
 
 void test_host_outbox_power_cut_at_every_migration_write_keeps_the_queue() {
-  // Five writes: three records, header, blob removal. Cut before each and after the last.
+  // Four writes: three records and the header. Cut before each and after the last.
   const char* const codes[] = {"A1", "B2", "C3"};
   for (long long cutAfter = 0; cutAfter <= 6; ++cutAfter) {
     host_nvs::reset();
@@ -213,6 +218,22 @@ void test_host_outbox_power_cut_at_every_migration_write_keeps_the_queue() {
     TEST_ASSERT_TRUE_MESSAGE(bootOutbox(recovered), "queue must load after the cut");
     expectCodes(recovered, codes, 3);
     TEST_ASSERT_EQUAL_UINT32(40, recovered.nextSequence());
+  }
+}
+
+void test_host_outbox_one_failed_migration_write_loses_nothing() {
+  const char* const codes[] = {"A1", "B2", "C3"};
+  for (long long failed = 0; failed <= 5; ++failed) {
+    host_nvs::reset();
+    const V4State blob = makeV4Wrapped(40);
+    storeLegacy(&blob, sizeof(blob));
+    host_nvs::faults().failOneWriteAfter = failed;
+    OutboxStore interrupted;
+    (void)bootOutbox(interrupted);
+    host_nvs::reboot();
+    OutboxStore recovered;
+    TEST_ASSERT_TRUE(bootOutbox(recovered));
+    expectCodes(recovered, codes, 3);
   }
 }
 
@@ -258,6 +279,7 @@ void runHostOutboxMigrationTests() {
   RUN_TEST(test_host_outbox_version2_queue_migrates_with_its_values);
   RUN_TEST(test_host_outbox_failed_migration_write_keeps_the_legacy_blob);
   RUN_TEST(test_host_outbox_power_cut_at_every_migration_write_keeps_the_queue);
+  RUN_TEST(test_host_outbox_one_failed_migration_write_loses_nothing);
   RUN_TEST(test_host_outbox_version4_blob_with_bad_head_is_refused_and_kept);
   RUN_TEST(test_host_outbox_version4_blob_with_wrong_magic_is_refused_and_kept);
   RUN_TEST(test_host_outbox_version4_sized_blob_of_another_version_is_refused_and_kept);

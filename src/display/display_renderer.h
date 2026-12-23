@@ -40,7 +40,17 @@ class DisplayRenderer {
   void drawQuantity(const DisplayModel& model, const RenderActivity& activity);
   void drawResult(const DisplayModel& model);
   void drawList(const DisplayModel& model);
+  void drawSync(const DisplayModel& model, const RenderActivity& activity);
+  void drawStatus(const DisplayModel& model);
+  void drawCenteredLine(int baselineY, const String& text);
+  struct NameLines {
+    String first;
+    String second;
+  };
+  NameLines splitName(const String& text);
+  void drawAmount(const DisplayModel& model);
   void drawFault(const DisplayModel& model);
+  int errorCodeLineWidth(const String& code);
   void drawErrorCodeLine(int x, int baselineY, const String& code);
   void drawContrast(const DisplayModel& model);
   void drawChoice(const DisplayModel& model);

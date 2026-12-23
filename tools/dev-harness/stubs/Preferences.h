@@ -69,7 +69,7 @@ inline bool validName(const char* name) {
 
 class Preferences {
  public:
-  bool begin(const char* name, bool readOnly = false) {
+  bool begin(const char* name, bool readOnly = false, const char* = nullptr) {
     end();
     if (!host_nvs::validName(name)) return false;
     if (readOnly && host_nvs::storage().count(name) == 0) return false;

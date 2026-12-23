@@ -10,6 +10,7 @@
 #include "config/hardware.h"
 #include "log/device_log.h"
 #include "ota/firmware_validity.h"
+#include "power/sleep_pins.h"
 
 #include <esp_sleep.h>
 #include <esp_system.h>
@@ -125,6 +126,7 @@ void InventatoryScanApp::enterPowerOff() {
   markPowerOffTime();
   // Waking from deep sleep is a reset: an update still pending would be rolled back.
   if (loopStarted_) confirmRunningFirmware("powered off after a healthy start");
+  holdPinsForDeepSleep();
   esp_deep_sleep_start();
 }
 

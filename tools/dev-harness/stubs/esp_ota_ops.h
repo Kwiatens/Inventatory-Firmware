@@ -5,6 +5,6 @@
 #include <cstdint>
 struct esp_partition_t { uint32_t address; uint32_t size; };
 inline const esp_partition_t* esp_ota_get_next_update_partition(const esp_partition_t*) {
-  static const esp_partition_t partition{0x1a0000, 0x190000};
+  static const esp_partition_t partition{0x310000, 0x300000};
   return &partition;
 }

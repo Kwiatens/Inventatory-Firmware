@@ -42,7 +42,7 @@ PREFIX_BYTES = HEADER_BYTES + SIGNATURE_BYTES
 TEXT_BYTES = 32
 KEY_ID_BYTES = 8
 # The app partitions in partitions.csv; the scanner refuses a larger image anyway.
-PARTITION_BYTES = 0x190000
+PARTITION_BYTES = 0x300000
 # First byte of an ESP32 app image.
 ESP_IMAGE_MAGIC = 0xE9
 # Order of the P-256 group, for the low-S form and the DER range check.

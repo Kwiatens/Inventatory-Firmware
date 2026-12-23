@@ -41,6 +41,7 @@ void DisplayController::markDirty() { dirty_ = true; }
 void DisplayController::clearContent() {
   // Cancels any pending result dwell; result setters re-arm it. Battery fields are kept.
   resultUntilMs_ = 0;
+  storedItem_.clear();
   model_.animateEllipsis = false;
   model_.otaProgress = false;
   model_.countdownSeconds = -1;
@@ -50,6 +51,8 @@ void DisplayController::clearContent() {
   model_.header.clear();
   model_.primary.clear();
   model_.secondary.clear();
+  model_.amount.clear();
+  model_.titleShowsPc = false;
   model_.tertiary.clear();
   model_.actions.clear();
   model_.pageText.clear();
@@ -73,8 +76,28 @@ bool DisplayController::hasProblem() const {
   return model_.scannerFault || queueUnreadable_ || syncBlocked_ || batteryUnreadable_;
 }
 
+static String signedAmount(int delta) { return (delta > 0 ? String("+") : String()) + String(delta); }
+
+// "SYN-01  part name". The no-break space keeps the gap when the line is wrapped.
+static String withLead(const String& lead, const String& text) { return lead + "\xA0 " + text; }
+
+// Names the connection. The scanner cannot tell a PC that is off from one with Inventatory closed.
+static const char* connectionTitle(DisplayConnectivityState state) {
+  switch (state) {
+    case DisplayConnectivityState::Online:
+    case DisplayConnectivityState::Syncing: return "PC connected";
+    case DisplayConnectivityState::PcSearching: return "PC offline";
+    default: return "Wi-Fi offline";
+  }
+}
+
 void DisplayController::refreshReadyContent() {
-  model_.header = "Inventatory";
+  model_.header = connectionTitle(model_.connectivity);
+  model_.showPcStatus = false;
+  model_.titleShowsPc = true;
+  model_.amount.clear();
+  model_.bodyKind = DisplayBodyKind::Status;
+  model_.rail = DisplayRailStyle::None;
   const char* codes[kStandingProblemCount];
   const std::size_t problems = standingProblemCodes(codes);
   // A standing problem blocks scanning: show its rotating code in place of the ready text.
@@ -82,24 +105,26 @@ void DisplayController::refreshReadyContent() {
     model_.primary = "There is a problem";
     model_.secondary.clear();
     model_.errorCode = codes[faultRotationIndex(millis(), problems, kFaultRotateMs)];
+  } else if (queueSync_.visible()) {
+    refreshSyncContent();
   } else {
     model_.errorCode.clear();
     model_.primary = "Ready to scan";
-    if (displayQueueDepth(model_.queueDepth)) {
-      model_.secondary = String(model_.queueDepth) + " scans safely queued";
-    } else if (model_.connectivity == DisplayConnectivityState::Syncing) {
-      model_.secondary = "Sending saved work";
+    const std::size_t left = queueSpaceLeft(model_.queueDepth, queueCapacity_);
+    if (queueSync_.linked() && (model_.queueDepth || desktopPending_)) {
+      model_.primary = "Syncing";
+      model_.secondary.clear();
+    } else if (left == 0) {
+      model_.primary = "Memory full";
+      model_.secondary = "Open Inventatory to sync";
+    } else if (left <= kQueueSpaceWarning) {
+      model_.secondary = "Sync soon, " + String(left) + (left == 1 ? " scan left" : " scans left");
     } else if (updateAvailableShown()) {
       model_.secondary = "Update available";
-    } else if (model_.connectivity == DisplayConnectivityState::Online) {
-      model_.secondary = "Point at a label";
     } else {
-      model_.secondary = "Scans save on device";
+      model_.secondary = "Point at a label";
     }
   }
-  model_.rail = model_.connectivity == DisplayConnectivityState::Syncing
-                    ? DisplayRailStyle::Activity
-                    : DisplayRailStyle::Static;
   // The # key explains a problem, from the main screen and the menu.
   if (problems > 0) {
     model_.actions = "# Fault info C Menu";
@@ -108,6 +133,81 @@ void DisplayController::refreshReadyContent() {
   } else {
     model_.actions = "C Menu";
   }
+}
+
+// Catching up with the PC: counts the scans it has confirmed.
+void DisplayController::refreshSyncContent() {
+  model_.errorCode.clear();
+  model_.bodyKind = DisplayBodyKind::Sync;
+  model_.secondary.clear();
+  const std::size_t done = shownSyncCount();
+  model_.primary = queueSync_.synced() && done == queueSync_.total() ? "Synced"
+                   : queueSync_.waiting(millis()) ? "Waiting for PC"
+                                                  : "Syncing";
+  model_.amount = String(done) + "/" + String(queueSync_.total());
+}
+
+// The text follows the bar, so both finish together.
+std::size_t DisplayController::shownSyncCount() const {
+  return queueBarCount(syncConfirmedPx_, queueSync_.done(), queueSync_.total(), style::kSyncFillW);
+}
+
+// With a PC the answer brings the amount. Without one, updateQueueView() shows the scan as entered.
+void DisplayController::noteStored(const String& item, int delta) {
+  storedItem_ = item;
+  storedDelta_ = delta;
+}
+
+// Follows the sync and the timed labels; rebuilds the Ready screen only when something on it changed.
+void DisplayController::updateQueueView(unsigned long now) {
+  queueSync_.update(now,
+                    model_.connectivity == DisplayConnectivityState::Online ||
+                        model_.connectivity == DisplayConnectivityState::Syncing,
+                    model_.queueDepth, desktopPending_);
+  // Once the PC has answered everything, the saved scan is old news.
+  if (queueSync_.linked() && model_.queueDepth == 0 && desktopPending_ == 0) storedItem_.clear();
+  if (storedItem_.length() > 0 && !queueSync_.linked() && model_.mode == DisplayUiMode::Ready) {
+    const String item = storedItem_;
+    clearContent();
+    fillAmount(item, storedDelta_);
+    markDirty();
+  }
+  QueueView view;
+  view.visible = queueSync_.visible();
+  view.syncing = queueSync_.syncing();
+  view.waiting = queueSync_.waiting(now);
+  if (view.syncing && !queueView_.syncing) syncBarW_ = syncSentPx_ = syncConfirmedPx_ = 0;
+  view.done = shownSyncCount();
+  view.total = queueSync_.total();
+  if (view == queueView_) return;
+  queueView_ = view;
+  if (model_.mode == DisplayUiMode::Ready) refreshReadyContent();
+  markDirty();
+}
+
+// Moves the sync bar towards the real counts. A hidden bar has nothing to animate.
+void DisplayController::stepSyncBar(unsigned long now) {
+  // The bar is full at the number of scans in this sync, so even a few of them visibly move it.
+  const bool shown = queueSync_.visible() && model_.mode == DisplayUiMode::Ready;
+  const std::size_t total = queueSync_.visible() ? queueSync_.total() : 0;
+  const std::size_t here = model_.queueDepth < total ? model_.queueDepth : total;
+  const int sent = queueBarPixels(total - here, total, style::kSyncFillW);
+  const int confirmed = queueBarPixels(total ? queueSync_.done() : 0, total, style::kSyncFillW);
+  if (!shown) {
+    syncBarW_ = style::kSyncBarW;
+    syncSentPx_ = sent;
+    syncConfirmedPx_ = confirmed;
+    return;
+  }
+  if (now - lastBarStepMs_ < kQueueBarStepMs) return;
+  lastBarStepMs_ = now;
+  const bool closing = queueSync_.closing(now);
+  syncBarW_ = constrain(syncBarW_ + (closing ? -style::kSyncBarOpenStep : style::kSyncBarOpenStep), 0, style::kSyncBarW);
+  // The bar opens before it fills.
+  if (closing || syncBarW_ < style::kSyncBarW) return;
+  constexpr int kStep = 3;
+  syncSentPx_ = queueBarStep(syncSentPx_, sent, kStep);
+  syncConfirmedPx_ = queueBarStep(syncConfirmedPx_, confirmed, kStep);
 }
 
 void DisplayController::setUpdateAvailable(bool available) {
@@ -147,10 +247,15 @@ void DisplayController::setBatteryUnreadable(bool unreadable) {
   markDirty();
 }
 
-void DisplayController::setConnectivity(DisplayConnectivityState state, std::size_t queueDepth) {
-  if (model_.connectivity == state && model_.queueDepth == queueDepth) return;
+void DisplayController::setConnectivity(DisplayConnectivityState state, std::size_t queueDepth,
+                                        uint16_t desktopPending) {
+  const bool changed = model_.connectivity != state || model_.queueDepth != queueDepth ||
+                       desktopPending_ != desktopPending;
+  desktopPending_ = desktopPending;
   model_.connectivity = state;
   model_.queueDepth = queueDepth;
+  updateQueueView(millis());
+  if (!changed) return;
   if (model_.mode == DisplayUiMode::Ready) refreshReadyContent();
   markDirty();
 }
@@ -229,8 +334,6 @@ void DisplayController::renderPowerOffFrame(int markOffsetY) {
 void DisplayController::showReady() {
   clearContent();
   model_.mode = DisplayUiMode::Ready;
-  model_.bodyKind = DisplayBodyKind::Task;
-  model_.showPcStatus = true;
   resultUntilMs_ = 0;
   refreshReadyContent();
   markDirty();
@@ -312,8 +415,8 @@ void DisplayController::applyResult(const SyncResult& result) {
   const bool warning = result.status == "completed_with_warning";
   const bool failed = result.status == "failed" || (!completed && !warning);
   model_.mode = failed ? DisplayUiMode::Error : (warning ? DisplayUiMode::Warning : DisplayUiMode::Success);
-  model_.bodyKind = DisplayBodyKind::Task;
-  model_.showPcStatus = true;
+  model_.bodyKind = failed || warning ? DisplayBodyKind::Task : DisplayBodyKind::Amount;
+  model_.showPcStatus = failed || warning;
   if (failed) {
     model_.rail = DisplayRailStyle::Static;
     model_.header = "Needs attention";
@@ -330,49 +433,51 @@ void DisplayController::applyResult(const SyncResult& result) {
     model_.actions = "C Dismiss";
     resultUntilMs_ = millis() + kUiWarningDwellMs;
   } else {
-    model_.rail = DisplayRailStyle::Static;
-    model_.header = "Done";
-    model_.primary = result.itemName.length() > 0 ? result.itemName : String("Inventory updated");
-    // Negate in unsigned arithmetic: -INT_MIN overflows int (undefined behaviour).
-    const int delta = result.appliedDelta;
-    const unsigned long magnitude = delta < 0
-        ? 0UL - static_cast<unsigned long>(delta)
-        : static_cast<unsigned long>(delta);
-    model_.secondary = String(delta >= 0 ? "Added " : "Removed ") +
-                       String(magnitude) + " / total " + result.quantity;
-    model_.tertiary = result.purposeLabel;
-    model_.actions = "C Menu";
-    resultUntilMs_ = millis() + kUiSuccessDwellMs;
+    // The amount that was really booked.
+    fillAmount(result.itemName.length() > 0 ? result.itemName : String("Inventory updated"), result.appliedDelta);
   }
   markDirty();
 }
 
-bool DisplayController::showResult(const SyncResult& result) {
-  if (model_.mode == DisplayUiMode::Quantity) {
-    if (deferredResult_) return false;
-    pendingResult_ = result;
-    deferredResult_ = true;
-    return true;
-  }
-  // Screens that need an explicit dismissal are never replaced by a result.
-  if (model_.mode == DisplayUiMode::Warning || model_.mode == DisplayUiMode::Error) return false;
+// The change in large digits with the part below it. The Ready screen after it starts clean.
+void DisplayController::fillAmount(const String& item, int delta) {
+  model_.mode = DisplayUiMode::Success;
+  model_.bodyKind = DisplayBodyKind::Amount;
+  model_.showPcStatus = false;
+  model_.rail = DisplayRailStyle::None;
+  model_.header = connectionTitle(model_.connectivity);
+  model_.titleShowsPc = true;
+  model_.amount = signedAmount(delta);
+  model_.secondary = item;
+  model_.actions = "C Menu";
+  resultUntilMs_ = millis() + kUiSuccessDwellMs;
+}
+
+bool DisplayController::showResult(const SyncResult& result, bool fromLocalMode) {
+  // Keep the result on the desktop while another screen owns the LCD.
+  if (standby_ || overlayActive_ || model_.mode != DisplayUiMode::Ready) return false;
   applyResult(result);
+  if (model_.mode == DisplayUiMode::Error && fromLocalMode) {
+    // The scan may be hours old, so the screen names it.
+    queueSync_.noteRejected();
+    model_.header = connectionTitle(model_.connectivity);
+    model_.showPcStatus = false;
+    model_.titleShowsPc = true;
+    model_.rail = DisplayRailStyle::None;
+    model_.bodyKind = DisplayBodyKind::Status;
+    model_.primary = "Scan rejected";
+    model_.secondary = result.itemName.length() > 0 ? result.itemName : result.message;
+    if (result.code.length() > 0) model_.secondary = withLead(result.code, model_.secondary);
+  }
+  tick();  // Render before an acknowledgment can be queued or another scan can arrive.
   return true;
 }
 
 void DisplayController::showLocalFailure(const SyncResult& result) {
-  // A scan that could not be stored must be visible: it preempts any deferred
-  // or displayed result.
-  deferredResult_ = false;
   applyResult(result);
 }
 
 bool DisplayController::finishInteraction() {
-  if (deferredResult_) {
-    deferredResult_ = false;
-    applyResult(pendingResult_);
-    return true;
-  }
   showReady();
   return false;
 }
@@ -808,6 +913,11 @@ RenderActivity DisplayController::computeActivity(unsigned long now) const {
   const DisplayModel& shown = shownModel();
   RenderActivity activity;
   activity.bloomStage = bootBloomStage_;
+  if (shown.mode == DisplayUiMode::Ready && shown.bodyKind == DisplayBodyKind::Sync) {
+    activity.syncBarW = syncBarW_;
+    activity.syncSentPx = syncSentPx_;
+    activity.syncConfirmedPx = syncConfirmedPx_;
+  }
   if (uiActivityEnabled(standby_, shown.rail == DisplayRailStyle::Activity)) {
     activity.alternate = uiActivityAlternate(now);
     activity.railActivityOffset = uiRailSweepOffset(
@@ -833,7 +943,8 @@ bool DisplayController::activityEquals(const RenderActivity& a, const RenderActi
   return a.alternate == b.alternate && a.quantityCursorVisible == b.quantityCursorVisible &&
          a.railActivityOffset == b.railActivityOffset &&
          a.headerPage == b.headerPage && a.cardFillStep == b.cardFillStep &&
-         a.bloomStage == b.bloomStage && a.powerBarFillPx == b.powerBarFillPx;
+         a.bloomStage == b.bloomStage && a.powerBarFillPx == b.powerBarFillPx &&
+         a.syncBarW == b.syncBarW && a.syncSentPx == b.syncSentPx && a.syncConfirmedPx == b.syncConfirmedPx;
 }
 
 void DisplayController::tick() {
@@ -863,6 +974,8 @@ void DisplayController::tick() {
       markDirty();
     }
   }
+  stepSyncBar(now);
+  updateQueueView(now);
   const RenderActivity activity = computeActivity(now);
   if (!activityEquals(activity, lastActivity_)) dirty_ = true;
   if (!dirty_) {
@@ -873,7 +986,15 @@ void DisplayController::tick() {
     return;
   }
   lastActivity_ = activity;
-  renderer_.render(shownModel(), activity);
+  if (!overlayActive_ && model_.mode == DisplayUiMode::Quantity && queueSync_.waiting(now)) {
+    // Keep the part and editable quantity intact while earlier scans are stuck.
+    const String title = model_.header;
+    model_.header = "Waiting for PC";
+    renderer_.render(model_, activity);
+    model_.header = title;
+  } else {
+    renderer_.render(shownModel(), activity);
+  }
   dirty_ = false;
   lastStartLineRecoveryMs_ = now;
 }

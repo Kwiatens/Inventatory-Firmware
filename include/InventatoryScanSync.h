@@ -46,6 +46,8 @@ struct SyncResponse {
   String requestId;
   String acceptedEventIds[kSyncBatchSize];
   std::size_t acceptedCount = 0;
+  int pendingCount = -1;  // Older protocol 1 desktops omit both fields.
+  int pendingSeconds = 0;
   bool hasResult = false;
   SyncResult result;
   bool hasLookupResult = false;
@@ -724,6 +726,11 @@ inline SyncResponse parseSyncResponseJson(const String& body) {
     }
   }
   response.acceptedCount = acceptedCount;
+  if (!parser.objectMember(root, "pendingCount", field, found)) return response;
+  if (found && (!parser.readInteger(field, response.pendingCount) ||
+                response.pendingCount < 0 || response.pendingCount > 65535)) return response;
+  if (!jsonIntegerField(parser, root, "pendingSeconds", response.pendingSeconds, false) ||
+      response.pendingSeconds < 0 || response.pendingSeconds > 30) return response;
 
   JsonValueView resultValues[kSyncBatchSize];
   std::size_t resultCount = 0;

@@ -239,7 +239,6 @@ String InventatoryScanApp::syncMode() const {
   if (otaRequested_ || otaActive_) return "ota";
   if (powerMode_ == PowerMode::Standby) return "standby";
   if (state_ == State::AwaitQuantity) return "await_quantity";
-  if (state_ == State::WaitingForResult) return "waiting_for_result";
   if (state_ == State::PrintingLabel) return "label_print";
   return "ready";
 }
@@ -249,7 +248,7 @@ void InventatoryScanApp::maybeSync() {
     pcOnline_ = false;
     return;
   }
-  const unsigned long interval = (!outbox_.empty() || pendingResultAck_.length() > 0 ||
+  const unsigned long interval = (!outbox_.empty() || outbox_.desktopPending() || pendingResultAck_.length() > 0 ||
                                   pendingQuickLabelPrintId_.length() > 0 ||
                                   (state_ == State::QuickLabels && !quickLabelSnapshotReceived_))
                                      ? 1000UL
@@ -342,7 +341,7 @@ void InventatoryScanApp::processNetworkResult() {
   }
   prepareSyncResponseForDisplay(response);
   pcOnline_ = true;
-  if (pendingResultAck_.length() > 0) pendingResultAck_.clear();
+  pendingResultAck_.clear();
   handleSyncResponse(response);
 }
 
@@ -381,11 +380,10 @@ void InventatoryScanApp::handleSyncResponse(const SyncResponse& response) {
     state_ = State::Idle;
     display_.showQuickLabelPrintResult(success, message.length() > 0 ? message : "PRINT RESULT UNKNOWN");
   }
-  bool poppedAny = false;
-  bool headAccepted = false;
-  while (!outbox_.empty()) {
+  std::size_t prefix = 0;
+  while (prefix < response.acceptedCount) {
     DeviceEventRecord front;
-    if (!outbox_.peek(0, front)) break;
+    if (!outbox_.peek(prefix, front)) break;
     bool accepted = false;
     for (std::size_t index = 0; index < response.acceptedCount; ++index) {
       if (response.acceptedEventIds[index] == front.eventId) {
@@ -394,16 +392,17 @@ void InventatoryScanApp::handleSyncResponse(const SyncResponse& response) {
       }
     }
     if (!accepted) break;
-    headAccepted = true;
-    if (!outbox_.pop()) {
-      // Keep the event queued if its acknowledgement is not durable; the next sync retries it.
-      deviceLog.println("Outbox acknowledgement was not persisted; retaining event.");
-      break;
-    }
-    poppedAny = true;
+    ++prefix;
   }
-  if (poppedAny || outbox_.empty() || headAccepted) {
-    if (outboxBlockedHead_.recordProgress()) display_.setSyncBlocked(false);
+  const auto pending = response.pendingCount >= 0 ? static_cast<uint16_t>(response.pendingCount)
+      : static_cast<uint16_t>(min(65535U, static_cast<unsigned>(outbox_.desktopPending() + prefix)));
+  if (!outbox_.acceptPrefix(prefix, pending)) {
+    display_.setSyncBlocked(true);
+    return;
+  }
+  if (prefix || outbox_.empty()) {
+    outboxBlockedHead_.recordProgress();
+    display_.setSyncBlocked(false);
   } else {
     DeviceEventRecord front;
     if (!outbox_.empty() && outbox_.peek(0, front) && front.eventId == lastSyncHeadEventId_) {
@@ -438,24 +437,16 @@ void InventatoryScanApp::handleSyncResponse(const SyncResponse& response) {
     lookupMissCount_ = 0;
   }
   updateConnectivityDisplay();
-  if (response.hasResult) {
-    const bool relevant =
-        awaitingResultEventId_.length() == 0 || response.result.eventId == awaitingResultEventId_;
-    // A result that cannot be shown yet is not acknowledged, so the desktop sends it again.
-    // A menu or confirmation owns the screen until the operator is back at Ready.
-    // Other results are acknowledged.
-    const bool screenBusy =
-        state_ != State::Idle && state_ != State::AwaitQuantity && state_ != State::WaitingForResult;
-    const bool shown = relevant ? (!screenBusy && display_.showResult(response.result)) : true;
-    if (shown) {
-      pendingResultAck_ = response.result.resultId;
-      lastSyncAttempt_ = 0;
-      if (relevant) {
-        awaitingResultEventId_.clear();
-        // Only this result's wait ends. An unrelated result must not abort a scan or menu.
-        if (state_ == State::WaitingForResult) state_ = State::Idle;
-      }
-    }
+  if (!response.hasResult) return;
+  // The queue screen counts scans from local mode, so their successes need no screen of their own.
+  // Every other outcome stays on the desktop until it is drawn: never acknowledge a deferred result
+  // or skip an older one just because the next tube is being scanned.
+  const bool fromLocalMode = eventIdPrecedes(response.result.eventId, localModeSequenceEnd_);
+  const bool counted = fromLocalMode && response.result.status == "completed";
+  if (counted || (state_ == State::Idle && display_.showResult(response.result, fromLocalMode))) {
+    pendingResultAck_ = response.result.resultId;
+    if (response.pendingCount < 0 && pending) outbox_.acceptPrefix(0, pending - 1);
+    lastSyncAttempt_ = 0;
   }
 }
 

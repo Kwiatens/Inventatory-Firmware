@@ -8,11 +8,11 @@
 #include <cstdio>
 #include <cstring>
 typedef int u8g2_uint_t;
-extern const uint8_t u8g2_font_helvR08_tf[], u8g2_font_helvB08_tf[], u8g2_font_profont15_tf[], u8g2_font_helvB10_tr[];
+extern const uint8_t u8g2_font_helvR08_tf[], u8g2_font_helvB08_tf[], u8g2_font_profont15_tf[], u8g2_font_helvB10_tr[], u8g2_font_helvB14_tn[];
 #define U8G2_R0 nullptr
 extern double g_char_w[4][128];
 inline int fontIndex(const uint8_t* f) {
-  return f == u8g2_font_helvR08_tf ? 0 : f == u8g2_font_helvB08_tf ? 1 : f == u8g2_font_profont15_tf ? 2 : 3;
+  return f == u8g2_font_helvR08_tf ? 0 : f == u8g2_font_helvB08_tf ? 1 : f == u8g2_font_profont15_tf ? 2 : f == u8g2_font_helvB10_tr ? 3 : 4;
 }
 class U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI {
  public:
@@ -24,8 +24,9 @@ class U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI {
   void setFontMode(uint8_t) {}
   void setDrawColor(uint8_t c) { color = c; std::printf("color %d\n", c); }
   void setFont(const uint8_t* f) { font = fontIndex(f); }
-  int getAscent() { static const int a[4] = {8, 8, 10, 10}; return a[font]; }
+  int getAscent() { static const int a[5] = {8, 8, 10, 10, 13}; return a[font]; }
   int getStrWidth(const char* s) {
+    if (font == 4) return 10 * (int)std::strlen(s);  // digits only, all as wide
     double w = 0;
     for (; *s; ++s) w += g_char_w[font][(unsigned char)*s & 127];
     return (int)(w + 0.5);
