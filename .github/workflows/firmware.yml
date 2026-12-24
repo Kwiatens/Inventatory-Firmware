@@ -62,7 +62,7 @@ jobs:
       - name: Build USB firmware
         run: pio run -e waveshare_esp32s3_nano_usb
 
-      - name: Check the image size budget
+      - name: Check that the image fits every scanner
         run: python3 tools/check_firmware_size.py .pio/build/waveshare_esp32s3_nano_usb/firmware.bin
 
       - name: Record the image hash

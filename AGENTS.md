@@ -86,7 +86,8 @@ The partition table changes only with a USB upload. A Wi-Fi update writes the in
 table on the board. `nvs`, `otadata` and `outbox` must keep their offsets, or a USB upload loses the pairing and
 the queued scans. On a board that got this firmware over Wi-Fi and
 still has an older table, `ensureQueuePartition()` claims the `outbox` area at run time, and the update slots stay
-at 1,638,400 bytes. If the queue cannot be opened, an unconfirmed update goes back to the previous image. CI fails when the image passes 2 MiB (`tools/check_firmware_size.py`).
+at 1,638,400 bytes. If the queue cannot be opened, an unconfirmed update goes back to the previous image. CI fails when
+the image passes that size (`tools/check_firmware_size.py`).
 
 *Historical build reference*: At git revision `5a35df1`, a release build consumed
 1,450,997 bytes of flash (88.6% of the 1,638,400-byte `app0` of that time) and 77,300 bytes of boot RAM (23.6% of

@@ -98,16 +98,27 @@ class SignFirmwareTests(unittest.TestCase):
             sf.build_package(self.key, b"\x00" + self.image[1:], "Inventatory-Scanner-R1", "waveshare-esp32s3-nano",
                              "0.2.0", 1)
         with self.assertRaises(sf.SignError):
-            sf.build_package(self.key, b"\xe9" * (sf.PARTITION_BYTES + 1), "Inventatory-Scanner-R1",
+            sf.build_package(self.key, b"\xe9" * (sf.MAX_IMAGE_BYTES + 1), "Inventatory-Scanner-R1",
                              "waveshare-esp32s3-nano", "0.2.0", 1)
         with self.assertRaises(sf.SignError):
             sf.build_package(self.key, self.image, "Inventatory-Scanner-R1", "waveshare-esp32s3-nano", "x" * 32, 1)
 
-    def test_signs_up_to_the_size_of_both_update_slots(self):
+    def test_ci_refuses_an_image_that_older_scanners_cannot_take(self):
+        # app0 and app1 before the slots were enlarged. A Wi-Fi update cannot change them.
+        old_slot = 0x190000
+        image = Path(self.folder.name) / "firmware.bin"
+        for size, code in ((old_slot, 0), (old_slot + 1, 1)):
+            image.write_bytes(bytes(size))
+            check = subprocess.run([sys.executable, str(Path(__file__).with_name("check_firmware_size.py")), str(image)],
+                                   capture_output=True)
+            self.assertEqual(check.returncode, code, f"{size} bytes")
+
+    def test_signs_only_images_that_fit_both_update_slots(self):
         rows = [[cell.strip() for cell in line.split(",")]
                 for line in (Path(__file__).resolve().parent.parent / "partitions.csv").read_text().splitlines()]
         slots = {row[2]: int(row[4], 0) for row in rows if len(row) > 4 and row[1] == "app"}
-        self.assertEqual(slots, {"ota_0": sf.PARTITION_BYTES, "ota_1": sf.PARTITION_BYTES})
+        self.assertEqual(set(slots), {"ota_0", "ota_1"})
+        self.assertLessEqual(sf.MAX_IMAGE_BYTES, min(slots.values()))
 
     def test_queue_area_claimed_at_run_time_matches_the_partition_table(self):
         root = Path(__file__).resolve().parent.parent
