@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cassert>
+#include <U8g2lib.h>
 #include "display/display_controller.h"
 using namespace inventatory_scan;
 #define SCREEN(name) std::printf("screen %s\n", name); DisplayController d; d.begin(); d.setBatteryStatus(76, false, false, String()); d.setConnectivity(DisplayConnectivityState::Online, 0);
@@ -11,7 +12,10 @@ static SyncResult res(const char* st, const char* item, const char* msg, const c
 }
 static void tick(DisplayController& d, unsigned long ms = 0) { if (ms) delay(ms); d.tick(); }
 static void run(DisplayController& d, unsigned long ms) { for (unsigned long t = 0; t < ms; t += 40) tick(d, 40); }
-int main(int argc, char** argv) {
+int main() {
+  hostPanel().commands = stdout;
+  // Later than any screen times out, as on a scanner that has been on for a while.
+  delay(10000);
   { SCREEN("boot splash"); d.playBootSplash(1200); }
   { SCREEN("ready"); d.showReady(); tick(d); }
   { SCREEN("ready update"); d.setUpdateAvailable(true); d.showReady(); tick(d); }

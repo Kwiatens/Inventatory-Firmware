@@ -221,7 +221,7 @@ agents must distinguish between immutable invariants and mutable implementation 
 └── tools/
     ├── check_error_codes.py    # Error-code numbering, use, test catalogue and public reference check
     ├── check_logging.py        # Zero sensitive logging check (CI)
-    ├── dev-harness/            # Stub-header syntax check and LCD contact sheet, for work without PlatformIO
+    ├── dev-harness/            # LCD contact sheet, drawn by the real display code
     ├── device_log_listener.py  # Shows the over-the-air device log when it is enabled for bench work
     ├── ota_serve.py            # Serves a signed .ota to a paired scanner, for tests without the desktop
     ├── sign_firmware.py        # Signing key, package signing and checking (owner's PC only, never CI)

@@ -14,6 +14,6 @@ for p,s in specs:
         elif p.endswith('Mono.ttf'): r.append(7.0)
         else: r.append(round(f.getlength(chr(c))*0.93,2))   # U8g2 helv bitmap fonts are narrower
     rows.append(r)
-print('double g_char_w[4][128] = {')
+print('const double g_char_w[4][128] = {')
 for r in rows: print('{'+','.join(str(x) for x in r)+'},')
 print('};')

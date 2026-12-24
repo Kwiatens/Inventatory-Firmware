@@ -59,7 +59,7 @@ prints every screen and log line.
 ## Stand-ins (`shim/`)
 
 The firmware includes Arduino, ESP-IDF, FreeRTOS and mbedtls headers. The shims provide
-only what it calls. The ones with behaviour:
+only what it calls. `tools/dev-harness/lcd` uses them too. The ones with behaviour:
 
 - `Arduino.h`: a `String` with the Arduino semantics the firmware relies on (length,
   `indexOf`, `substring`, `remove`, `toInt`, `getBytes`, and so on), plus `min`/`max`.
