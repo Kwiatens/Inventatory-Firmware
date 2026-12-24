@@ -36,6 +36,8 @@ void InventatoryScanApp::enterStandby() {
   wifiConnectedReported_ = false;
 
   networkPowerOffRequested_ = true;
+  // An acknowledgement left from an update that just ended would leave Wi-Fi on.
+  networkPauseAcknowledged_ = false;
   networkPaused_ = true;
   scanner_.suspend();
   powerMode_ = PowerMode::Standby;
