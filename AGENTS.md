@@ -86,7 +86,8 @@ The partition table changes only with a USB upload. A Wi-Fi update writes the in
 table on the board. `nvs`, `otadata` and `outbox` must keep their offsets, or a USB upload loses the pairing and
 the queued scans. On a board that got this firmware over Wi-Fi and
 still has an older table, `ensureQueuePartition()` claims the `outbox` area at run time, and the update slots stay
-at 1,638,400 bytes. If the queue cannot be opened, an unconfirmed update goes back to the previous image. CI fails when the image passes 2 MiB (`tools/check_firmware_size.py`).
+at 1,638,400 bytes. If the queue cannot be opened, an unconfirmed update goes back to the previous image. CI fails when
+the image passes that size (`tools/check_firmware_size.py`).
 
 *Historical build reference*: At git revision `5a35df1`, a release build consumed
 1,450,997 bytes of flash (88.6% of the 1,638,400-byte `app0` of that time) and 77,300 bytes of boot RAM (23.6% of
@@ -221,7 +222,7 @@ agents must distinguish between immutable invariants and mutable implementation 
 └── tools/
     ├── check_error_codes.py    # Error-code numbering, use, test catalogue and public reference check
     ├── check_logging.py        # Zero sensitive logging check (CI)
-    ├── dev-harness/            # Stub-header syntax check and LCD contact sheet, for work without PlatformIO
+    ├── dev-harness/            # LCD contact sheet, drawn by the real display code
     ├── device_log_listener.py  # Shows the over-the-air device log when it is enabled for bench work
     ├── ota_serve.py            # Serves a signed .ota to a paired scanner, for tests without the desktop
     ├── sign_firmware.py        # Signing key, package signing and checking (owner's PC only, never CI)
@@ -290,6 +291,9 @@ Offline durability is managed by `OutboxStore` in its own ESP32 Non-Volatile Sto
   - `inv_setup`: Provisioned Wi-Fi credentials and 32-byte pairing token.
   - `inv_device`: Persisted display contrast and device preferences.
   - `inv_ota`: The minimum security counter for signed updates (`min_counter`).
+- **Failed reads**: `Preferences` answers a failed read with the default value, as if the key were missing. Never
+  overwrite, erase or ask for something because of one such read: repeat it with `readSucceeds()`
+  (`src/storage/nvs_retry.h`), and let a value that must not be lost read as invalid, not as zero.
 - **15-character namespace limit**: NVS namespace strings must not exceed 15
   characters plus null terminator. Longer strings fail silently with `KEY_TOO_LONG`.
 - **Per-record keys**: Each event is stored under its own key (`e0` through `e127`),
@@ -520,12 +524,13 @@ pio test -e waveshare_esp32s3_nano_usb
 ```
 
 ### Host unit tests (no device required)
-Builds the same Unity suite for the desktop, with stand-ins for the Arduino, NVS and
-mbedtls APIs (`host-tests/shim/`), and runs it. The NVS stand-in injects write failures
-and power loss, so the outbox durability tests run here:
+Builds the same Unity suite for the desktop, with stand-ins for the Arduino, ESP-IDF, NVS and
+mbedtls APIs (`host-tests/shim/`), and runs it. It also runs the whole firmware, `src/main.cpp`
+included, against a fake keypad, scanner module, PC and flash (`host-tests/app/`):
 ```bash
 make -C host-tests test
 make -C host-tests SANITIZE=address,undefined test   # what CI runs
+make -C host-tests CXX=clang++ CC=clang BUILD=build/race SANITIZE=thread race-test   # data races
 ```
 This executes assertions on a 64-bit host. It does not exercise the ESP32 toolchain,
 real NVS partitions or hardware timing.
@@ -590,7 +595,7 @@ Rules that came out of the firmware audit. Keep them:
   sync responses, and a NUL in any BLE field.
 - Clear `networkPauseAcknowledged_` before requesting a new pause. BLE status is written
   only from Core 1.
-- Refuse a TME QTY above 9999.
+- Refuse a label QTY above 99999: the amount field has five digits.
 - A 5xx, or a signed but unreadable 200, counts toward "Sync blocked".
 - Confirm a pending OTA image before a deliberate power-off or re-pair restart. A
   start-up refusal leaves it pending.
@@ -600,7 +605,9 @@ Testing:
 
 - Unit tests run on the host (`host-tests/`) and as Unity tests on the board (`test/`).
   Host shims must never be more permissive than the real libraries. Use the fake clock.
-- A host test goes in `host-tests/tests/`, registered with its `register…Tests()` and
+- A change to what the user sees, or to when a scan is stored, sent or removed, gets an app test in
+  `host-tests/app/` (`APP_TEST`, see `host-tests/README.md`).
+- A host test of one class goes in `host-tests/tests/`, registered with its `register…Tests()` and
   `RUN_TEST`. Each test starts from empty NVS. No real time, sockets or unseeded
   randomness.
 - A bug fix gets a test first, and it must fail without the fix.

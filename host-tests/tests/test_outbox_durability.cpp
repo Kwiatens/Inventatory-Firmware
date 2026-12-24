@@ -24,6 +24,9 @@ void test_host_outbox_low_sequence_of_empty_queue_moves_past_stored_ids();
 void test_host_outbox_queued_scans_keep_their_sequence_at_boot();
 void test_host_outbox_new_device_id_waits_for_an_empty_queue();
 void test_host_outbox_unsaved_device_id_queues_nothing();
+void test_host_outbox_device_id_is_saved_before_the_first_scan();
+void test_host_outbox_damaged_device_id_of_an_empty_queue_is_replaced();
+void test_host_outbox_damaged_device_id_with_scans_waits_for_repair();
 void test_host_outbox_persists_every_event_field();
 void test_host_outbox_truncates_fields_to_their_storage_limits();
 void test_host_outbox_rejects_invalid_scans_before_any_write();
@@ -36,6 +39,8 @@ void test_host_outbox_write_error_during_pop_keeps_event_queued();
 void test_host_outbox_event_ids_are_not_reused_after_drain();
 void test_host_outbox_wrap_around_keeps_order_across_reboot();
 void test_host_outbox_lost_record_blocks_scans_until_repaired();
+void test_host_outbox_repair_after_a_passing_failure_writes_nothing();
+void test_host_outbox_sent_scans_leave_flash();
 void test_host_outbox_repair_of_healthy_queue_reports_nothing_to_repair();
 void test_host_outbox_namespace_too_long_refuses_scans();
 void test_host_outbox_unrecognised_legacy_blob_is_never_destroyed();
@@ -191,6 +196,69 @@ void test_host_outbox_unsaved_device_id_queues_nothing() {
   expectEnqueue(OutboxStore::EnqueueResult::StorageFailed, adjust(outbox, "A1", 2));
   host_nvs::faults() = host_nvs::Faults{};
   expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, "A1", 2));
+}
+
+// Only the write of the new id fails, at the start. A scan stored under an id that is not saved would get
+// another number after the next start, and count twice.
+void test_host_outbox_device_id_is_saved_before_the_first_scan() {
+  OutboxStore before;
+  TEST_ASSERT_TRUE(bootOutbox(before));
+  host_nvs::reboot();
+  OutboxStore outbox;
+  TEST_ASSERT_TRUE(outbox.begin(kNamespace, "r1-new"));
+  host_nvs::faults().failOneWriteAfter = 0;
+  TEST_ASSERT_TRUE(outbox.load());
+  DeviceEventRecord created;
+  expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, "A1", 2, &created));
+
+  host_nvs::reboot();
+  OutboxStore after;
+  TEST_ASSERT_TRUE(bootOutbox(after));
+  DeviceEventRecord kept;
+  TEST_ASSERT_TRUE(after.peek(0, kept));
+  TEST_ASSERT_EQUAL_STRING(created.eventId.c_str(), kept.eventId.c_str());
+}
+
+// There, but unreadable however often it is asked for.
+void damageStoredDeviceId() { host_nvs::storage().at("outbox/inv_outbox").at("device").clear(); }
+
+void test_host_outbox_damaged_device_id_of_an_empty_queue_is_replaced() {
+  OutboxStore before;
+  TEST_ASSERT_TRUE(bootOutbox(before));
+  damageStoredDeviceId();
+  host_nvs::reboot();
+  OutboxStore outbox;
+  TEST_ASSERT_TRUE(bootOutbox(outbox));
+  expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, "A1", 2));
+  host_nvs::reboot();
+  OutboxStore after;
+  TEST_ASSERT_TRUE(after.begin(kNamespace, "r1-new") && after.load());
+  TEST_ASSERT_EQUAL_STRING(kDevice, after.deviceId().c_str());
+}
+
+void test_host_outbox_damaged_device_id_with_scans_waits_for_repair() {
+  OutboxStore before;
+  TEST_ASSERT_TRUE(bootOutbox(before));
+  expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(before, "A1", 2));
+  damageStoredDeviceId();
+  host_nvs::reboot();
+  OutboxStore outbox;
+  TEST_ASSERT_TRUE(outbox.begin(kNamespace, kDevice));
+  TEST_ASSERT_FALSE(outbox.load());
+  TEST_ASSERT_TRUE(outbox.unreadable());
+
+  std::size_t salvaged = 0;
+  std::size_t dropped = 0;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(OutboxStore::RepairResult::Repaired),
+                        static_cast<int>(outbox.repair(salvaged, dropped)));
+  TEST_ASSERT_EQUAL_UINT32(1, salvaged);
+  TEST_ASSERT_EQUAL_UINT32(0, dropped);
+  expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, "A2", 1));
+  host_nvs::reboot();
+  OutboxStore after;
+  TEST_ASSERT_TRUE(bootOutbox(after));
+  const char* const codes[] = {"A1", "A2"};
+  expectQueueCodes(after, codes, 2);
 }
 
 void test_host_outbox_persists_every_event_field() {
@@ -451,6 +519,40 @@ void test_host_outbox_lost_record_blocks_scans_until_repaired() {
   expectQueueCodes(rebooted, persisted, 3);
 }
 
+void test_host_outbox_repair_after_a_passing_failure_writes_nothing() {
+  OutboxStore before;
+  TEST_ASSERT_TRUE(bootOutbox(before));
+  expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(before, "A1", 2));
+  host_nvs::reboot();
+  OutboxStore outbox;
+  TEST_ASSERT_TRUE(outbox.begin(kNamespace, kDevice));
+  // The header can be read, its scan cannot.
+  host_nvs::faults().failReadsAfter = 3;
+  TEST_ASSERT_FALSE(outbox.load());
+  TEST_ASSERT_TRUE(outbox.unreadable());
+
+  host_nvs::reboot();
+  std::size_t salvaged = 0;
+  std::size_t dropped = 0;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(OutboxStore::RepairResult::NothingToRepair),
+                        static_cast<int>(outbox.repair(salvaged, dropped)));
+  TEST_ASSERT_EQUAL_INT(0, static_cast<int>(host_nvs::writes()));
+  const char* const codes[] = {"A1"};
+  expectQueueCodes(outbox, codes, 1);
+}
+
+void test_host_outbox_sent_scans_leave_flash() {
+  OutboxStore outbox;
+  TEST_ASSERT_TRUE(bootOutbox(outbox));
+  const auto entries = [] { return host_nvs::storage().at("outbox/inv_outbox").size(); };
+  expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, "A1", 2));
+  const auto withOneScan = entries();
+  expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, "A2", 2));
+  expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, "A3", 2));
+  TEST_ASSERT_TRUE(outbox.acceptPrefix(3, 0));
+  TEST_ASSERT_EQUAL_UINT32(withOneScan - 1, entries());
+}
+
 void test_host_outbox_repair_of_healthy_queue_reports_nothing_to_repair() {
   OutboxStore outbox;
   TEST_ASSERT_TRUE(bootOutbox(outbox));
@@ -497,7 +599,6 @@ void test_host_outbox_truncated_header_is_never_overwritten() {
   TEST_ASSERT_FALSE(bootOutbox(outbox));
   expectEnqueue(OutboxStore::EnqueueResult::StorageFailed, adjust(outbox, "A", 1));
   // Clearing or rewriting the namespace here would destroy whatever it still holds.
-  TEST_ASSERT_TRUE(prefs.begin(kNamespace, true, kOutboxPartition));
   TEST_ASSERT_EQUAL_UINT32(sizeof(damaged), prefs.getBytesLength("hdr"));
 }
 
@@ -572,6 +673,9 @@ void runHostOutboxDurabilityTests() {
   RUN_TEST(test_host_outbox_queued_scans_keep_their_sequence_at_boot);
   RUN_TEST(test_host_outbox_new_device_id_waits_for_an_empty_queue);
   RUN_TEST(test_host_outbox_unsaved_device_id_queues_nothing);
+  RUN_TEST(test_host_outbox_device_id_is_saved_before_the_first_scan);
+  RUN_TEST(test_host_outbox_damaged_device_id_of_an_empty_queue_is_replaced);
+  RUN_TEST(test_host_outbox_damaged_device_id_with_scans_waits_for_repair);
   RUN_TEST(test_host_outbox_persists_every_event_field);
   RUN_TEST(test_host_outbox_truncates_fields_to_their_storage_limits);
   RUN_TEST(test_host_outbox_rejects_invalid_scans_before_any_write);
@@ -584,6 +688,8 @@ void runHostOutboxDurabilityTests() {
   RUN_TEST(test_host_outbox_event_ids_are_not_reused_after_drain);
   RUN_TEST(test_host_outbox_wrap_around_keeps_order_across_reboot);
   RUN_TEST(test_host_outbox_lost_record_blocks_scans_until_repaired);
+  RUN_TEST(test_host_outbox_repair_after_a_passing_failure_writes_nothing);
+  RUN_TEST(test_host_outbox_sent_scans_leave_flash);
   RUN_TEST(test_host_outbox_repair_of_healthy_queue_reports_nothing_to_repair);
   RUN_TEST(test_host_outbox_namespace_too_long_refuses_scans);
   RUN_TEST(test_host_outbox_unrecognised_legacy_blob_is_never_destroyed);

@@ -223,11 +223,6 @@ void InventatoryScanApp::loop() {
   }
 
   if (powerMode_ == PowerMode::Standby) {
-    if (serviceOta()) {
-      display_.tick();
-      delay(2);
-      return;
-    }
     display_.tick();
     delay(20);
     return;
@@ -322,7 +317,8 @@ void InventatoryScanApp::serviceProvisioning() {
   }
 
   provisioning_.service();
-  if (provisioning_.takePasskeyChanged() && !setupWifiConnecting_) {
+  // Asked in this order, a code that changes while Wi-Fi joins is still drawn after it.
+  if (!setupWifiConnecting_ && provisioning_.takePasskeyChanged()) {
     display_.showSetup(provisioning_.pairingCode(),
                        provisioning_.locked() ? "PAIRING LOCKED" : "BLE READY");
   }

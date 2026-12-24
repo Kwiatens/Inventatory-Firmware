@@ -6,6 +6,7 @@
 #include "setup/setup_state_store.h"
 
 #include "InventatoryScanSecurity.h"
+#include "storage/nvs_retry.h"
 
 namespace inventatory_scan {
 
@@ -28,11 +29,18 @@ bool SetupStateStore::complete() const {
 
 bool SetupStateStore::load(ProvisionedSettings& settings) const {
   settings = {};
-  if (!complete()) return false;
-  settings.wifiSsid = prefs_.getString("ssid", "");
-  settings.wifiPassword = prefs_.getString("password", "");
-  settings.deviceToken = prefs_.getString("token", "");
-  return settings.wifiSsid.length() > 0 && isValidTransportToken(settings.deviceToken);
+  // An open network has an empty password, so a failed read needs a value of its own. No password holds a line break.
+  const String unread("\n");
+  readSucceeds([&] {
+    settings.wifiPassword = prefs_.getString("password", unread);
+    return settings.wifiPassword != unread;
+  });
+  if (settings.wifiPassword == unread) settings.wifiPassword = "";
+  return readSucceeds([&] {
+    settings.wifiSsid = prefs_.getString("ssid", "");
+    settings.deviceToken = prefs_.getString("token", "");
+    return complete() && settings.wifiSsid.length() > 0 && isValidTransportToken(settings.deviceToken);
+  });
 }
 
 bool SetupStateStore::savePending(const ProvisionedSettings& settings) {
@@ -57,11 +65,11 @@ bool SetupStateStore::savePending(const ProvisionedSettings& settings) {
 }
 
 bool SetupStateStore::commit() {
-  if (prefs_.getUInt("magic", 0) != kMagic || prefs_.getUShort("version", 0) != kVersion ||
-      prefs_.getString("ssid", "").length() == 0 || !isValidTransportToken(prefs_.getString("token", ""))) {
-    return false;
-  }
-  return prefs_.putBool("complete", true);
+  const bool staged = readSucceeds([&] {
+    return prefs_.getUInt("magic", 0) == kMagic && prefs_.getUShort("version", 0) == kVersion &&
+           prefs_.getString("ssid", "").length() > 0 && isValidTransportToken(prefs_.getString("token", ""));
+  });
+  return staged && prefs_.putBool("complete", true);
 }
 
 bool SetupStateStore::save(const ProvisionedSettings& settings) {
@@ -70,12 +78,11 @@ bool SetupStateStore::save(const ProvisionedSettings& settings) {
 
 bool SetupStateStore::reserveTransportCounter(uint64_t& counter) {
   if (!complete()) return false;
-  // A missing counter on a complete record fails closed; defaulting to 0 would reuse
-  // counters the desktop has seen.
-  if (!prefs_.isKey("request_counter")) return false;
   if (!counterBlockValid_ || counterNext_ >= counterCeiling_) {
     // The persisted value is the previous block's ceiling; counters at or below it may be sent already.
-    const std::uint64_t base = counterBlockValid_ ? counterCeiling_ : prefs_.getULong64("request_counter", 0);
+    // One that is missing or cannot be read must not look like a low number, so it reads as the highest,
+    // which the next line refuses.
+    const std::uint64_t base = counterBlockValid_ ? counterCeiling_ : prefs_.getULong64("request_counter", UINT64_MAX);
     if (base > UINT64_MAX - kCounterBlock) return false;
     const std::uint64_t ceiling = base + kCounterBlock;
     if (prefs_.putULong64("request_counter", ceiling) != sizeof(ceiling)) return false;

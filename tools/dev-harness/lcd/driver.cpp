@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cassert>
+#include <U8g2lib.h>
 #include "display/display_controller.h"
 using namespace inventatory_scan;
 #define SCREEN(name) std::printf("screen %s\n", name); DisplayController d; d.begin(); d.setBatteryStatus(76, false, false, String()); d.setConnectivity(DisplayConnectivityState::Online, 0);
@@ -11,12 +12,15 @@ static SyncResult res(const char* st, const char* item, const char* msg, const c
 }
 static void tick(DisplayController& d, unsigned long ms = 0) { if (ms) delay(ms); d.tick(); }
 static void run(DisplayController& d, unsigned long ms) { for (unsigned long t = 0; t < ms; t += 40) tick(d, 40); }
-int main(int argc, char** argv) {
+int main() {
+  hostPanel().commands = stdout;
+  // Later than any screen times out, as on a scanner that has been on for a while.
+  delay(10000);
   { SCREEN("boot splash"); d.playBootSplash(1200); }
   { SCREEN("ready"); d.showReady(); tick(d); }
   { SCREEN("ready update"); d.setUpdateAvailable(true); d.showReady(); tick(d); }
   { SCREEN("ready after change"); d.showReady(); d.showResult(res("completed", "FIXED IND 33UH 2.2A 65 MOHM SMD", "", "", 3, 25)); run(d, 4000); }
-  { SCREEN("ready after longest"); d.showReady(); d.showResult(res("completed", "CAPACITOR CER 4.7UF 50V X7R 1206 AUTO QQ", "", "", 1000, 1000)); run(d, 4000); }
+  { SCREEN("ready after longest"); d.showReady(); d.showResult(res("completed", "CAPACITOR CER 4.7UF 50V X7R 1206 AUTO QQ", "", "", 10000, 10000)); run(d, 4000); }
   { SCREEN("ready after one word"); d.showReady(); d.showResult(res("completed", "GRM32ER71H475KA88LXXXXWWWWMMMM1234567890", "", "", -3, 3)); run(d, 4000); }
   { SCREEN("live scan"); d.setConnectivity(DisplayConnectivityState::Syncing, 1); d.showReady(); tick(d); }
   { SCREEN("local empty"); d.setConnectivity(DisplayConnectivityState::PcSearching, 0); d.showReady(); tick(d); }
@@ -48,8 +52,8 @@ int main(int argc, char** argv) {
   { SCREEN("more pending"); d.setConnectivity(DisplayConnectivityState::Syncing, 1, 2);
     d.showReady(); d.showResult(res("completed", "RES 10K", "", "", 1, 6)); }
   { SCREEN("ready problem"); d.setScannerFault(true); d.showReady(); tick(d); }
-  { SCREEN("qty receive 4dig"); d.showQuantity("Checking inventory", "Part RC0603FR-0710KL", "9999", 3, true, QuantityLookupState::Pending); tick(d); }
-  { SCREEN("qty change 4dig"); d.showQuantity("Checking inventory", "Code 1234567", "9999", 3, false, QuantityLookupState::Pending); tick(d); }
+  { SCREEN("qty receive 5dig"); d.showQuantity("Checking inventory", "Part RC0603FR-0710KL", "99999", 4, true, QuantityLookupState::Pending); tick(d); }
+  { SCREEN("qty change 5dig"); d.showQuantity("Checking inventory", "Code 1234567", "99999", 4, false, QuantityLookupState::Pending); tick(d); }
   { SCREEN("qty found"); d.showQuantity("RES 10K OHM 1%", "RC0603FR-0710KL", "12", 1, false, QuantityLookupState::Found); tick(d); }
   { SCREEN("qty long name"); d.showQuantity("RES 10K OHM 1% 0603 THICK FILM", "RC0603", "100", 2, true, QuantityLookupState::NotFound); tick(d); }
   { SCREEN("sending"); d.showSending(); tick(d); }

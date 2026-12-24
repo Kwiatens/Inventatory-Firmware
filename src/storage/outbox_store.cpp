@@ -4,6 +4,7 @@
 #include "storage/outbox_store.h"
 
 #include "InventatoryScanCore.h"
+#include "storage/nvs_retry.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -17,9 +18,6 @@ namespace {
 constexpr char kHeaderKey[] = "hdr";
 constexpr char kLegacyStateKey[] = "state";
 constexpr char kDeviceIdKey[] = "device";
-
-// Tries before a failed NVS read is believed.
-constexpr uint8_t kReadAttempts = 3;
 
 constexpr std::size_t kLegacyCodeLen = 96;
 constexpr std::size_t kLegacyV4CodeLen = 65;
@@ -201,8 +199,9 @@ bool OutboxStore::writeSlot(uint8_t generation, std::size_t slot, const Record& 
 bool OutboxStore::readRecord(Preferences& prefs, uint8_t generation, std::size_t slot, Record& record) {
   char key[8];
   slotKey(generation, slot, key);
-  return prefs.getBytesLength(key) == sizeof(Record) &&
-         prefs.getBytes(key, &record, sizeof(Record)) == sizeof(Record);
+  return readSucceeds([&] {
+    return prefs.getBytesLength(key) == sizeof(Record) && prefs.getBytes(key, &record, sizeof(Record)) == sizeof(Record);
+  });
 }
 
 void OutboxStore::eraseSlot(uint8_t generation, std::size_t slot) {
@@ -211,23 +210,19 @@ void OutboxStore::eraseSlot(uint8_t generation, std::size_t slot) {
   if (prefs_.isKey(key)) prefs_.remove(key);
 }
 
-// isKey() also returns false after a read error, and a header taken for missing is written over. So a
-// key counts as missing only when several lookups agree.
 bool OutboxStore::isStored(Preferences& prefs, const char* key) {
-  for (uint8_t attempt = 0; attempt < kReadAttempts; ++attempt) {
-    if (prefs.isKey(key)) return true;
-  }
-  return false;
+  return readSucceeds([&] { return prefs.isKey(key); });
 }
 
 OutboxStore::HeaderState OutboxStore::readHeader(StoredQueue& stored) {
   auto& prefs = *stored.prefs;
   auto& header = stored.header;
   if (!isStored(prefs, kHeaderKey)) return HeaderState::Absent;
-  if (prefs.getBytesLength(kHeaderKey) != stored.headerBytes ||
-      prefs.getBytes(kHeaderKey, &header, stored.headerBytes) != stored.headerBytes || header.magic != kMagic) {
-    return HeaderState::Invalid;
-  }
+  const bool read = readSucceeds([&] {
+    return prefs.getBytesLength(kHeaderKey) == stored.headerBytes &&
+           prefs.getBytes(kHeaderKey, &header, stored.headerBytes) == stored.headerBytes;
+  });
+  if (!read || header.magic != kMagic) return HeaderState::Invalid;
   // Version 5 uses "e<n>" slots, version 6 "f<n>" slots. Any other version is another layout.
   if (header.version != kVersion && header.version != kVersionAltSlots) return HeaderState::OtherVersion;
   if (!outboxHeaderFieldsValid(header.head, header.count, header.nextSequence, stored.capacity)) {
@@ -296,10 +291,21 @@ void OutboxStore::eraseOldQueue() {
   }
 }
 
+// The id the scans were queued under; empty when none is stored. False when there is one that cannot be read.
+bool OutboxStore::readDeviceId(Preferences& prefs, String& id) {
+  id = String();
+  if (!isStored(prefs, kDeviceIdKey)) return true;
+  return readSucceeds([&] {
+    id = prefs.getString(kDeviceIdKey, "");
+    return id.length() > 0;
+  });
+}
+
 // The scans keep the id they were queued under. See settleDeviceId().
 bool OutboxStore::copyOldDeviceId() {
-  const auto queuedUnder = isStored(oldPrefs_, kDeviceIdKey) ? oldPrefs_.getString(kDeviceIdKey, "") : String();
-  return queuedUnder.length() == 0 || prefs_.putString(kDeviceIdKey, queuedUnder) == queuedUnder.length();
+  String queuedUnder;
+  return readDeviceId(oldPrefs_, queuedUnder) &&
+         (queuedUnder.length() == 0 || prefs_.putString(kDeviceIdKey, queuedUnder) == queuedUnder.length());
 }
 
 // Adds the scans of the old place behind the ones here. The header write is the single commit, and it also
@@ -405,6 +411,14 @@ OutboxStore::MigrationResult OutboxStore::migrateLegacyState() {
 
 bool OutboxStore::load() {
   if (!loadStoredQueue()) return false;
+  String queuedUnder;
+  if (count_ > 0 && !readDeviceId(prefs_, queuedUnder)) {
+    // Sent under a new id, these scans would count twice if the desktop already has them.
+    clear();
+    loaded_ = false;
+    unreadable_ = true;
+    return false;
+  }
   settleDeviceId();
   return true;
 }
@@ -412,13 +426,16 @@ bool OutboxStore::load() {
 // Event ids are built from the device id, so a new id applies only once the queue is empty.
 bool OutboxStore::settleDeviceId() {
   if (deviceIdSettled_ || deviceId_.length() == 0) return true;
-  const auto stored = isStored(prefs_, kDeviceIdKey) ? prefs_.getString(kDeviceIdKey, "") : String();
+  String stored;
+  const bool readable = readDeviceId(prefs_, stored);
+  if (count_ > 0 && !readable) return false;
   if (count_ > 0 && stored.length() > 0) {
     deviceId_ = stored;
     deviceIdSettled_ = true;
   } else {
     // A queue from firmware that did not store the id was made under the one it was built with.
-    deviceIdSettled_ = stored == deviceId_ || prefs_.putString(kDeviceIdKey, deviceId_) == deviceId_.length();
+    deviceIdSettled_ = (readable && stored == deviceId_) ||
+                       prefs_.putString(kDeviceIdKey, deviceId_) == deviceId_.length();
   }
   return deviceIdSettled_;
 }
@@ -596,15 +613,6 @@ OutboxStore::RepairResult OutboxStore::discardUnreadableQueue(bool oldIsLost, st
   return RepairResult::Repaired;
 }
 
-// Reads one record for repair, retrying a transient NVS failure before the record counts as lost.
-bool OutboxStore::readRecordForRepair(const StoredQueue& stored, std::size_t offset, Record& record) {
-  const auto slot = (stored.header.head + offset) % stored.capacity;
-  for (uint8_t attempt = 0; attempt < kReadAttempts; ++attempt) {
-    if (readRecord(*stored.prefs, generationOf(stored.header.version), slot, record)) return true;
-  }
-  return false;
-}
-
 OutboxStore::RepairResult OutboxStore::repair(std::size_t& salvaged, std::size_t& dropped) {
   salvaged = 0;
   dropped = 0;
@@ -627,7 +635,8 @@ OutboxStore::RepairResult OutboxStore::repair(std::size_t& salvaged, std::size_t
   if (isOld(stored) && !copyOldDeviceId()) return RepairResult::StorageFailed;
   Record record;
   for (std::size_t offset = 0; offset < stored.header.count; ++offset) {
-    if (!readRecordForRepair(stored, offset, record)) {
+    const auto slot = (stored.header.head + offset) % stored.capacity;
+    if (!readRecord(*stored.prefs, oldGeneration, slot, record)) {
       ++dropped;
     } else if (writeSlot(newGeneration, salvaged, record)) {
       ++salvaged;
@@ -641,6 +650,9 @@ OutboxStore::RepairResult OutboxStore::repair(std::size_t& salvaged, std::size_t
     for (std::size_t slot = 0; slot < kCapacity; ++slot) eraseSlot(oldGeneration, slot);
     takeOverNewerOldQueue();
   }
+  // The operator gave up what cannot be read. That includes the id, or no scan could be stored again.
+  String queuedUnder;
+  if (!readDeviceId(prefs_, queuedUnder)) prefs_.putString(kDeviceIdKey, deviceId_);
   settleDeviceId();
 
   loaded_ = true;

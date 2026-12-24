@@ -36,6 +36,8 @@ void InventatoryScanApp::enterStandby() {
   wifiConnectedReported_ = false;
 
   networkPowerOffRequested_ = true;
+  // An acknowledgement left from an update that just ended would leave Wi-Fi on.
+  networkPauseAcknowledged_ = false;
   networkPaused_ = true;
   scanner_.suspend();
   powerMode_ = PowerMode::Standby;
@@ -274,7 +276,7 @@ void InventatoryScanApp::requestQuickLabelPrint(uint8_t presetIndex) {
   while (bootNonce_ == 0) bootNonce_ = esp_random() & 0xFFFFFFUL;
   pendingQuickLabelPrintId_ = clientConfig_.deviceId + String("-label-") + String(bootNonce_, HEX) + String("-") +
                                 String(syncSequence_++);
-  pendingQuickLabelPrintStartedAt_ = millis();
+  quickLabelPrintHeardAt_ = millis();
   pendingQuickLabelPresetIndex_ = presetIndex;
   pendingQuickLabelRevision_ = quickLabelRevision_;
   state_ = State::PrintingLabel;

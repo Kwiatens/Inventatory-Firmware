@@ -12,11 +12,12 @@ class MDNSClass {
   bool begin(const char*) { return true; }
   int queryService(const char*, const char*) {
     ++hostNetwork().mdnsQueries;
+    delay(hostNetwork().mdnsTakesMs);
     return hostNetwork().mdnsFindsServer ? 1 : 0;
   }
   IPAddress IP(int) { return hostNetwork().serverAddress; }
   uint16_t port(int) { return hostNetwork().serverPort; }
-  String hostname(int) { return String("inventatory.local"); }
+  String hostname(int) { return hostNetwork().mdnsHostName.c_str(); }
 };
 
-inline MDNSClass MDNS;
+extern MDNSClass MDNS;

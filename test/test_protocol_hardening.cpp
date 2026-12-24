@@ -140,12 +140,12 @@ String labelWithQuantity(const char* quantityText) {
 }
 
 void test_decodeComponentDataMatrix_quantity_bounds() {
-  // A quantity above 9999 rejects the scan rather than truncating it.
+  // A quantity above 99999 rejects the scan rather than truncating it.
   DecodedComponentFields decoded;
-  TEST_ASSERT_FALSE(decodeComponentDataMatrix(labelWithQuantity("10000"), decoded));
+  TEST_ASSERT_FALSE(decodeComponentDataMatrix(labelWithQuantity("100000"), decoded));
 
-  TEST_ASSERT_TRUE(decodeComponentDataMatrix(labelWithQuantity("9999"), decoded));
-  TEST_ASSERT_EQUAL_INT(9999, decoded.quantity);
+  TEST_ASSERT_TRUE(decodeComponentDataMatrix(labelWithQuantity("99999"), decoded));
+  TEST_ASSERT_EQUAL_INT(99999, decoded.quantity);
 
   // Zero is not a quantity; the default of one stays.
   TEST_ASSERT_TRUE(decodeComponentDataMatrix(labelWithQuantity("0"), decoded));
@@ -153,18 +153,18 @@ void test_decodeComponentDataMatrix_quantity_bounds() {
 }
 
 void test_parseTmeBagLabel_quantity_bounds() {
-  // A TME quantity above 9999 refuses the label. Before, "10000" showed and was added as 1000.
+  // A larger TME quantity refuses the label. Cut to the digits of the screen it would add a wrong amount.
   TmeBagLabel label;
-  TEST_ASSERT_FALSE(parseTmeBagLabel("QTY:10000 PN:0ZCM0010FF2G MPN:0ZCM0010FF2G", label));
+  TEST_ASSERT_FALSE(parseTmeBagLabel("QTY:100000 PN:0ZCM0010FF2G MPN:0ZCM0010FF2G", label));
   TEST_ASSERT_FALSE(parseTmeBagLabel("QTY:999999 PN:0ZCM0010FF2G MPN:0ZCM0010FF2G", label));
   TEST_ASSERT_FALSE(parseTmeBagLabel("QTY:99999999999999999999 PN:0ZCM0010FF2G MPN:0ZCM0010FF2G", label));
 
-  TEST_ASSERT_TRUE(parseTmeBagLabel("QTY:9999 PN:0ZCM0010FF2G MPN:0ZCM0010FF2G", label));
-  TEST_ASSERT_EQUAL_INT(9999, label.quantity);
+  TEST_ASSERT_TRUE(parseTmeBagLabel("QTY:99999 PN:0ZCM0010FF2G MPN:0ZCM0010FF2G", label));
+  TEST_ASSERT_EQUAL_INT(99999, label.quantity);
   QuantityComposer composer;
   composer.setDefaultValue(label.quantity);
-  TEST_ASSERT_EQUAL_STRING("9999", composer.displayText().c_str());
-  TEST_ASSERT_EQUAL_INT(9999, composer.consume(true));
+  TEST_ASSERT_EQUAL_STRING("99999", composer.displayText().c_str());
+  TEST_ASSERT_EQUAL_INT(99999, composer.consume(true));
 
   // Leading zeros are digits, not extra quantity; zero keeps the default of one.
   TEST_ASSERT_TRUE(parseTmeBagLabel("QTY:0005 PN:0ZCM0010FF2G MPN:0ZCM0010FF2G", label));
@@ -180,7 +180,8 @@ void test_quantity_composer_limit() {
   composer.appendDigit('9');
   composer.appendDigit('9');
   composer.appendDigit('9');
-  TEST_ASSERT_EQUAL_INT(9999, composer.valueOrOne());
+  composer.appendDigit('9');
+  TEST_ASSERT_EQUAL_INT(99999, composer.valueOrOne());
 }
 
 void test_wipeSecret_clears_buffer() {

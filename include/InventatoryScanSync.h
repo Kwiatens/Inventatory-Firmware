@@ -72,8 +72,9 @@ inline bool isInventoryResultStatus(const String& status) {
   return status == "completed" || status == "completed_with_warning" || status == "failed";
 }
 
+// "pending": the printer is still busy, and the same request asks again.
 inline bool isQuickLabelPrintStatus(const String& status) {
-  return status == "completed" || status == "failed";
+  return status == "completed" || status == "failed" || status == "pending";
 }
 
 inline const char* syncEventType(DeviceEventKind kind) {

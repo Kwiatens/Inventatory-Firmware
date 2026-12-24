@@ -41,8 +41,9 @@ SIGNATURE_BYTES = 64
 PREFIX_BYTES = HEADER_BYTES + SIGNATURE_BYTES
 TEXT_BYTES = 32
 KEY_ID_BYTES = 8
-# The app partitions in partitions.csv; the scanner refuses a larger image anyway.
-PARTITION_BYTES = 0x300000
+# The update slots of the first scanners. A Wi-Fi update cannot change the partition table, so a scanner that was
+# never updated over USB still has them, although partitions.csv has larger ones now. It refuses a larger image.
+MAX_IMAGE_BYTES = 0x190000
 # First byte of an ESP32 app image.
 ESP_IMAGE_MAGIC = 0xE9
 # Order of the P-256 group, for the low-S form and the DER range check.
@@ -204,8 +205,8 @@ def verify_signature(public_key, header, signature):
 
 
 def build_package(key_path, image, product, hardware, version, security_counter, passin=None):
-    if len(image) == 0 or len(image) > PARTITION_BYTES:
-        raise SignError(f"the image must be 1 to {PARTITION_BYTES} bytes, it is {len(image)}")
+    if len(image) == 0 or len(image) > MAX_IMAGE_BYTES:
+        raise SignError(f"the image must be 1 to {MAX_IMAGE_BYTES} bytes, it is {len(image)}")
     if image[0] != ESP_IMAGE_MAGIC:
         raise SignError("this is not an ESP32 app image (first byte is not 0xE9); sign firmware.bin")
     public_key = public_key_from_private(key_path, passin)

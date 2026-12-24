@@ -6,29 +6,46 @@
 
 #include "Arduino.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
 
-struct HostConnection {
-  bool wifiConnected = true;
-  bool mdnsFindsServer = true;
-  bool connectSucceeds = true;
+struct HostNetwork {
+  // The access point. The scanner joins it with WiFi.begin(), after joinMs.
+  std::atomic<bool> accessPointUp{true};
+  std::string ssid = "bench";
+  std::string password = "password";
+  unsigned long joinMs = 300;
+
+  std::atomic<bool> mdnsFindsServer{true};
+  std::string mdnsHostName = "inventatory.local";
+  // A real query blocks its caller for the whole 3 s, whoever answers.
+  unsigned long mdnsTakesMs = 0;
   IPAddress serverAddress{192, 168, 1, 20};
   uint16_t serverPort = 8787;
-  std::string request;   // bytes written by the code under test on the current connection
-  std::string response;  // bytes the server sends, from the responder
+  std::atomic<bool> connectSucceeds{true};
+  // How long a connection attempt takes before it fails; the caller's own limit applies.
+  unsigned long connectFailsAfterMs = 0;
+  // Bytes the connection takes before it breaks, as when Wi-Fi drops in the middle of a request.
+  std::atomic<std::size_t> bytesAccepted{SIZE_MAX};
+
+  // Gets the whole request at the first read and returns the bytes to answer. Unset or an empty answer: silence.
+  std::function<std::string(const std::string& request)> responder;
+  // When the answer arrives, counted from the request.
+  unsigned long answerAfterMs = 0;
+
+  // The last connection, for tests of the client itself.
+  std::string request;
+  std::string response;
   std::size_t readPos = 0;
   bool responded = false;
-  // The timeout the code under test passed to the last connect(), and how many mDNS queries it made.
+  unsigned long answerAt = 0;
   long lastConnectTimeoutMs = -1;
   int mdnsQueries = 0;
-  // Called on the first read with the request; returns the response. Unset: server stays silent.
-  std::function<std::string(const std::string& request)> responder;
 };
 
-inline HostConnection& hostNetwork() {
-  static HostConnection state;
-  return state;
-}
+HostNetwork& hostNetwork();
+// Back to a working network with no responder, and the scanner joined to it.
+void resetHostNetwork();

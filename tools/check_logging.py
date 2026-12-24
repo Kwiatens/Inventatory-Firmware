@@ -12,6 +12,8 @@ Usage, from the repository root:
     python3 tools/check_logging.py
 
 String literals and comments are ignored, so a ';' or a word in a message does not hide or fake a match.
+It also fails when a function leaves a derived transport key on the stack.
+
 A pass proves that no logging call names one of these values directly. It does not follow a value
 through other variables, so a review still checks new log lines.
 """
@@ -43,6 +45,9 @@ RULES = (
         re.compile(r"sendDebugMessage\([^;]*\b(?:trimmed|manufacturerPartNumber)"),
     ),
 )
+
+# The keys derived from the pairing token. No test can look at the stack after the function returned.
+KEY_BUFFER = re.compile(r"\buint8_t (root|key)\[\d+\]")
 
 
 # String literals and comments are blanked before matching, keeping their newlines, so a ';' or a word in a
@@ -77,10 +82,17 @@ def main() -> int:
                     line = text.count("\n", 0, match.start()) + 1
                     print(f"{path.relative_to(ROOT)}:{line}: {description}", file=sys.stderr)
                     failures += 1
+        for match in KEY_BUFFER.finditer(code):
+            name = match.group(1)
+            function = code[match.end():].split("\n}\n", 1)[0]
+            if f"wipeSecret({name}, sizeof({name}));" not in function:
+                line = code.count("\n", 0, match.start()) + 1
+                print(f"{path.relative_to(ROOT)}:{line}: a key that is never wiped", file=sys.stderr)
+                failures += 1
     if failures:
-        print(f"{failures} logging rule violation(s).", file=sys.stderr)
+        print(f"{failures} rule violation(s).", file=sys.stderr)
         return 1
-    print(f"{checked} source files: no logging call names a sensitive value.")
+    print(f"{checked} source files: no logging call names a sensitive value, and the derived keys are wiped.")
     return 0
 
 

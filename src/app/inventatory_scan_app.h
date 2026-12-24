@@ -72,6 +72,7 @@ class InventatoryScanApp {
   void handleScan(const String& code);
   void pollScanner();
   void showScanRefusal(const char* screenMessage, const char* logMessage);
+  void refuseUnknownLabel(const char* logMessage);
   bool queueEvent(DeviceEventKind kind, const String& code, int value,
                   const String& manufacturer = String(), const String& manufacturerPartNumber = String(),
                   const String& encodedPartName = String());
@@ -81,6 +82,7 @@ class InventatoryScanApp {
   void handleAddSubtract(bool add);
   void confirmReprovision();
   void confirmRepair();
+  void openDiscardQuestion();
   void confirmDiscard();
   void openMenu();
   void returnToReady();
@@ -144,13 +146,14 @@ class InventatoryScanApp {
   void submitCurrent(char action);
   void maybeSync();
   void handleSyncResponse(const SyncResponse& response);
+  void finishQuickLabelPrint(const SyncResponse& response);
   void updateConnectivityDisplay();
   bool scannerFaulted() const;
   DisplayConnectivityState connectivityState() const;
   String syncMode() const;
   void reconnectWiFiWorker();
   void logState(const char* reason) const;
-  void setAwaitingQuantity();
+  void setAwaitingQuantity(const String& label);
   void resetPending();
   void openQuickLabels();
   void openQuickSettings();
@@ -182,7 +185,8 @@ class InventatoryScanApp {
   void serviceProvisioning();
   bool beginNormalRuntime(const ProvisionedSettings& settings);
   bool enterSetupAfterRuntimeFailure();
-  bool pauseNetworkForSetupTransition();
+  // False when the network worker did not stop in time, and then it goes on.
+  bool pauseNetworkForSetupTransition(unsigned long timeoutMs = 1000UL);
   void resumeNetworkAfterSetupTransition();
 
   Gm65Scanner scanner_;
@@ -245,6 +249,9 @@ class InventatoryScanApp {
   InventatoryClient client_;
   InventatoryClientConfig clientConfig_;
   QuantityComposer quantity_;
+  // The whole text of the label whose amount is open, and when the module last read it.
+  String openLabel_;
+  unsigned long openLabelReadAt_ = 0;
   String scannedCode_;
   // Vendor bag main code, sent as the event code. Empty when not a vendor bag.
   String scannedEventCode_;
@@ -269,11 +276,10 @@ class InventatoryScanApp {
   // Set once an offer was declined, refused or empty, so the Ready screen stops showing the desktop's
   // offer until a restart. A new request clears it.
   bool otaHintsMuted_ = false;
-  // The wait for an offer ends on timeout or C; once the install starts it runs to the end.
-  unsigned long otaRequestedAt_ = 0;
+  // The wait for Wi-Fi and an offer ends on timeout or C; once the download starts it runs to the end.
+  unsigned long otaWaitStartedAt_ = 0;
   unsigned long otaLastOfferAttempt_ = 0;
   unsigned long otaConsentShownAt_ = 0;
-  bool otaUploadStarted_ = false;
   // The verified header of the offered package; cleared when the update ends.
   FirmwarePackageHeader otaHeader_;
   // Last percent drawn; redraw only when it changes.
@@ -318,9 +324,9 @@ class InventatoryScanApp {
   bool loopStarted_ = false;
   // Random per boot, so request ids that embed a sequence (quick-label prints) do not repeat.
   uint32_t bootNonce_ = 0;
-  // When the current quick-label print was first issued. Transient failures retry the same request
-  // id, which the desktop answers from its cache, until this window passes.
-  unsigned long pendingQuickLabelPrintStartedAt_ = 0;
+  // When the current quick-label print was asked for, or last answered. Transient failures retry the same
+  // request id, which the desktop answers from its cache, until a window from here passes.
+  unsigned long quickLabelPrintHeardAt_ = 0;
   uint32_t syncSequence_ = 1;
   uint32_t lookupSequence_ = 1;
   uint8_t lookupMissCount_ = 0;
@@ -335,6 +341,8 @@ class InventatoryScanApp {
   uint8_t pendingQuickLabelPresetIndex_ = 0;
   uint32_t pendingQuickLabelRevision_ = 0;
   String lastSyncHeadEventId_;
+  // The scan the discard question is about.
+  String discardEventId_;
   BlockedHeadTracker outboxBlockedHead_;
 };
 
