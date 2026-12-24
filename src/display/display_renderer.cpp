@@ -136,7 +136,7 @@ DisplayRenderer::HeaderSlot DisplayRenderer::headerSlotFor(const DisplayModel& m
       slot.text = pcStatusText(model);
       slot.font = style::kFontRegular;
     }
-  } else if (page == HeaderPage::Status && model.showPcStatus) {
+  } else if (page == HeaderPage::Status && (model.showPcStatus || (model.titleShowsPc && model.batteryCharging))) {
     slot.text = !model.batteryCharging ? pcStatusText(model)
                 : (model.batteryChargeDone || model.batteryPercent >= 100) ? String("Charged")
                                                                            : String("Charging");
@@ -269,6 +269,113 @@ void DisplayRenderer::drawTask(const DisplayModel& model) {
   drawWrapped(style::kContentX, secondaryY, style::kContentW, model.secondary, 1, style::kTextLineStep);
 }
 
+// One bar block, filled from the bottom. Empty blocks keep a one-pixel floor.
+// Catching up with the PC. Grey: the PC has the scans. Solid: they are in stock. The count gets the room of
+// its widest value, so the line stays put while the number grows.
+void DisplayRenderer::drawSync(const DisplayModel& model, const RenderActivity& activity) {
+  lcd_.setFont(style::kFontHeading);
+  const String total = model.amount.substring(model.amount.indexOf('/') + 1);
+  const int countW = lcd_.getStrWidth((total + "/" + total).c_str());
+  const int labelW = lcd_.getStrWidth(model.primary.c_str());
+  const int x = (style::kScreenW - labelW - style::kSyncCountGap - countW) / 2;
+  lcd_.drawStr(x, style::kStatusTitleY, model.primary.c_str());
+  lcd_.drawStr(x + labelW + style::kSyncCountGap + countW - lcd_.getStrWidth(model.amount.c_str()),
+               style::kStatusTitleY, model.amount.c_str());
+
+  const int width = activity.syncBarW;
+  if (width < 5) return;
+  const int left = (style::kScreenW - width) / 2;
+  lcd_.drawFrame(left, style::kSyncBarY, width, style::kSyncBarH);
+  const int room = width - 4;
+  const int solid = std::min(activity.syncConfirmedPx, room);
+  const int grey = std::min(activity.syncSentPx, room);
+  for (int column = solid; column < grey; ++column) {
+    for (int row = column & 1; row < style::kSyncBarH - 4; row += 2) {
+      lcd_.drawPixel(left + 2 + column, style::kSyncBarY + 2 + row);
+    }
+  }
+  if (solid > 0) lcd_.drawBox(left + 2, style::kSyncBarY + 2, solid, style::kSyncBarH - 4);
+}
+
+// Connected screens: a centred status and the part below. A long part takes two lines.
+void DisplayRenderer::drawStatus(const DisplayModel& model) {
+  lcd_.setFont(style::kFontRegular);
+  const bool wraps = model.errorCode.length() == 0 &&
+                     static_cast<int>(lcd_.getStrWidth(model.secondary.c_str())) > style::kStatusTextW;
+  drawCentered(style::kFontHeading, wraps ? style::kStatusTitleWrapY : style::kStatusTitleY, model.primary);
+  if (model.errorCode.length() > 0) {
+    drawErrorCodeLine((style::kScreenW - errorCodeLineWidth(model.errorCode)) / 2, style::kStatusTextY,
+                      model.errorCode);
+    return;
+  }
+  if (!wraps) {
+    drawCenteredLine(style::kStatusTextY, model.secondary);
+    return;
+  }
+  const NameLines name = splitName(model.secondary);
+  drawCenteredLine(style::kStatusTextWrapY, name.first);
+  drawCenteredLine(style::kStatusTextWrapY + style::kStatusLineStep, name.second);
+}
+
+// One centred line in the regular face. A shortened line is centred as it is drawn.
+void DisplayRenderer::drawCenteredLine(int baselineY, const String& text) {
+  lcd_.setFont(style::kFontRegular);
+  String line = text;
+  std::size_t kept = text.length();
+  while (kept > 0 && static_cast<int>(lcd_.getStrWidth(line.c_str())) > style::kStatusTextW) {
+    --kept;
+    while (kept > 0 && text[kept - 1] == ' ') --kept;
+    line = text.substring(0, kept) + "...";
+  }
+  lcd_.drawStr((style::kScreenW - static_cast<int>(lcd_.getStrWidth(line.c_str()))) / 2, baselineY, line.c_str());
+}
+
+// Splits a long name at the space that gives two lines of about the same width, so no word is left alone.
+// A part number without a usable space fills the first line and continues on the second.
+DisplayRenderer::NameLines DisplayRenderer::splitName(const String& text) {
+  lcd_.setFont(style::kFontRegular);
+  int best = -1;
+  int bestWidth = 0;
+  for (int space = text.indexOf(' '); space >= 0; space = text.indexOf(' ', space + 1)) {
+    const int first = lcd_.getStrWidth(text.substring(0, space).c_str());
+    if (first > style::kStatusTextW) break;
+    const int widest = std::max(first, static_cast<int>(lcd_.getStrWidth(text.substring(space + 1).c_str())));
+    if (best < 0 || widest < bestWidth) {
+      best = space;
+      bestWidth = widest;
+    }
+  }
+  if (best > 0) return {text.substring(0, best), text.substring(best + 1)};
+  constexpr int kShortestRest = 4;
+  int fit = static_cast<int>(text.length());
+  while (fit > 1 && static_cast<int>(lcd_.getStrWidth(text.substring(0, fit).c_str())) > style::kStatusTextW) --fit;
+  fit = std::max(1, std::min(fit, static_cast<int>(text.length()) - kShortestRest));
+  return {text.substring(0, fit), text.substring(fit)};
+}
+
+// The change a scan made. The sign is drawn, because the minus of the font is too short to notice.
+void DisplayRenderer::drawAmount(const DisplayModel& model) {
+  lcd_.setFont(style::kFontRegular);
+  const bool wraps = static_cast<int>(lcd_.getStrWidth(model.secondary.c_str())) > style::kStatusTextW;
+  const int baseline = wraps ? style::kAmountWrapY : style::kAmountY;
+  const bool plus = model.amount.startsWith("+");
+  const bool sign = plus || model.amount.startsWith("-");
+  const String digits = sign ? model.amount.substring(1) : model.amount;
+  const int signW = sign ? style::kAmountSignW + style::kAmountSignGap : 0;
+  lcd_.setFont(style::kFontAmount);
+  const int x = (style::kScreenW - signW - static_cast<int>(lcd_.getStrWidth(digits.c_str()))) / 2;
+  lcd_.drawStr(x + signW, baseline, digits.c_str());
+  if (sign) lcd_.drawBox(x, baseline - 6, style::kAmountSignW, 2);
+  if (plus) lcd_.drawBox(x + 3, baseline - 9, 2, style::kAmountSignW);
+  if (!wraps) {
+    drawCenteredLine(style::kAmountTextY, model.secondary);
+    return;
+  }
+  const NameLines name = splitName(model.secondary);
+  drawCenteredLine(style::kAmountTextWrapY, name.first);
+  drawCenteredLine(style::kAmountTextWrapY + style::kAmountLineStep, name.second);
+}
+
 void DisplayRenderer::drawQuantity(const DisplayModel& model, const RenderActivity& activity) {
   lcd_.setFont(style::kFontHeading);
   const bool itemFits = lcd_.getStrWidth(model.primary.c_str()) <= style::kContentW;
@@ -327,12 +434,20 @@ void DisplayRenderer::drawList(const DisplayModel& model) {
   }
 }
 
+static const char kErrorCodeLabel[] = "Error code ";
+
+int DisplayRenderer::errorCodeLineWidth(const String& code) {
+  lcd_.setFont(style::kFontRegular);
+  const int labelWidth = lcd_.getStrWidth(kErrorCodeLabel);
+  lcd_.setFont(style::kFontHeading);
+  return labelWidth + lcd_.getStrWidth(code.c_str());
+}
+
 // "Error code" in the regular face, with the code after it in bold, on one baseline.
 void DisplayRenderer::drawErrorCodeLine(int x, int baselineY, const String& code) {
-  static const char kLabel[] = "Error code ";
   lcd_.setFont(style::kFontRegular);
-  lcd_.drawStr(x, baselineY, kLabel);
-  const int labelWidth = lcd_.getStrWidth(kLabel);
+  lcd_.drawStr(x, baselineY, kErrorCodeLabel);
+  const int labelWidth = lcd_.getStrWidth(kErrorCodeLabel);
   lcd_.setFont(style::kFontHeading);
   drawClipped(x + labelWidth, baselineY, style::kHeaderRightX - x - labelWidth, code);
 }
@@ -655,6 +770,9 @@ void DisplayRenderer::render(const DisplayModel& model, const RenderActivity& ac
         case DisplayBodyKind::Quantity: drawQuantity(model, activity); break;
         case DisplayBodyKind::Result: drawResult(model); break;
         case DisplayBodyKind::List: drawList(model); break;
+        case DisplayBodyKind::Sync: drawSync(model, activity); break;
+        case DisplayBodyKind::Amount: drawAmount(model); break;
+        case DisplayBodyKind::Status: drawStatus(model); break;
         case DisplayBodyKind::Fault: drawFault(model); break;
         case DisplayBodyKind::Contrast: drawContrast(model); break;
         case DisplayBodyKind::Choice: drawChoice(model); break;

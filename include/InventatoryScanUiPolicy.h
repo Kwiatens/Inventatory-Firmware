@@ -28,6 +28,119 @@ constexpr std::size_t kEnergyPageCount = 2U;
 
 constexpr bool displayQueueDepth(std::size_t queueDepth) { return queueDepth > 0; }
 
+// Without a PC the Ready screen looks as usual until this many places are left.
+constexpr std::size_t kQueueSpaceWarning = 32U;
+constexpr std::size_t queueSpaceLeft(std::size_t stored, std::size_t capacity) {
+  return stored < capacity ? capacity - stored : 0U;
+}
+
+// Sync screen timing.
+constexpr uint32_t kQueueSyncedHoldMs = 2500UL;
+// The sync bar closes in the last part of that time.
+constexpr uint32_t kSyncBarCloseMs = 320UL;
+// A scan made while the PC is connected gets the sync screen only when it takes this long.
+constexpr uint32_t kQueueLiveSyncMs = 3000UL;
+constexpr uint32_t kQueueNoProgressMs = 30000UL;
+constexpr uint32_t kQueueBarStepMs = 80UL;
+
+// Counts one catch-up: the scans that waited for the PC, from the first one sent to the last confirmed.
+// Fed on every loop pass with the scans still stored here and those the PC has but has not confirmed.
+class QueueSyncTracker {
+ public:
+  void update(uint32_t now, bool linked, std::size_t stored, std::size_t onPc) {
+    const std::size_t outstanding = stored + onPc;
+    linked_ = linked;
+    if (!linked) {
+      // The next connection starts a new count from what is left.
+      active_ = false;
+      holding_ = false;
+      rejected_ = 0;
+      backlog_ = outstanding > 0;
+      outstanding_ = outstanding;
+      progressAt_ = now;
+      return;
+    }
+    if (holding_ && (outstanding > 0 || now - syncedAt_ >= kQueueSyncedHoldMs)) holding_ = false;
+    if (!active_) {
+      if (outstanding == 0 || outstanding_ == 0) progressAt_ = now;
+      if (outstanding == 0) backlog_ = false;
+      if (outstanding > 0 && (backlog_ || now - progressAt_ >= kQueueLiveSyncMs)) {
+        active_ = true;
+        backlog_ = false;
+        total_ = outstanding;
+        rejected_ = 0;
+        progressAt_ = now;
+      }
+    } else if (outstanding > outstanding_) {
+      total_ += outstanding - outstanding_;
+    } else if (outstanding < outstanding_) {
+      progressAt_ = now;
+      // A rejected scan leaves the count when it leaves the queue; it was never synced.
+      const std::size_t left = outstanding_ - outstanding;
+      const std::size_t dropped = rejected_ < left ? rejected_ : left;
+      rejected_ -= dropped;
+      total_ -= dropped;
+      if (outstanding == 0) {
+        active_ = false;
+        holding_ = total_ > 0;
+        syncedAt_ = now;
+      }
+    }
+    outstanding_ = outstanding;
+  }
+
+  // The next scan to leave the queue was rejected or discarded.
+  void noteRejected() {
+    if (active_) ++rejected_;
+  }
+
+  bool linked() const { return linked_; }
+  bool syncing() const { return active_; }
+  bool synced() const { return holding_; }
+  bool closing(uint32_t now) const { return holding_ && now - syncedAt_ >= kQueueSyncedHoldMs - kSyncBarCloseMs; }
+  bool visible() const { return active_ || holding_; }
+  bool waiting(uint32_t now) const { return active_ && now - progressAt_ >= kQueueNoProgressMs; }
+  std::size_t total() const { return total_; }
+  std::size_t done() const { return total_ > outstanding_ ? total_ - outstanding_ : 0; }
+  std::size_t outstanding() const { return outstanding_; }
+
+ private:
+  bool linked_ = false;
+  bool backlog_ = false;
+  bool active_ = false;
+  bool holding_ = false;
+  std::size_t outstanding_ = 0;
+  std::size_t total_ = 0;
+  std::size_t rejected_ = 0;
+  uint32_t progressAt_ = 0;
+  uint32_t syncedAt_ = 0;
+};
+
+// Filled pixels of a queue bar, counted across all its blocks.
+constexpr int queueBarPixels(std::size_t scans, std::size_t capacity, int fullPixels) {
+  return capacity == 0 ? 0
+         : scans >= capacity
+             ? fullPixels
+             : static_cast<int>((scans * static_cast<std::size_t>(fullPixels) + capacity / 2U) / capacity);
+}
+
+// The count to show beside a moving bar: never ahead of what the bar shows.
+constexpr std::size_t queueBarCount(int pixels, std::size_t done, std::size_t total, int fullPixels) {
+  return pixels >= queueBarPixels(done, total, fullPixels)
+             ? done
+             : static_cast<std::size_t>(pixels) * total / static_cast<std::size_t>(fullPixels);
+}
+
+// One animation step towards the target: one scan at a time, faster over a long distance.
+constexpr int queueBarStep(int current, int target, int minStep) {
+  return current == target ? target
+         : current < target
+             ? (target - current <= minStep ? target
+                                            : current + ((target - current) / 6 > minStep ? (target - current) / 6 : minStep))
+             : (current - target <= minStep ? target
+                                            : current - ((current - target) / 6 > minStep ? (current - target) / 6 : minStep));
+}
+
 template <typename PrefixWidth>
 std::size_t displayClippedPrefixLength(std::size_t textLength, int maxWidth,
                                        int ellipsisWidth, PrefixWidth prefixWidth) {

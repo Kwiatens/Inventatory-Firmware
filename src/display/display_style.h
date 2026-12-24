@@ -156,6 +156,31 @@ constexpr int kPowerOffMarkX = (kScreenW - kMarkCols * kBootMarkUnit) / 2;
 constexpr int kPowerOffMarkY = 12;
 constexpr int kPowerOffTextY = 60;
 
+// Status screen: centred between the header and the footer, for one or two lines below the status.
+constexpr int kStatusTitleY = 31;
+constexpr int kStatusTextY = 44;
+constexpr int kStatusTitleWrapY = 25;
+constexpr int kStatusTextWrapY = 37;
+constexpr int kStatusTextW = 122;  // as wide as the line under the header
+constexpr int kStatusLineStep = 12;
+
+// Amount screen: the change in large digits, the part name below it on one or two lines.
+constexpr int kAmountY = 32;
+constexpr int kAmountTextY = 46;
+constexpr int kAmountWrapY = 28;
+constexpr int kAmountTextWrapY = 39;
+constexpr int kAmountLineStep = 11;
+constexpr int kAmountSignW = 8;
+constexpr int kAmountSignGap = 3;
+
+// Sync screen: the count on the title line of the status screen, the bar in place of the line below it.
+constexpr int kSyncBarY = 37;
+constexpr int kSyncBarW = 100;
+constexpr int kSyncBarH = 9;
+constexpr int kSyncFillW = kSyncBarW - 4;
+constexpr int kSyncBarOpenStep = 25;
+constexpr int kSyncCountGap = 6;
+
 constexpr int kContrastValueY = 38;
 constexpr int kContrastBarW = 70;
 constexpr int kContrastBarX = (kScreenW - kContrastBarW) / 2;
@@ -183,5 +208,6 @@ static const uint8_t* const kFontRegular = u8g2_font_helvR08_tf;
 static const uint8_t* const kFontHeading = u8g2_font_helvB08_tf;
 static const uint8_t* const kFontValue = u8g2_font_profont15_tf;
 static const uint8_t* const kFontBrand = u8g2_font_helvB10_tr;
+static const uint8_t* const kFontAmount = u8g2_font_helvB14_tn;
 
 }  // namespace inventatory_scan::style

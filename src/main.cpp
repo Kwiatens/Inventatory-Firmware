@@ -16,7 +16,13 @@ static bool appReady = false;
 static constexpr unsigned long kHealthyUptimeMs = 30000UL;
 
 static void confirmFirmwareWhenHealthy() {
-  if (millis() >= kHealthyUptimeMs) confirmRunningFirmware("healthy start");
+  if (millis() < kHealthyUptimeMs) return;
+  confirmRunningFirmware("healthy start");
+  static bool told = false;
+  if (!told && runningFirmwareConfirmed()) {
+    told = true;
+    app.firmwareConfirmed();
+  }
 }
 
 void setup() {

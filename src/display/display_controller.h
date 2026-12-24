@@ -13,7 +13,15 @@ class DisplayController {
  public:
   void begin();
   void tick();
-  void setConnectivity(DisplayConnectivityState state, std::size_t queueDepth);
+  // queueDepth: scans stored here. desktopPending: scans the PC has but has not confirmed.
+  void setConnectivity(DisplayConnectivityState state, std::size_t queueDepth, uint16_t desktopPending = 0);
+  void setQueueCapacity(std::size_t capacity) { queueCapacity_ = capacity; }
+  // A scan was saved. Without the PC, the queue screen confirms it.
+  // A scan was saved. Call it after showReady(); without a PC the screen then shows the amount.
+  void noteStored(const String& item, int delta);
+  // A scan from local mode reached stock; the queue screen counts it, with no result screen.
+  // The operator discarded the oldest stored scan.
+  void noteDiscarded() { queueSync_.noteRejected(); }
   void showSplash();
   // Splash for holdMs; the mark blooms in first and the LCD keeps refreshing.
   void playBootSplash(unsigned long holdMs);
@@ -29,7 +37,8 @@ class DisplayController {
   void updateQuantity(const String& quantityText, std::size_t cursor);
   void updateQuantityLookup(const String& itemText, QuantityLookupState lookupState);
   void showSending();
-  bool showResult(const SyncResult& result);
+  // fromLocalMode: the scan was made without the PC, so a rejection names the scan.
+  bool showResult(const SyncResult& result, bool fromLocalMode = false);
   void showLocalFailure(const SyncResult& result);
   bool finishInteraction();
   void dismissError();
@@ -93,6 +102,11 @@ class DisplayController {
   void showChoice(DisplayUiMode mode, const char* header, const String& label, const String& detail,
                   std::size_t index, std::size_t count);
   void refreshReadyContent();
+  void refreshSyncContent();
+  void fillAmount(const String& item, int delta);
+  std::size_t shownSyncCount() const;
+  void updateQueueView(unsigned long now);
+  void stepSyncBar(unsigned long now);
   // Fills codes with the standing problems in screen rotation order; returns how many.
   std::size_t standingProblemCodes(const char* (&codes)[kStandingProblemCount]) const;
   void applyFaultDetail(const char* code);
@@ -109,8 +123,29 @@ class DisplayController {
   // 0 keeps the overlay until clearOverlay().
   unsigned long overlayUntilMs_ = 0;
   bool dirty_ = true;
-  bool deferredResult_ = false;
-  SyncResult pendingResult_;
+  uint16_t desktopPending_ = 0;
+  std::size_t queueCapacity_ = 128;
+  QueueSyncTracker queueSync_;
+  // What the sync screen last showed, so it is rebuilt only on a change.
+  struct QueueView {
+    bool visible = false;
+    bool syncing = false;
+    bool waiting = false;
+    std::size_t done = 0;
+    std::size_t total = 0;
+    bool operator==(const QueueView& other) const {
+      return visible == other.visible && syncing == other.syncing && waiting == other.waiting &&
+             done == other.done && total == other.total;
+    }
+  };
+  QueueView queueView_;
+  // The scan just saved, until a result or another screen replaces it.
+  String storedItem_;
+  int storedDelta_ = 0;
+  unsigned long lastBarStepMs_ = 0;
+  int syncBarW_ = 0;
+  int syncSentPx_ = 0;
+  int syncConfirmedPx_ = 0;
   unsigned long resultUntilMs_ = 0;
   RenderActivity lastActivity_;
   unsigned long lastStartLineRecoveryMs_ = 0;

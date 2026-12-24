@@ -30,9 +30,15 @@ struct DeviceEventRecord {
   int value = 0;
 };
 
+// The queue has its own flash partition (partitions.csv). Settings and pairing stay in "nvs", so a full
+// queue cannot take their space.
+constexpr char kOutboxPartition[] = "outbox";
+
 class OutboxStore {
  public:
-  static constexpr std::size_t kCapacity = 16;
+  static constexpr std::size_t kCapacity = 128;
+  // Older firmware kept the queue in "nvs", in 16 slots. load() moves it once.
+  static constexpr std::size_t kOldCapacity = 16;
 
   enum class EnqueueResult : uint8_t {
     Queued,
@@ -59,7 +65,12 @@ class OutboxStore {
   bool pop(DeviceEventRecord* event = nullptr);
   void clear();
 
+  // The id that names this queue's events. After load() it can differ from the one given to begin():
+  // scans queued under another id keep it, so they are never sent again under a new one.
+  const String& deviceId() const { return deviceId_; }
   std::size_t size() const { return count_; }
+  uint16_t desktopPending() const { return desktopPending_; }
+  bool acceptPrefix(std::size_t accepted, uint16_t desktopPending);
   bool empty() const { return count_ == 0; }
   bool full() const { return count_ == kCapacity; }
   std::size_t freeStorageEntries() { return storageReady_ ? prefs_.freeEntries() : 0U; }
@@ -71,11 +82,18 @@ class OutboxStore {
   enum class RepairResult : uint8_t { Repaired, NothingToRepair, StorageFailed };
   RepairResult repair(std::size_t& salvaged, std::size_t& dropped);
 
+  // Erases the queue in the old place once all of it is here. Call it only when this firmware is confirmed:
+  // until then a rollback can bring back the older firmware, which knows only the old place.
+  void eraseOldQueue();
+
  private:
   static constexpr uint32_t kMagic = 0x48534f51UL;
   // Older firmware numbered queues from 1, and the desktop keeps those event ids. An empty queue
   // below this floor moves to a fresh start, so its next id is not a stored one.
   static constexpr uint32_t kLowSequenceFloor = 1000000UL;
+  // After a takeover the numbers jump by this much. Older firmware may run again after a rollback and count
+  // on from the old end, and two scans must never share an id.
+  static constexpr uint32_t kTakeOverSequenceGap = 1000000UL;
   // The header version names the slot set: 5 for "e<n>" keys, 6 for "f<n>" keys, which repair()
   // writes into before it commits. Older firmware reads version 6 as unreadable, never misreads it.
   static constexpr uint16_t kVersion = 5;
@@ -84,8 +102,8 @@ class OutboxStore {
   static constexpr std::size_t kManufacturerLen = 48;
   static constexpr std::size_t kNameLen = 64;
 
-  // One NVS key per event. A single queue blob spanned several NVS pages and needed room for two
-  // copies in the 20 KiB partition; per-record keys keep each write to one small chunk.
+  // One NVS key per event, so each write stays in one small chunk. Records are read from flash when
+  // needed: 128 of them in RAM would take 32 KB.
   struct Record {
     uint32_t sequence = 0;
     int32_t value = 0;
@@ -104,59 +122,83 @@ class OutboxStore {
     uint16_t version = kVersion;
     uint16_t count = 0;
     uint16_t head = 0;
-    uint16_t reserved = 0;
+    uint16_t desktopPending = 0;  // Formerly reserved. No change to layout or queue ownership.
     uint32_t nextSequence = 1;
+    // Only in kOutboxPartition: nextSequence of the queue last taken over from "nvs". It tells what is
+    // left of that queue from scans that older firmware stored there after a rollback.
+    uint32_t takenOverEnd = 0;
   };
+  static constexpr std::size_t kOldHeaderBytes = 16;
 
   static_assert(offsetof(Header, version) == 4 && offsetof(Header, count) == 6 &&
-                    offsetof(Header, head) == 8 && offsetof(Header, nextSequence) == 12,
+                    offsetof(Header, head) == 8 && offsetof(Header, nextSequence) == 12 &&
+                    offsetof(Header, takenOverEnd) == kOldHeaderBytes,
                 "the header fields that every layout shares must keep their offsets");
   static_assert(std::is_trivially_copyable<Record>::value, "Record must be trivially copyable");
   static_assert(std::is_trivially_copyable<Header>::value, "Header must be trivially copyable");
   static_assert(sizeof(Record) <= 512U, "Record must stay inside a single NVS blob chunk");
 
-  static void copyString(char* dest, std::size_t capacity, const String& value);
-  static void slotKey(uint8_t generation, std::size_t slot, char (&out)[8]);
-  static uint8_t generationOf(uint16_t version);
-  bool readRecordForRepair(const char* key, Record& record);
-
-  DeviceEventRecord fromRecord(const Record& record) const;
-  bool writeHeader(const OutboxQueueState& state, uint8_t generation);
-  bool writeSlot(std::size_t slot);
-  bool writeSlot(uint8_t generation, std::size_t slot, const Record& record);
-  bool readSlot(std::size_t slot);
-  void eraseSlot(uint8_t generation, std::size_t slot);
-  enum class MigrationResult : uint8_t { Migrated, NotRecognized, WriteFailed };
   // Absent: no header key. Valid: readable here. OtherVersion: another layout, read via the shared
   // fields. Invalid: damaged or out of range.
   enum class HeaderState : uint8_t { Absent, Valid, Invalid, OtherVersion };
+  // A queue in flash: the one in kOutboxPartition, or the one older firmware left in "nvs".
+  struct StoredQueue {
+    Preferences* prefs = nullptr;
+    std::size_t capacity = 0;
+    std::size_t headerBytes = 0;
+    HeaderState state = HeaderState::Absent;
+    Header header;
+  };
+  enum class MigrationResult : uint8_t { Migrated, NotRecognized, WriteFailed };
+
+  static void copyString(char* dest, std::size_t capacity, const String& value);
+  static void slotKey(uint8_t generation, std::size_t slot, char (&out)[8]);
+  static uint8_t generationOf(uint16_t version);
+  static bool isStored(Preferences& prefs, const char* key);
+  static HeaderState readHeader(StoredQueue& stored);
+  static bool readRecord(Preferences& prefs, uint8_t generation, std::size_t slot, Record& record);
+  static bool readRecordForRepair(const StoredQueue& stored, std::size_t offset, Record& record);
 
   bool ensureStorage();
-  HeaderState readHeader(Header& header);
-  bool loadQueue(const Header& header);
-  bool persistQueue();
+  StoredQueue newQueue();
+  StoredQueue oldQueue();
+  StoredQueue findStoredQueue();
+  bool isOld(const StoredQueue& stored) const { return stored.prefs == &oldPrefs_; }
+  bool loadStoredQueue();
+  bool everyRecordReadable(const StoredQueue& stored) const;
+  bool copyOldDeviceId();
+  bool takeOverOldQueue(const StoredQueue& old);
+  void takeOverNewerOldQueue();
   MigrationResult migrateLegacyState();
-  bool adoptMigratedRecords(std::size_t count, uint32_t nextSequence);
-  bool adoptEmptyOtherVersionHeader(uint32_t nextSequence);
+  bool commitNewQueue(std::size_t count, uint32_t nextSequence, uint8_t generation);
+  void useQueue(const OutboxQueueState& state, uint8_t generation);
   void raiseLowSequenceOfEmptyQueue();
-  RepairResult discardUnreadableQueue(std::size_t& dropped);
-  void resetRecords();
+  bool settleDeviceId();
 
-  Preferences prefs_;
+  DeviceEventRecord fromRecord(const Record& record) const;
+  bool writeHeader(const OutboxQueueState& state, uint8_t generation);
+  bool writeSlot(uint8_t generation, std::size_t slot, const Record& record);
+  void eraseSlot(uint8_t generation, std::size_t slot);
+  RepairResult discardUnreadableQueue(bool oldIsLost, std::size_t& dropped);
+
+  mutable Preferences prefs_;  // peek() reads flash.
+  Preferences oldPrefs_;
   String namespaceName_;
   String deviceId_;
+  bool deviceIdSettled_ = false;
   bool storageReady_ = false;
   bool loaded_ = false;
   bool unreadable_ = false;
   bool incompatible_ = false;
   // The slot set the current header uses: 0 for "e<n>", 1 for "f<n>". See kVersionAltSlots.
   uint8_t generation_ = 0;
-  Record records_[kCapacity]{};
   std::size_t count_ = 0;
+  uint16_t desktopPending_ = 0;
   std::size_t head_ = 0;
   std::size_t tail_ = 0;
   uint32_t nextSequence_ = 1;
   uint32_t freshSequenceStart_ = 1;
+  uint32_t takenOverEnd_ = 0;
 };
 
 }  // namespace inventatory_scan

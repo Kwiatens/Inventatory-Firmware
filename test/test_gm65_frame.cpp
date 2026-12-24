@@ -18,6 +18,10 @@ void test_gm65_frame_ends_at_carriage_return_line_feed();
 void test_gm65_line_feed_alone_also_ends_a_frame();
 void test_gm65_empty_terminators_report_nothing();
 void test_gm65_partial_frame_is_dropped_after_an_idle_gap();
+void test_gm65_a_tail_that_never_comes_does_not_swallow_the_next_label();
+void test_gm65_a_tail_read_late_is_still_dropped();
+void test_gm65_a_label_ignored_from_its_start_leaves_no_tail();
+void test_gm65_a_gap_below_the_timeout_keeps_the_whole_label();
 void test_gm65_stale_fragment_cannot_join_a_later_frame();
 void test_gm65_corrupt_byte_drops_the_whole_frame();
 void test_gm65_oversized_frame_is_dropped_and_the_next_is_accepted();
@@ -91,9 +95,56 @@ void test_gm65_partial_frame_is_dropped_after_an_idle_gap() {
   TEST_ASSERT_EQUAL_UINT32(0, frames.frameLength());
 
   // The rest of the barcode then arrives. It must not come out as the scan.
-  feedText(frames, "678", 60, 1);
-  TEST_ASSERT_TRUE(frames.feed('\r', 64) == Gm65FrameAssembler::Event::Frame);
-  TEST_ASSERT_TRUE(frameIs(frames, "678"));
+  feedText(frames, "1234", 60, 1);
+  TEST_ASSERT_TRUE(frames.feed('\r', 64) == Gm65FrameAssembler::Event::None);
+  TEST_ASSERT_TRUE(frames.feed('\n', 65) == Gm65FrameAssembler::Event::None);
+  TEST_ASSERT_EQUAL_UINT32(0, frames.frameLength());
+
+  // The next label is read as usual.
+  feedText(frames, "5678", 200, 1);
+  TEST_ASSERT_TRUE(frames.feed('\r', 204) == Gm65FrameAssembler::Event::Frame);
+  TEST_ASSERT_TRUE(frameIs(frames, "5678"));
+}
+
+void test_gm65_a_tail_that_never_comes_does_not_swallow_the_next_label() {
+  frames.reset();
+  feedText(frames, "12", 0, 1);
+  TEST_ASSERT_TRUE(frames.expire(1U + kGm65FrameIdleTimeoutMs) == Gm65FrameAssembler::Event::Dropped);
+  TEST_ASSERT_TRUE(frames.expire(1U + kGm65TailTimeoutMs) == Gm65FrameAssembler::Event::None);
+  feedText(frames, "5678", 1100, 1);
+  TEST_ASSERT_TRUE(frames.feed('\r', 1104) == Gm65FrameAssembler::Event::Frame);
+  TEST_ASSERT_TRUE(frameIs(frames, "5678"));
+}
+
+void test_gm65_a_tail_read_late_is_still_dropped() {
+  // The loop was busy for longer than the tail timeout while the tail waited in the UART.
+  frames.reset();
+  feedText(frames, "12345", 0, 1);
+  TEST_ASSERT_TRUE(frames.expire(4U + kGm65FrameIdleTimeoutMs) == Gm65FrameAssembler::Event::Dropped);
+  feedText(frames, "1234", 5000, 0);
+  TEST_ASSERT_TRUE(frames.feed('\r', 5000) == Gm65FrameAssembler::Event::None);
+  TEST_ASSERT_EQUAL_UINT32(0, frames.frameLength());
+}
+
+void test_gm65_a_label_ignored_from_its_start_leaves_no_tail() {
+  frames.reset();
+  frames.ignore('A', 0);
+  frames.ignore('B', 1);
+  feedText(frames, "1234", 2, 1);
+  TEST_ASSERT_TRUE(frames.feed('\r', 6) == Gm65FrameAssembler::Event::None);
+  frames.ignore('C', 7);
+  frames.ignore('\r', 8);
+  feedText(frames, "5678", 9, 1);
+  TEST_ASSERT_TRUE(frames.feed('\r', 13) == Gm65FrameAssembler::Event::Frame);
+  TEST_ASSERT_TRUE(frameIs(frames, "5678"));
+}
+
+void test_gm65_a_gap_below_the_timeout_keeps_the_whole_label() {
+  frames.reset();
+  feedText(frames, "AB", 0, 1);
+  feedText(frames, "1234", kGm65FrameIdleTimeoutMs, 1);  // 29 ms after the B.
+  TEST_ASSERT_TRUE(frames.feed('\r', kGm65FrameIdleTimeoutMs + 4U) == Gm65FrameAssembler::Event::Frame);
+  TEST_ASSERT_TRUE(frameIs(frames, "AB1234"));
 }
 
 void test_gm65_stale_fragment_cannot_join_a_later_frame() {
@@ -102,8 +153,11 @@ void test_gm65_stale_fragment_cannot_join_a_later_frame() {
   feedText(frames, "12345", 0, 1);
   TEST_ASSERT_TRUE(frames.feed('6', 100) == Gm65FrameAssembler::Event::Dropped);
   feedText(frames, "78", 101, 1);
-  TEST_ASSERT_TRUE(frames.feed('\r', 103) == Gm65FrameAssembler::Event::Frame);
-  TEST_ASSERT_TRUE(frameIs(frames, "678"));
+  TEST_ASSERT_TRUE(frames.feed('\r', 103) == Gm65FrameAssembler::Event::None);
+  TEST_ASSERT_EQUAL_UINT32(0, frames.frameLength());
+  feedText(frames, "5678", 104, 1);
+  TEST_ASSERT_TRUE(frames.feed('\r', 108) == Gm65FrameAssembler::Event::Frame);
+  TEST_ASSERT_TRUE(frameIs(frames, "5678"));
 }
 
 void test_gm65_corrupt_byte_drops_the_whole_frame() {
@@ -281,6 +335,10 @@ void registerGm65FrameTests() {
   RUN_TEST(test_gm65_line_feed_alone_also_ends_a_frame);
   RUN_TEST(test_gm65_empty_terminators_report_nothing);
   RUN_TEST(test_gm65_partial_frame_is_dropped_after_an_idle_gap);
+  RUN_TEST(test_gm65_a_tail_that_never_comes_does_not_swallow_the_next_label);
+  RUN_TEST(test_gm65_a_tail_read_late_is_still_dropped);
+  RUN_TEST(test_gm65_a_label_ignored_from_its_start_leaves_no_tail);
+  RUN_TEST(test_gm65_a_gap_below_the_timeout_keeps_the_whole_label);
   RUN_TEST(test_gm65_stale_fragment_cannot_join_a_later_frame);
   RUN_TEST(test_gm65_corrupt_byte_drops_the_whole_frame);
   RUN_TEST(test_gm65_oversized_frame_is_dropped_and_the_next_is_accepted);

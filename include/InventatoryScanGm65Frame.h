@@ -11,9 +11,12 @@ namespace inventatory_scan {
 
 // Largest accepted frame, in bytes (AGENTS.md invariant 9).
 constexpr std::size_t kGm65MaxFrameBytes = 1024U;
-// Idle time after which a partial frame is dropped. It is never emitted: its tail would
-// arrive as a second, wrong scan.
+// Idle time after which a partial frame is dropped, together with the rest of that barcode:
+// the tail of a stalled label can look like a complete inventory ID.
 constexpr uint32_t kGm65FrameIdleTimeoutMs = 30U;
+// A tail that never comes must not swallow the next label. After this long with the UART
+// empty, the next byte starts a new frame.
+constexpr uint32_t kGm65TailTimeoutMs = 1000U;
 
 // CRC-16/XMODEM (polynomial 0x1021, initial value 0, no reflection).
 inline uint16_t gm65Crc16(const uint8_t* bytes, std::size_t length) {
@@ -108,8 +111,8 @@ class Gm65FrameAssembler {
     Dropped,  // partial, oversized or corrupt
   };
 
-  // Feeds one byte at nowMs. An idle partial frame is dropped before the byte is used,
-  // so a stale fragment cannot join it.
+  // Feeds one byte at nowMs. After an idle gap the partial frame is dropped, and so is every
+  // byte up to the next terminator.
   Event feed(uint8_t byte, uint32_t nowMs) {
     Event result = Event::None;
     if (frameReady_) {
@@ -117,10 +120,14 @@ class Gm65FrameAssembler {
       frameReady_ = false;
     }
     if (partialPending() && nowMs - lastByteAt_ >= kGm65FrameIdleTimeoutMs) {
-      reset();
+      dropWithTail();
       result = Event::Dropped;
     }
     lastByteAt_ = nowMs;
+    if (skippingTail_) {
+      if (gm65IsFrameTerminator(byte)) skippingTail_ = false;
+      return result;
+    }
 
     if (gm65IsFrameTerminator(byte)) {
       if (!partialPending()) return result;
@@ -146,12 +153,21 @@ class Gm65FrameAssembler {
     return result;
   }
 
-  // Drops a partial frame idle for kGm65FrameIdleTimeoutMs. Call from the polling loop,
-  // so a stall expires even when no byte arrives.
+  // Drops a partial frame idle for kGm65FrameIdleTimeoutMs. Call from the polling loop, only
+  // once the UART is empty: a tail still waiting there must not be taken for a new label.
   Event expire(uint32_t nowMs) {
+    if (skippingTail_ && nowMs - lastByteAt_ >= kGm65TailTimeoutMs) skippingTail_ = false;
     if (!partialPending() || nowMs - lastByteAt_ < kGm65FrameIdleTimeoutMs) return Event::None;
-    reset();
+    dropWithTail();
     return Event::Dropped;
+  }
+
+  // Ignores one byte that arrives while scans are not accepted yet, and with it the rest of its
+  // barcode, which may arrive after the scanner accepts scans again.
+  void ignore(uint8_t byte, uint32_t nowMs) {
+    reset();
+    lastByteAt_ = nowMs;
+    skippingTail_ = !gm65IsFrameTerminator(byte);
   }
 
   // Bytes of the last Event::Frame. Valid until the next feed().
@@ -164,9 +180,15 @@ class Gm65FrameAssembler {
     corrupt_ = false;
     discarding_ = false;
     frameReady_ = false;
+    skippingTail_ = false;
   }
 
  private:
+  void dropWithTail() {
+    reset();
+    skippingTail_ = true;
+  }
+
   bool partialPending() const { return !frameReady_ && (length_ > 0U || corrupt_ || discarding_); }
 
   // A frame of only separators is not a scan. A Data Matrix ends in RS EOT RS EOT, and the
@@ -185,6 +207,7 @@ class Gm65FrameAssembler {
   bool corrupt_ = false;
   bool discarding_ = false;
   bool frameReady_ = false;
+  bool skippingTail_ = false;
 };
 
 }  // namespace inventatory_scan

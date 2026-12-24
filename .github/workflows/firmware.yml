@@ -62,6 +62,9 @@ jobs:
       - name: Build USB firmware
         run: pio run -e waveshare_esp32s3_nano_usb
 
+      - name: Check the image size budget
+        run: python3 tools/check_firmware_size.py .pio/build/waveshare_esp32s3_nano_usb/firmware.bin
+
       - name: Record the image hash
         # The owner signs releases on their own PC (docs/ota-protocol.md) and checks this hash first.
         run: sha256sum .pio/build/waveshare_esp32s3_nano_usb/firmware.bin | tee firmware.bin.sha256

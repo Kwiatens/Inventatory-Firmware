@@ -21,4 +21,11 @@ uint32_t minimumFirmwareSecurityCounter();
 // Logs once per boot when an earlier update was rolled back, so a reverted update is not silent.
 void reportFirmwareRollback();
 
+// True once no rollback can follow: the image was confirmed, or it never needed that.
+bool runningFirmwareConfirmed();
+
+// Goes back to the previous image at once, if this one came over Wi-Fi and is not confirmed yet. Returns
+// when there is nothing to go back to.
+void rejectRunningFirmware(const char* reason);
+
 }  // namespace inventatory_scan

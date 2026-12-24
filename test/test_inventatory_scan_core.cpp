@@ -565,6 +565,134 @@ void test_ui_clipping_and_queue_boundaries() {
   TEST_ASSERT_TRUE(displayQueueDepth(1));
 }
 
+void test_queue_sync_counts_a_catch_up() {
+  QueueSyncTracker sync;
+  sync.update(0, false, 5, 0);
+  TEST_ASSERT_FALSE(sync.visible());
+  TEST_ASSERT_FALSE(sync.syncing());
+  // The first reply connects the PC and takes four scans at once.
+  sync.update(1000, true, 1, 4);
+  TEST_ASSERT_TRUE(sync.syncing());
+  TEST_ASSERT_EQUAL_UINT(5, sync.total());
+  TEST_ASSERT_EQUAL_UINT(0, sync.done());
+  sync.update(2000, true, 0, 3);
+  TEST_ASSERT_EQUAL_UINT(2, sync.done());
+  // A scan made meanwhile joins the count.
+  sync.update(2100, true, 1, 3);
+  TEST_ASSERT_EQUAL_UINT(6, sync.total());
+  TEST_ASSERT_EQUAL_UINT(2, sync.done());
+  sync.update(3000, true, 0, 0);
+  TEST_ASSERT_FALSE(sync.syncing());
+  TEST_ASSERT_TRUE(sync.synced());
+  TEST_ASSERT_EQUAL_UINT(6, sync.done());
+  // The bar closes just before the Ready screen comes back.
+  TEST_ASSERT_FALSE(sync.closing(3000 + kQueueSyncedHoldMs - kSyncBarCloseMs - 1));
+  TEST_ASSERT_TRUE(sync.closing(3000 + kQueueSyncedHoldMs - kSyncBarCloseMs));
+  sync.update(3000 + kQueueSyncedHoldMs, true, 0, 0);
+  TEST_ASSERT_FALSE(sync.visible());
+}
+
+void test_queue_space_left_stops_at_zero() {
+  TEST_ASSERT_EQUAL_UINT(128, queueSpaceLeft(0, 128));
+  TEST_ASSERT_EQUAL_UINT(kQueueSpaceWarning, queueSpaceLeft(96, 128));
+  TEST_ASSERT_EQUAL_UINT(1, queueSpaceLeft(127, 128));
+  TEST_ASSERT_EQUAL_UINT(0, queueSpaceLeft(128, 128));
+  TEST_ASSERT_EQUAL_UINT(0, queueSpaceLeft(129, 128));
+}
+
+void test_queue_bar_count_never_runs_ahead_of_the_bar() {
+  TEST_ASSERT_EQUAL_UINT(0, queueBarCount(0, 3, 3, 96));
+  TEST_ASSERT_EQUAL_UINT(1, queueBarCount(40, 3, 3, 96));
+  TEST_ASSERT_EQUAL_UINT(2, queueBarCount(95, 3, 3, 96));
+  TEST_ASSERT_EQUAL_UINT(3, queueBarCount(96, 3, 3, 96));
+  TEST_ASSERT_EQUAL_UINT(1, queueBarCount(queueBarPixels(1, 128, 96), 1, 128, 96));
+  TEST_ASSERT_EQUAL_UINT(0, queueBarCount(0, 0, 0, 96));
+}
+
+void test_queue_sync_keeps_rejected_scans_out_of_the_count() {
+  QueueSyncTracker sync;
+  sync.update(0, false, 3, 0);
+  sync.update(10, true, 0, 3);
+  sync.update(20, true, 0, 2);
+  sync.noteRejected();
+  TEST_ASSERT_EQUAL_UINT(1, sync.done());
+  sync.update(30, true, 0, 1);
+  TEST_ASSERT_EQUAL_UINT(2, sync.total());
+  TEST_ASSERT_EQUAL_UINT(1, sync.done());
+  sync.update(40, true, 0, 0);
+  TEST_ASSERT_TRUE(sync.synced());
+  TEST_ASSERT_EQUAL_UINT(2, sync.total());
+
+  // Nothing was synced when the only scan was rejected.
+  QueueSyncTracker single;
+  single.update(0, false, 1, 0);
+  single.update(10, true, 0, 1);
+  single.noteRejected();
+  single.update(20, true, 0, 0);
+  TEST_ASSERT_FALSE(single.visible());
+}
+
+void test_queue_sync_ignores_quick_live_scans_and_reports_a_stall() {
+  QueueSyncTracker sync;
+  sync.update(0, true, 0, 0);
+  sync.update(50000, true, 0, 0);
+  sync.update(50010, true, 1, 0);
+  sync.update(51000, true, 0, 1);
+  TEST_ASSERT_FALSE(sync.visible());
+  sync.update(51500, true, 0, 0);
+  TEST_ASSERT_FALSE(sync.visible());
+
+  sync.update(60000, true, 1, 0);
+  sync.update(60000 + kQueueLiveSyncMs, true, 0, 1);
+  TEST_ASSERT_TRUE(sync.syncing());
+  const uint32_t started = 60000 + kQueueLiveSyncMs;
+  TEST_ASSERT_FALSE(sync.waiting(started + kQueueNoProgressMs - 1));
+  TEST_ASSERT_TRUE(sync.waiting(started + kQueueNoProgressMs));
+
+  // Losing the PC hides the sync; the next connection counts what is left.
+  sync.update(100000, false, 2, 1);
+  TEST_ASSERT_FALSE(sync.waiting(200000));
+  TEST_ASSERT_FALSE(sync.visible());
+  sync.update(200000, true, 2, 1);
+  TEST_ASSERT_EQUAL_UINT(3, sync.total());
+  TEST_ASSERT_EQUAL_UINT(0, sync.done());
+
+  // The clock wraps during the wait for the synced label.
+  QueueSyncTracker wrap;
+  wrap.update(0xFFFFFF00U, false, 1, 0);
+  wrap.update(0xFFFFFF10U, true, 0, 1);
+  wrap.update(0xFFFFFF20U, true, 0, 0);
+  wrap.update(0x00000010U, true, 0, 0);
+  TEST_ASSERT_TRUE(wrap.synced());
+  wrap.update(0xFFFFFF20U + kQueueSyncedHoldMs, true, 0, 0);
+  TEST_ASSERT_FALSE(wrap.visible());
+}
+
+void test_queue_bar_pixels_and_steps() {
+  TEST_ASSERT_EQUAL_INT(0, queueBarPixels(0, 16, 144));
+  TEST_ASSERT_EQUAL_INT(45, queueBarPixels(5, 16, 144));
+  TEST_ASSERT_EQUAL_INT(144, queueBarPixels(16, 16, 144));
+  TEST_ASSERT_EQUAL_INT(144, queueBarPixels(40, 16, 144));
+  TEST_ASSERT_EQUAL_INT(1, queueBarPixels(1, 128, 144));
+  TEST_ASSERT_EQUAL_INT(0, queueBarPixels(3, 0, 144));
+  int shown = 0;
+  int steps = 0;
+  for (; shown != 144 && steps < 100; ++steps) shown = queueBarStep(shown, 144, 5);
+  TEST_ASSERT_EQUAL_INT(144, shown);
+  TEST_ASSERT_LESS_THAN_INT(30, steps);
+  TEST_ASSERT_EQUAL_INT(4, queueBarStep(9, 4, 5));
+  TEST_ASSERT_EQUAL_INT(4, queueBarStep(4, 4, 5));
+}
+
+void test_event_id_precedes_sequence() {
+  TEST_ASSERT_TRUE(eventIdPrecedes(makeRequestId("INVENTATORY-R1-2", 41), 42));
+  TEST_ASSERT_FALSE(eventIdPrecedes(makeRequestId("INVENTATORY-R1-2", 42), 42));
+  TEST_ASSERT_FALSE(eventIdPrecedes("INVENTATORY-R1-", 42));
+  TEST_ASSERT_FALSE(eventIdPrecedes("41", 42));
+  TEST_ASSERT_FALSE(eventIdPrecedes("", 42));
+  TEST_ASSERT_TRUE(eventIdPrecedes("r1-4294967290", 5));
+}
+
 void test_ui_timing_and_activity_policy() {
   TEST_ASSERT_EQUAL_UINT32(3500, kUiSuccessDwellMs);
   TEST_ASSERT_EQUAL_UINT32(3000, kUiWarningDwellMs);
@@ -1309,6 +1437,13 @@ void setup() {
   RUN_TEST(test_ui_header_prefers_full_title_over_pc_status);
   RUN_TEST(test_ui_clipping_and_queue_boundaries);
   RUN_TEST(test_ui_timing_and_activity_policy);
+  RUN_TEST(test_queue_sync_counts_a_catch_up);
+  RUN_TEST(test_queue_space_left_stops_at_zero);
+  RUN_TEST(test_queue_bar_count_never_runs_ahead_of_the_bar);
+  RUN_TEST(test_queue_sync_keeps_rejected_scans_out_of_the_count);
+  RUN_TEST(test_queue_sync_ignores_quick_live_scans_and_reports_a_stall);
+  RUN_TEST(test_queue_bar_pixels_and_steps);
+  RUN_TEST(test_event_id_precedes_sequence);
   RUN_TEST(test_scan_preemption_policy);
   RUN_TEST(test_scanner_fault_warning_policy);
   RUN_TEST(test_error_code_catalogue_is_well_formed_and_unique);

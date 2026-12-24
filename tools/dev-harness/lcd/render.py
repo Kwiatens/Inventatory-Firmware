@@ -5,7 +5,8 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 L='/usr/share/fonts/truetype/liberation/'; D='/usr/share/fonts/truetype/dejavu/'
 FONTS=[ImageFont.truetype(L+'LiberationSans-Regular.ttf',11),ImageFont.truetype(L+'LiberationSans-Bold.ttf',11),
-       ImageFont.truetype(D+'DejaVuSansMono.ttf',14),ImageFont.truetype(L+'LiberationSans-Bold.ttf',14)]
+       ImageFont.truetype(D+'DejaVuSansMono.ttf',14),ImageFont.truetype(L+'LiberationSans-Bold.ttf',14),
+       ImageFont.truetype(L+'LiberationSans-Bold.ttf',18)]
 W,H=128,64
 def frames(lines):
     px=None; color=1; out=[]

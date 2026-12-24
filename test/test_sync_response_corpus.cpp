@@ -152,6 +152,9 @@ void test_sync_corpus_rejects_bad_utf8() {
 }
 
 void test_sync_corpus_rejects_bad_numbers_and_nesting() {
+  expectRejected("negative pending", withMember(String("\"pendingCount\":-1")));
+  expectRejected("pending overflow", withMember(String("\"pendingCount\":65536")));
+  expectRejected("delay overflow", withMember(String("\"pendingSeconds\":31")));
   expectRejected("integer above the int range",
                  String("{\"protocolVersion\":1,\"requestId\":\"r\",\"acceptedEventIds\":[],\"results\":[{\"resultId\":\"x\",\"eventId\":\"e\",\"status\":\"completed\",\"quantity\":2147483648}]}"));
   expectRejected("leading zero in a number", withMember(String("\"extra\":01")));
@@ -168,6 +171,11 @@ void test_sync_corpus_rejects_oversized_bodies() {
 }
 
 void test_sync_corpus_accepts_well_formed_documents() {
+  const auto delayed = parseSyncResponseJson(withMember(String("\"pendingCount\":12,\"pendingSeconds\":30")));
+  TEST_ASSERT_TRUE(delayed.valid);
+  TEST_ASSERT_EQUAL_INT(12, delayed.pendingCount);
+  TEST_ASSERT_EQUAL_INT(30, delayed.pendingSeconds);
+  TEST_ASSERT_EQUAL_INT(-1, parseSyncResponseJson(String(kMinimal)).pendingCount);
   expectAccepted("minimal document", String(kMinimal));
   TEST_ASSERT_FALSE(parseSyncResponseJson(String(kMinimal)).firmwareOffer);
   TEST_ASSERT_TRUE(parseSyncResponseJson(withMember(String("\"firmwareOffer\":true"))).firmwareOffer);

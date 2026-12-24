@@ -22,6 +22,8 @@ void test_host_outbox_fresh_device_starts_empty();
 void test_host_outbox_survives_reboot_in_order();
 void test_host_outbox_low_sequence_of_empty_queue_moves_past_stored_ids();
 void test_host_outbox_queued_scans_keep_their_sequence_at_boot();
+void test_host_outbox_new_device_id_waits_for_an_empty_queue();
+void test_host_outbox_unsaved_device_id_queues_nothing();
 void test_host_outbox_persists_every_event_field();
 void test_host_outbox_truncates_fields_to_their_storage_limits();
 void test_host_outbox_rejects_invalid_scans_before_any_write();
@@ -71,10 +73,12 @@ void expectQueueCodes(const OutboxStore& outbox, const char* const* codes, std::
   }
 }
 
+// True when the key is in the queue's own partition or in the old place.
 bool storedKey(const char* key) {
-  Preferences prefs;
-  TEST_ASSERT_TRUE(prefs.begin(kNamespace, true));
-  return prefs.isKey(key);
+  Preferences current;
+  Preferences old;
+  return (current.begin(kNamespace, true, kOutboxPartition) && current.isKey(key)) ||
+         (old.begin(kNamespace, true) && old.isKey(key));
 }
 
 }  // namespace
@@ -147,6 +151,48 @@ void test_host_outbox_queued_scans_keep_their_sequence_at_boot() {
   TEST_ASSERT_EQUAL_UINT32(2, after.nextSequence());
 }
 
+void test_host_outbox_new_device_id_waits_for_an_empty_queue() {
+  OutboxStore before;
+  TEST_ASSERT_TRUE(bootOutbox(before));
+  expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(before, "A1", 2));
+  DeviceEventRecord queued;
+  TEST_ASSERT_TRUE(before.peek(0, queued));
+
+  // Flashed with another id while a scan waits: the scan keeps its event id.
+  host_nvs::reboot();
+  OutboxStore renamed;
+  TEST_ASSERT_TRUE(renamed.begin(kNamespace, "r1-new") && renamed.load());
+  TEST_ASSERT_EQUAL_STRING(kDevice, renamed.deviceId().c_str());
+  DeviceEventRecord kept;
+  TEST_ASSERT_TRUE(renamed.peek(0, kept));
+  TEST_ASSERT_EQUAL_STRING(queued.eventId.c_str(), kept.eventId.c_str());
+  TEST_ASSERT_TRUE(renamed.pop());
+
+  // With the queue empty, the next boot takes the new id.
+  host_nvs::reboot();
+  OutboxStore drained;
+  TEST_ASSERT_TRUE(drained.begin(kNamespace, "r1-new") && drained.load());
+  TEST_ASSERT_EQUAL_STRING("r1-new", drained.deviceId().c_str());
+  expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(drained, "A1", 2));
+  host_nvs::reboot();
+  OutboxStore after;
+  TEST_ASSERT_TRUE(bootOutbox(after));
+  TEST_ASSERT_EQUAL_STRING("r1-new", after.deviceId().c_str());
+}
+
+void test_host_outbox_unsaved_device_id_queues_nothing() {
+  OutboxStore before;
+  TEST_ASSERT_TRUE(bootOutbox(before));
+  host_nvs::reboot();
+  OutboxStore outbox;
+  TEST_ASSERT_TRUE(outbox.begin(kNamespace, "r1-new"));
+  host_nvs::faults().failWrites = true;
+  TEST_ASSERT_TRUE(outbox.load());
+  expectEnqueue(OutboxStore::EnqueueResult::StorageFailed, adjust(outbox, "A1", 2));
+  host_nvs::faults() = host_nvs::Faults{};
+  expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, "A1", 2));
+}
+
 void test_host_outbox_persists_every_event_field() {
   OutboxStore before;
   TEST_ASSERT_TRUE(bootOutbox(before));
@@ -207,17 +253,17 @@ void test_host_outbox_rejects_invalid_scans_before_any_write() {
 void test_host_outbox_reports_full_queue_before_storage_errors() {
   OutboxStore outbox;
   TEST_ASSERT_TRUE(bootOutbox(outbox));
-  for (int index = 0; index < 16; ++index) {
+  for (std::size_t index = 0; index < OutboxStore::kCapacity; ++index) {
     char code[16];
-    snprintf(code, sizeof(code), "Q%02u", static_cast<unsigned>(index));
+    snprintf(code, sizeof(code), "Q%03u", static_cast<unsigned>(index));
     expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, code, 1));
   }
   TEST_ASSERT_TRUE(outbox.full());
 
   host_nvs::faults().failWrites = true;
-  expectEnqueue(OutboxStore::EnqueueResult::QueueFull, adjust(outbox, "Q16", 1));
+  expectEnqueue(OutboxStore::EnqueueResult::QueueFull, adjust(outbox, "ONE-MORE", 1));
   host_nvs::faults() = host_nvs::Faults{};
-  TEST_ASSERT_EQUAL_UINT32(16, outbox.size());
+  TEST_ASSERT_EQUAL_UINT32(OutboxStore::kCapacity, outbox.size());
 }
 
 void test_host_outbox_slot_write_failure_leaves_queue_unchanged() {
@@ -292,15 +338,14 @@ void test_host_outbox_committed_pop_is_not_redelivered_after_power_cut() {
 
   // The header write commits the pop; the slot erase after it is cut off.
   host_nvs::faults().writesBeforePowerCut = 1;
-  DeviceEventRecord popped;
-  TEST_ASSERT_TRUE(outbox.pop(&popped));
-  TEST_ASSERT_EQUAL_STRING("A", popped.code.c_str());
+  TEST_ASSERT_TRUE(outbox.acceptPrefix(1, 3));
 
   host_nvs::reboot();
   OutboxStore after;
   TEST_ASSERT_TRUE(bootOutbox(after));
   const char* const codes[] = {"B"};
   expectQueueCodes(after, codes, 1);
+  TEST_ASSERT_EQUAL_UINT16(3, after.desktopPending());
   // The payload of "A" is left behind, unreferenced; that is safe by design.
   TEST_ASSERT_TRUE(storedKey("e0"));
 }
@@ -311,6 +356,8 @@ void test_host_outbox_write_error_during_pop_keeps_event_queued() {
   expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, "A", 1));
 
   host_nvs::faults().failWrites = true;
+  TEST_ASSERT_FALSE(outbox.acceptPrefix(1, 7));
+  TEST_ASSERT_EQUAL_UINT16(0, outbox.desktopPending());
   TEST_ASSERT_FALSE(outbox.pop());
   host_nvs::faults() = host_nvs::Faults{};
   TEST_ASSERT_EQUAL_UINT32(1, outbox.size());
@@ -342,24 +389,26 @@ void test_host_outbox_event_ids_are_not_reused_after_drain() {
 void test_host_outbox_wrap_around_keeps_order_across_reboot() {
   OutboxStore outbox;
   TEST_ASSERT_TRUE(bootOutbox(outbox));
-  const char* const firstBatch[] = {"E01", "E02", "E03", "E04", "E05", "E06", "E07", "E08",
-                                    "E09", "E10", "E11", "E12", "E13", "E14", "E15", "E16"};
-  for (const char* code : firstBatch) expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, code, 1));
-  for (int index = 0; index < 10; ++index) TEST_ASSERT_TRUE(outbox.pop());
-
+  const auto add = [&outbox](std::size_t number) {
+    expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, String(static_cast<unsigned>(number)).c_str(), 1));
+  };
+  constexpr std::size_t kLeft = 6;
+  constexpr std::size_t kAdded = 6;
+  for (std::size_t number = 1; number <= OutboxStore::kCapacity; ++number) add(number);
+  for (std::size_t index = 0; index < OutboxStore::kCapacity - kLeft; ++index) TEST_ASSERT_TRUE(outbox.pop());
   // Six more scans reuse the slots at the start of the ring.
-  const char* const secondBatch[] = {"F01", "F02", "F03", "F04", "F05", "F06"};
-  for (const char* code : secondBatch) expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, code, 1));
+  for (std::size_t number = 1; number <= kAdded; ++number) add(OutboxStore::kCapacity + number);
 
   host_nvs::reboot();
   OutboxStore after;
   TEST_ASSERT_TRUE(bootOutbox(after));
-  const char* const expected[] = {"E11", "E12", "E13", "E14", "E15", "E16", "F01", "F02", "F03", "F04", "F05", "F06"};
-  expectQueueCodes(after, expected, 12);
-  for (std::size_t index = 0; index < 12; ++index) {
+  TEST_ASSERT_EQUAL_UINT32(kLeft + kAdded, after.size());
+  for (std::size_t index = 0; index < after.size(); ++index) {
+    const std::size_t number = OutboxStore::kCapacity - kLeft + 1U + index;
     DeviceEventRecord event;
     TEST_ASSERT_TRUE(after.peek(index, event));
-    TEST_ASSERT_EQUAL_UINT32(11 + index, event.sequence);
+    TEST_ASSERT_EQUAL_UINT32(number, event.sequence);
+    TEST_ASSERT_EQUAL_STRING(String(static_cast<unsigned>(number)).c_str(), event.code.c_str());
   }
 }
 
@@ -372,13 +421,16 @@ void test_host_outbox_lost_record_blocks_scans_until_repaired() {
 
   // Simulate a record that disappeared from NVS while the header still counts it.
   Preferences prefs;
-  TEST_ASSERT_TRUE(prefs.begin(kNamespace));
+  TEST_ASSERT_TRUE(prefs.begin(kNamespace, false, kOutboxPartition));
   TEST_ASSERT_TRUE(prefs.remove("e1"));
 
   host_nvs::reboot();
   OutboxStore after;
   TEST_ASSERT_FALSE(bootOutbox(after));
   TEST_ASSERT_TRUE(after.unreadable());
+  // Lookups and results still work: an answer that takes no scan is accepted, one that takes a scan is not.
+  TEST_ASSERT_TRUE(after.acceptPrefix(0, 2));
+  TEST_ASSERT_FALSE(after.acceptPrefix(1, 0));
   // A scan must never be reported as queued while its queue cannot be read.
   expectEnqueue(OutboxStore::EnqueueResult::StorageFailed, adjust(after, "D", 1));
 
@@ -437,7 +489,7 @@ void test_host_outbox_unrecognised_legacy_blob_is_never_destroyed() {
 
 void test_host_outbox_truncated_header_is_never_overwritten() {
   Preferences prefs;
-  TEST_ASSERT_TRUE(prefs.begin(kNamespace));
+  TEST_ASSERT_TRUE(prefs.begin(kNamespace, false, kOutboxPartition));
   const std::uint8_t damaged[1] = {0x5A};
   TEST_ASSERT_EQUAL_UINT32(sizeof(damaged), prefs.putBytes("hdr", damaged, sizeof(damaged)));
 
@@ -445,7 +497,7 @@ void test_host_outbox_truncated_header_is_never_overwritten() {
   TEST_ASSERT_FALSE(bootOutbox(outbox));
   expectEnqueue(OutboxStore::EnqueueResult::StorageFailed, adjust(outbox, "A", 1));
   // Clearing or rewriting the namespace here would destroy whatever it still holds.
-  TEST_ASSERT_TRUE(prefs.begin(kNamespace, true));
+  TEST_ASSERT_TRUE(prefs.begin(kNamespace, true, kOutboxPartition));
   TEST_ASSERT_EQUAL_UINT32(sizeof(damaged), prefs.getBytesLength("hdr"));
 }
 
@@ -458,7 +510,7 @@ void buildDamagedQueue() {
   expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, "B", 1));
   expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(outbox, "C", 1));
   Preferences prefs;
-  TEST_ASSERT_TRUE(prefs.begin(kNamespace));
+  TEST_ASSERT_TRUE(prefs.begin(kNamespace, false, kOutboxPartition));
   TEST_ASSERT_TRUE(prefs.remove("e1"));
   host_nvs::reboot();
 }
@@ -518,6 +570,8 @@ void runHostOutboxDurabilityTests() {
   RUN_TEST(test_host_outbox_survives_reboot_in_order);
   RUN_TEST(test_host_outbox_low_sequence_of_empty_queue_moves_past_stored_ids);
   RUN_TEST(test_host_outbox_queued_scans_keep_their_sequence_at_boot);
+  RUN_TEST(test_host_outbox_new_device_id_waits_for_an_empty_queue);
+  RUN_TEST(test_host_outbox_unsaved_device_id_queues_nothing);
   RUN_TEST(test_host_outbox_persists_every_event_field);
   RUN_TEST(test_host_outbox_truncates_fields_to_their_storage_limits);
   RUN_TEST(test_host_outbox_rejects_invalid_scans_before_any_write);

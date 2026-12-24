@@ -21,6 +21,7 @@ void test_host_outbox_header_field_rule_rejects_out_of_range_values();
 void test_host_outbox_new_outbox_starts_at_the_given_sequence();
 void test_host_outbox_erased_outbox_does_not_reuse_event_ids();
 void test_host_outbox_out_of_range_head_is_refused_not_clamped();
+void test_host_outbox_header_without_the_magic_is_refused();
 void test_host_outbox_foreign_header_with_scans_is_refused_and_kept_intact();
 void test_host_outbox_empty_foreign_header_is_adopted_and_keeps_its_sequence();
 void test_host_outbox_empty_foreign_header_without_a_sequence_is_refused_and_kept();
@@ -43,19 +44,20 @@ struct RawHeader {
   uint16_t head;
   uint16_t reserved;
   uint32_t nextSequence;
+  uint32_t takenOverEnd;
 };
-static_assert(sizeof(RawHeader) == 16, "RawHeader must match the stored header");
+static_assert(sizeof(RawHeader) == 20, "RawHeader must match the stored header");
 
 void storeRawHeader(const RawHeader& header) {
   Preferences prefs;
-  TEST_ASSERT_TRUE(prefs.begin(kNamespace, false));
+  TEST_ASSERT_TRUE(prefs.begin(kNamespace, false, kOutboxPartition));
   TEST_ASSERT_EQUAL_UINT32(sizeof(header), prefs.putBytes("hdr", &header, sizeof(header)));
 }
 
 RawHeader readRawHeader() {
   RawHeader header{};
   Preferences prefs;
-  TEST_ASSERT_TRUE(prefs.begin(kNamespace, true));
+  TEST_ASSERT_TRUE(prefs.begin(kNamespace, true, kOutboxPartition));
   TEST_ASSERT_EQUAL_UINT32(sizeof(header), prefs.getBytes("hdr", &header, sizeof(header)));
   return header;
 }
@@ -63,14 +65,16 @@ RawHeader readRawHeader() {
 // Returns the number of bytes stored under "hdr", copied into the buffer.
 std::size_t storedHeaderBytes(uint8_t (&out)[sizeof(RawHeader)]) {
   Preferences prefs;
-  TEST_ASSERT_TRUE(prefs.begin(kNamespace, true));
+  TEST_ASSERT_TRUE(prefs.begin(kNamespace, true, kOutboxPartition));
   return prefs.getBytes("hdr", out, sizeof(out));
 }
 
+// True when the key is in the queue's own partition or in the old place.
 bool storedKey(const char* key) {
-  Preferences prefs;
-  TEST_ASSERT_TRUE(prefs.begin(kNamespace, true));
-  return prefs.isKey(key);
+  Preferences current;
+  Preferences old;
+  return (current.begin(kNamespace, true, kOutboxPartition) && current.isKey(key)) ||
+         (old.begin(kNamespace, true) && old.isKey(key));
 }
 
 bool bootWithSeed(OutboxStore& outbox, uint32_t freshSequenceStart) {
@@ -151,7 +155,7 @@ void test_host_outbox_out_of_range_head_is_refused_not_clamped() {
   expectQueued(outbox, "B");
 
   RawHeader damaged = readRawHeader();
-  damaged.head = 16;  // one past the last slot: refuse, do not clamp
+  damaged.head = OutboxStore::kCapacity;  // one past the last slot: refuse, do not clamp
   storeRawHeader(damaged);
   uint8_t before[sizeof(RawHeader)] = {};
   TEST_ASSERT_EQUAL_UINT32(sizeof(before), storedHeaderBytes(before));
@@ -167,10 +171,17 @@ void test_host_outbox_out_of_range_head_is_refused_not_clamped() {
   TEST_ASSERT_EQUAL_MEMORY(before, after, sizeof(before));
 }
 
+void test_host_outbox_header_without_the_magic_is_refused() {
+  storeRawHeader(RawHeader{0x12345678UL, 5, 0, 0, 0, 1, 0});
+  OutboxStore outbox;
+  TEST_ASSERT_FALSE(bootWithSeed(outbox, 1U));
+  TEST_ASSERT_TRUE(outbox.unreadable());
+}
+
 void test_host_outbox_foreign_header_with_scans_is_refused_and_kept_intact() {
   // Foreign header (version 7) still listing a scan, as left by an OTA rollback. Version 6 is
   // the alternate slot set this firmware reads, so 7 is foreign.
-  storeRawHeader(RawHeader{kMagic, 7, 1, 0, 0, 1});
+  storeRawHeader(RawHeader{kMagic, 7, 1, 0, 0, 1, 0});
 
   OutboxStore outbox;
   TEST_ASSERT_FALSE(bootWithSeed(outbox, 1U));
@@ -187,7 +198,7 @@ void test_host_outbox_empty_foreign_header_is_adopted_and_keeps_its_sequence() {
   OutboxStore first;
   TEST_ASSERT_TRUE(bootWithSeed(first, 0x1001U));
   const uint16_t current = readRawHeader().version;
-  storeRawHeader(RawHeader{kMagic, static_cast<uint16_t>(current + 2U), 0, 0, 0, 0x4001U});
+  storeRawHeader(RawHeader{kMagic, static_cast<uint16_t>(current + 2U), 0, 0, 0, 0x4001U, 0});
 
   host_nvs::reboot();
   OutboxStore outbox;
@@ -205,7 +216,7 @@ void test_host_outbox_empty_foreign_header_is_adopted_and_keeps_its_sequence() {
 
 void test_host_outbox_empty_foreign_header_without_a_sequence_is_refused_and_kept() {
   // Without an event sequence the header cannot continue safely, so it is kept.
-  storeRawHeader(RawHeader{kMagic, 7, 0, 0, 0, 0});
+  storeRawHeader(RawHeader{kMagic, 7, 0, 0, 0, 0, 0});
 
   OutboxStore outbox;
   TEST_ASSERT_FALSE(bootWithSeed(outbox, 1U));
@@ -215,7 +226,7 @@ void test_host_outbox_empty_foreign_header_without_a_sequence_is_refused_and_kep
 
 void test_host_outbox_failed_adoption_keeps_the_header_and_retries_at_next_boot() {
   // If the replacement header cannot be written, the old one stays and the next boot retries.
-  storeRawHeader(RawHeader{kMagic, 7, 0, 0, 0, 0x4001U});
+  storeRawHeader(RawHeader{kMagic, 7, 0, 0, 0, 0x4001U, 0});
 
   host_nvs::faults().failWrites = true;
   OutboxStore outbox;
@@ -319,6 +330,7 @@ void runHostOutboxRecoveryTests() {
   RUN_TEST(test_host_outbox_new_outbox_starts_at_the_given_sequence);
   RUN_TEST(test_host_outbox_erased_outbox_does_not_reuse_event_ids);
   RUN_TEST(test_host_outbox_out_of_range_head_is_refused_not_clamped);
+  RUN_TEST(test_host_outbox_header_without_the_magic_is_refused);
   RUN_TEST(test_host_outbox_foreign_header_with_scans_is_refused_and_kept_intact);
   RUN_TEST(test_host_outbox_empty_foreign_header_is_adopted_and_keeps_its_sequence);
   RUN_TEST(test_host_outbox_empty_foreign_header_without_a_sequence_is_refused_and_kept);

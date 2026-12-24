@@ -60,6 +60,11 @@ enum class DisplayBodyKind {
   Setup,
   // Setting picker: one segment per option.
   Choice,
+  Sync,
+  // The amount a scan changed, and the part.
+  Amount,
+  // Connected: a centred status with the part below it.
+  Status,
 };
 
 enum class DisplayRailStyle {
@@ -89,6 +94,10 @@ struct RenderActivity {
   int markOffsetY = 0;
   // Filled width of the power-off countdown bar, in pixels.
   int powerBarFillPx = 0;
+  // Sync bar: its width while it opens and closes, and inside it the scans the PC has and those in stock.
+  int syncBarW = 0;
+  int syncSentPx = 0;
+  int syncConfirmedPx = 0;
 };
 
 struct DisplayModel {
@@ -97,6 +106,8 @@ struct DisplayModel {
   DisplayRailStyle rail = DisplayRailStyle::Activity;
   DisplayConnectivityState connectivity = DisplayConnectivityState::Offline;
   bool showPcStatus = true;
+  // The title already names the connection, so the right slot shows only the battery.
+  bool titleShowsPc = false;
   bool otaProgress = false;
   bool animateEllipsis = false;
   bool receiveQuantity = false;
@@ -104,6 +115,8 @@ struct DisplayModel {
   String header;
   String primary;
   String secondary;
+  // The count that belongs to the primary text, such as 3/16.
+  String amount;
   String tertiary;
   // Scanner error code, drawn in bold under "Error code".
   String errorCode;

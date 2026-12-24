@@ -69,21 +69,27 @@ Waveshare ESP32-S3-Nano microcontroller board.
 - **Internal RAM**: ~320 KB internal SRAM.
 - **External PSRAM**: 8 MB in the ESP32-S3R8 package, not enabled in the build. Dynamic heap memory is
   still strictly constrained to internal SRAM.
-- **Flash**: 16 MB SPI flash (W25Q128) on Quad I/O (`qio`, 80 MHz). `partitions.csv` still uses the 4 MB layout.
+- **Flash**: 16 MB SPI flash (W25Q128) on Quad I/O (`qio`, 80 MHz). `partitions.csv` uses the first 6.3 MB.
 - **USB**: Native USB CDC enabled at boot (`ARDUINO_USB_CDC_ON_BOOT=1`).
 - **Wireless**: Wi-Fi 4 (802.11 b/g/n, 2.4 GHz) and Bluetooth Low Energy (BLE 5.0).
 
 ### Flash partition layout (`partitions.csv`)
 | Partition | Type | SubType | Flash Offset | Size (Hex) | Size (Dec / Human) | Purpose |
 | --- | --- | --- | ---: | ---: | ---: | --- |
-| `nvs` | `data` | `nvs` | `0x009000` | `0x005000` | 20,480 B (20 KiB) | Preferences & durable outbox |
+| `nvs` | `data` | `nvs` | `0x009000` | `0x005000` | 20,480 B (20 KiB) | Preferences, pairing |
 | `otadata` | `data` | `ota` | `0x00e000` | `0x002000` | 8,192 B (8 KiB) | OTA boot state & slot selection |
-| `app0` | `app` | `ota_0` | `0x010000` | `0x190000` | 1,638,400 B (~1.56 MB) | Primary application firmware |
-| `app1` | `app` | `ota_1` | `0x1a0000` | `0x190000` | 1,638,400 B (~1.56 MB) | Secondary OTA update slot |
-| `spiffs` | `data` | `spiffs` | `0x330000` | `0x0d0000` | 851,968 B (~832 KiB) | Data partition |
+| `app0` | `app` | `ota_0` | `0x010000` | `0x300000` | 3,145,728 B (3 MiB) | Primary application firmware |
+| `app1` | `app` | `ota_1` | `0x310000` | `0x300000` | 3,145,728 B (3 MiB) | Secondary OTA update slot |
+| `outbox` | `data` | `nvs` | `0x610000` | `0x040000` | 262,144 B (256 KiB) | Offline scan queue |
+
+The partition table changes only with a USB upload. A Wi-Fi update writes the inactive slot and keeps the
+table on the board. `nvs`, `otadata` and `outbox` must keep their offsets, or a USB upload loses the pairing and
+the queued scans. On a board that got this firmware over Wi-Fi and
+still has an older table, `ensureQueuePartition()` claims the `outbox` area at run time, and the update slots stay
+at 1,638,400 bytes. If the queue cannot be opened, an unconfirmed update goes back to the previous image. CI fails when the image passes 2 MiB (`tools/check_firmware_size.py`).
 
 *Historical build reference*: At git revision `5a35df1`, a release build consumed
-1,450,997 bytes of flash (88.6% of `app0`) and 77,300 bytes of boot RAM (23.6% of
+1,450,997 bytes of flash (88.6% of the 1,638,400-byte `app0` of that time) and 77,300 bytes of boot RAM (23.6% of
 internal SRAM). These figures represent point-in-time measurements, not fixed limits.
 
 ### Pinned hardware wiring and peripherals
@@ -172,7 +178,7 @@ agents must distinguish between immutable invariants and mutable implementation 
 │   ├── InventatoryScanSecurity.h # HMAC-SHA-256 and directional key derivation
 │   ├── InventatoryScanSync.h   # JSON sync request/response data models
 │   └── InventatoryScanUiPolicy.h # Display truncation and scan preemption policies
-├── partitions.csv              # Flash partition map (NVS, app0, app1, spiffs)
+├── partitions.csv              # Flash partition map (NVS, app0, app1, outbox)
 ├── platformio.ini              # Pinned build environments and direct dependencies
 ├── src/
 │   ├── main.cpp                # Boot entrypoint, CDC init, lifecycle orchestration
@@ -209,7 +215,7 @@ agents must distinguish between immutable invariants and mutable implementation 
 │   ├── power/                  # LiPo voltage sense (battery_monitor)
 │   └── storage/                # Persistent NVS storage engines
 │       ├── device_settings_store.h/.cpp # Contrast, display options, counters
-│       └── outbox_store.h/.cpp # 16-slot durable FIFO outbox queue (FW-001)
+│       └── outbox_store.h/.cpp # 128-slot durable FIFO outbox queue (FW-001)
 ├── test/
 │   └── test_inventatory_scan_core.cpp # Embedded Unity unit test suite
 └── tools/
@@ -269,21 +275,26 @@ The firmware utilizes both ESP32-S3 cores using FreeRTOS:
 
 ## 7. Data durability, failure handling, and NVS persistence
 
-Offline durability is managed by `OutboxStore` using the ESP32 Non-Volatile
-Storage (NVS) partition (`0x5000` / 20 KiB).
+Offline durability is managed by `OutboxStore` in its own ESP32 Non-Volatile Storage
+(NVS) partition, `outbox` (`0x40000` / 256 KiB). Everything else uses the default
+`nvs` partition (`0x5000` / 20 KiB).
 
 ### NVS storage layout & namespace rules
 - **Namespaces**:
-  - `inv_outbox`: Offline scan queue.
+  - `inv_outbox`: Offline scan queue, in `outbox`. Older firmware kept it in `nvs`, in 16
+    slots: `load()` copies such a queue, and the old one rules until the new header is
+    stored. The old copy is erased only when this firmware is confirmed, so a rollback finds
+    it. After a takeover the event numbers jump by a million: older firmware that runs again
+    counts on from the old end, and two scans must never share an id. Scans it made are
+    added behind the others at the next update.
   - `inv_setup`: Provisioned Wi-Fi credentials and 32-byte pairing token.
   - `inv_device`: Persisted display contrast and device preferences.
   - `inv_ota`: The minimum security counter for signed updates (`min_counter`).
 - **15-character namespace limit**: NVS namespace strings must not exceed 15
   characters plus null terminator. Longer strings fail silently with `KEY_TOO_LONG`.
-- **Per-record keys**: To avoid multi-page NVS chunk churn that rapidly exhausts
-  the 20 KiB partition, each event is stored under its own key (`e0` through `e15`),
-  coordinated by a small header (`hdr`). A repair writes into the other set, `f0`
-  through `f15`, and the header version says which set is live (5 for `e`, 6 for `f`).
+- **Per-record keys**: Each event is stored under its own key (`e0` through `e127`),
+  coordinated by a small header (`hdr`). `peek()` reads it from flash, so a long queue
+  takes no RAM. A repair writes into the other set, `f0` through `f127`, and the header version says which set is live (5 for `e`, 6 for `f`).
 - **Event ids**: `<device id>-<sequence>`. The desktop deduplicates on this id, so a
   sequence must never restart at a value already used. A new outbox (no `hdr`) starts
   at `freshOutboxSequenceStart(esp_random())`, which is a random odd value below 2^31.
@@ -306,7 +317,7 @@ Agents must observe the three distinct failure domains:
      delta of `0` is rejected immediately (`EnqueueResult::Rejected`) without
      mutating NVS or in-memory state.
 2. **Handling scans that cannot be persisted**:
-   - If the queue is at capacity (`kCapacity = 16`), enqueue returns
+   - If the queue is at capacity (`kCapacity = 128`), enqueue returns
      `EnqueueResult::QueueFull`.
    - If NVS rejects a write, enqueue returns `EnqueueResult::StorageFailed`.
    - In both failure cases, `queueEvent()` displays an explicit failure screen
@@ -335,7 +346,8 @@ Agents must observe the three distinct failure domains:
      header pointing to unwritten data.
    - Pop writes the header **first** and erases the slot **second**. A power cut
      leaves an orphaned slot outside the queue range, safely ignored on reboot.
-   - Calling `prefs_.clear()` on `inv_outbox` is strictly prohibited.
+   - Calling `prefs_.clear()` on `inv_outbox` is strictly prohibited. `eraseOldQueue()` may clear
+     the old place in `nvs`, only when all of it is in `outbox` and the firmware is confirmed.
    - Operator-confirmed repair of a queue that cannot be read writes the salvaged
      events into the other slot set, then commits the header, then erases the old slots.
      The live queue is untouched until the header commit, so a power cut before it leaves

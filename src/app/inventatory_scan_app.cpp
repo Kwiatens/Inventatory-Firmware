@@ -11,6 +11,8 @@
 #include "config/version.h"
 #include "log/device_log.h"
 #include "ota/firmware_validity.h"
+#include "storage/queue_partition.h"
+#include "power/sleep_pins.h"
 
 #include <WiFi.h>
 
@@ -75,6 +77,8 @@ bool waitFor(Done done) {
 
 bool InventatoryScanApp::begin() {
   deviceLog.println("Inventatory Scanner R1 booting");
+  // A wake from power off leaves the scanner, LCD and backlight pins held; nothing reaches them until released.
+  releaseDeepSleepPins();
   // Before any WiFi.mode(): the driver picks flash or RAM storage once, at its first start, and in flash
   // it keeps its own copy of the SSID, password and PMK. A copy left by an earlier build is erased too.
   WiFi.persistent(false);
@@ -156,12 +160,20 @@ bool InventatoryScanApp::begin() {
   clientConfig_.fallbackHost = FALLBACK_HOST;
   clientConfig_.fallbackPort = FALLBACK_PORT;
 
+  display_.setQueueCapacity(OutboxStore::kCapacity);
   // A new or erased outbox starts at a random sequence point, so event ids cannot repeat.
-  if (!outbox_.begin(kOutboxNamespace, DEVICE_ID, freshOutboxSequenceStart(esp_random()))) {
+  if (!ensureQueuePartition() ||
+      !outbox_.begin(kOutboxNamespace, DEVICE_ID, freshOutboxSequenceStart(esp_random()))) {
+    // The previous image still has its queue, so an update that cannot store scans must not stay.
+    rejectRunningFirmware("the scan queue cannot be opened");
     deviceLog.println("Outbox storage unavailable; scans cannot be queued until NVS recovers.");
   } else {
     if (!outbox_.load()) {
       deviceLog.println("Outbox storage was reset; queued events could not be restored.");
+    }
+    if (outbox_.deviceId() != clientConfig_.deviceId) {
+      deviceLog.println("Queued scans belong to the previous device id; keeping it until they are sent.");
+      clientConfig_.deviceId = outbox_.deviceId();
     }
     deviceLog.printf("Outbox ready: %u queued, %u free NVS entries.\r\n", static_cast<unsigned>(outbox_.size()),
                   static_cast<unsigned>(outbox_.freeStorageEntries()));

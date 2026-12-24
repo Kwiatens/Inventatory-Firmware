@@ -380,6 +380,19 @@ inline String makeRequestId(const String& deviceId, unsigned long sequence) {
   return out;
 }
 
+// True for an event numbered before sequenceEnd, by the number makeRequestId() put at the end of its id.
+// Sequences wrap, so the comparison is on the signed difference.
+inline bool eventIdPrecedes(const String& eventId, uint32_t sequenceEnd) {
+  std::size_t start = eventId.length();
+  while (start > 0 && eventId[start - 1] >= '0' && eventId[start - 1] <= '9') --start;
+  if (start == 0 || start == eventId.length() || eventId[start - 1] != '-') return false;
+  uint32_t sequence = 0;
+  for (std::size_t i = start; i < eventId.length(); ++i) {
+    sequence = sequence * 10U + static_cast<uint32_t>(eventId[i] - '0');
+  }
+  return static_cast<int32_t>(sequenceEnd - sequence) > 0;
+}
+
 constexpr std::size_t kQuantityMaxDigits = 4;
 
 class QuantityComposer {
