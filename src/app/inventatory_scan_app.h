@@ -271,11 +271,10 @@ class InventatoryScanApp {
   // Set once an offer was declined, refused or empty, so the Ready screen stops showing the desktop's
   // offer until a restart. A new request clears it.
   bool otaHintsMuted_ = false;
-  // The wait for an offer ends on timeout or C; once the install starts it runs to the end.
-  unsigned long otaRequestedAt_ = 0;
+  // The wait for Wi-Fi and an offer ends on timeout or C; once the download starts it runs to the end.
+  unsigned long otaWaitStartedAt_ = 0;
   unsigned long otaLastOfferAttempt_ = 0;
   unsigned long otaConsentShownAt_ = 0;
-  bool otaUploadStarted_ = false;
   // The verified header of the offered package; cleared when the update ends.
   FirmwarePackageHeader otaHeader_;
   // Last percent drawn; redraw only when it changes.

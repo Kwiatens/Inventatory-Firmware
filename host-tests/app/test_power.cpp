@@ -5,6 +5,9 @@
 #include "app_test.h"
 #include "bench.h"
 
+#include "InventatoryScanErrorCodes.h"
+
+using namespace inventatory_scan;
 using host_tasks::ChipStop;
 
 APP_TEST(test_app_powers_off_with_the_star_key_and_wakes_with_it) {
@@ -79,6 +82,21 @@ APP_TEST(test_app_standby_stops_wifi_and_wakes_into_a_working_scanner) {
   TEST_ASSERT_EQUAL_INT(requests, bench.pc.requests());
 
   bench.hold("D", 2500);
+  bench.scanAndPress("1234", "A");
+  bench.run(20000);
+  EXPECT_TEXT("1234:+1", bench.pc.stock());
+}
+
+APP_TEST(test_app_an_update_asked_for_in_standby_wakes_the_scanner) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.hold("D", 2500);
+  EXPECT_TEXT("", bench.screen());
+  bench.hold("*D", 2500);
+  // The PC has none.
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kNoUpdateCode); }, 130000));
+  bench.press('C');
+  bench.run(1000);
   bench.scanAndPress("1234", "A");
   bench.run(20000);
   EXPECT_TEXT("1234:+1", bench.pc.stock());

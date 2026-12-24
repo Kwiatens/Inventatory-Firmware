@@ -21,7 +21,8 @@
 namespace inventatory_scan {
 
 namespace {
-// How long an update request waits for Wi-Fi and the desktop's offer before giving up.
+// How long an update waits for Wi-Fi and the desktop's offer before giving up, and again for Wi-Fi once the
+// user has agreed.
 constexpr unsigned long kOtaWaitTimeoutMs = 120000UL;
 // How long the confirmation screen waits for A or C; no answer declines.
 constexpr unsigned long kOtaConsentTimeoutMs = 60000UL;
@@ -100,12 +101,13 @@ void InventatoryScanApp::requestOtaUpdate() {
     return;
   }
 
+  // The scanner must be awake when the update ends, however it ends.
+  exitStandby();
   resetPending();
   otaRequested_ = true;
   otaActive_ = false;
-  otaUploadStarted_ = false;
   otaPhase_ = OtaPhase::Connecting;
-  otaRequestedAt_ = millis();
+  otaWaitStartedAt_ = millis();
   otaLastOfferAttempt_ = 0;
   // A request asks again after an earlier decline.
   otaHintsMuted_ = false;
@@ -115,9 +117,6 @@ void InventatoryScanApp::requestOtaUpdate() {
   networkPauseAcknowledged_ = false;
   networkPaused_ = true;
   scanner_.flushInput();
-  if (powerMode_ == PowerMode::Standby) {
-    deviceLog.println("Waking standby path for OTA update.");
-  }
   deviceLog.println("OTA update requested.");
   display_.showOta("CONNECTING", 0);
 }
@@ -133,7 +132,7 @@ bool InventatoryScanApp::serviceOta() {
     return false;
   }
 
-  if (otaPhase_ == OtaPhase::Connecting && millis() - otaRequestedAt_ > kOtaWaitTimeoutMs) {
+  if (otaPhase_ != OtaPhase::AwaitConsent && millis() - otaWaitStartedAt_ > kOtaWaitTimeoutMs) {
     abandonOtaWait("OTA wait timed out; resuming normal operation.", true);
     return false;
   }
@@ -221,7 +220,7 @@ void InventatoryScanApp::fetchOtaOffer() {
 void InventatoryScanApp::acceptOtaUpdate() {
   if (otaPhase_ != OtaPhase::AwaitConsent) return;
   otaPhase_ = OtaPhase::Installing;
-  otaUploadStarted_ = true;
+  otaWaitStartedAt_ = millis();
   otaDisplayedPercent_ = 0;
   display_.showOta("UPDATING", 0);
   display_.tick();
@@ -372,7 +371,6 @@ void InventatoryScanApp::abandonOtaWait(const char* reason, bool showFailure) {
 void InventatoryScanApp::recoverFromOtaFailure() {
   otaRequested_ = false;
   otaActive_ = false;
-  otaUploadStarted_ = false;
   otaPhase_ = OtaPhase::Idle;
   otaHeader_ = FirmwarePackageHeader{};
   networkPowerOffRequested_ = false;

@@ -236,9 +236,7 @@ void InventatoryScanApp::handleKey(const InventatoryKeyEvent& event) {
     if (used) return;
   }
   // A short press wakes a device asleep on its energy saving timer, and does nothing else.
-  // Update requests run in standby, so their cancel and upload keep their own handling.
-  if (energyPhase_ == EnergyPhase::Asleep && powerMode_ == PowerMode::Standby && !otaRequested_ && !otaActive_ &&
-      isShortKeyPress(event.type)) {
+  if (energyPhase_ == EnergyPhase::Asleep && powerMode_ == PowerMode::Standby && isShortKeyPress(event.type)) {
     deviceLog.println("Woke from energy saving sleep.");
     exitStandby();
     return;
@@ -279,7 +277,7 @@ void InventatoryScanApp::handleKey(const InventatoryKeyEvent& event) {
     }
     return;
   }
-  if (otaRequested_ && !otaUploadStarted_ && event.type == InventatoryKeyEventType::Cancel) {
+  if (otaRequested_ && event.type == InventatoryKeyEventType::Cancel) {
     abandonOtaWait("OTA wait cancelled.", false);
     return;
   }

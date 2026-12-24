@@ -103,3 +103,47 @@ APP_TEST(test_app_power_cut_during_an_update_keeps_the_old_firmware_and_the_scan
   TEST_ASSERT_EQUAL_INT(0, hostFirmwareSlots().running);
   EXPECT_TEXT("1234:+1", bench.queue());
 }
+
+APP_TEST(test_app_an_update_that_loses_wifi_gives_the_scanner_back) {
+  Bench bench;
+  bench.offerUpdate();
+  bench.powerOnAndConnect();
+  bench.openUpdate();
+  // Wi-Fi goes away between the question and the answer.
+  bench.wifi(false);
+  bench.press('A');
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kNoUpdateCode); }, 180000));
+  bench.press('C');
+  bench.scanAndPress("1234", "A");
+  EXPECT_TEXT("1234:+1", bench.queue());
+
+  bench.wifi(true);
+  bench.run(40000);
+  EXPECT_TEXT("1234:+1", bench.pc.stock());
+}
+
+APP_TEST(test_app_an_update_that_waits_for_wifi_can_be_cancelled) {
+  Bench bench;
+  bench.offerUpdate();
+  bench.powerOnAndConnect();
+  bench.openUpdate();
+  bench.wifi(false);
+  bench.press('A');
+  bench.run(5000);
+  bench.press('C');
+  bench.scanAndPress("1234", "A");
+  EXPECT_TEXT("1234:+1", bench.queue());
+}
+
+APP_TEST(test_app_wifi_lost_in_the_middle_of_a_download_gives_the_scanner_back) {
+  Bench bench;
+  bench.offerUpdate();
+  bench.powerOnAndConnect();
+  bench.openUpdate();
+  bench.later(100, [&] { bench.wifi(false); });
+  bench.press('A');
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kUpdateFailedCode); }, 180000));
+  bench.press('C');
+  bench.scanAndPress("1234", "A");
+  EXPECT_TEXT("1234:+1", bench.queue());
+}

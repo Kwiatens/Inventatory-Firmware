@@ -223,11 +223,6 @@ void InventatoryScanApp::loop() {
   }
 
   if (powerMode_ == PowerMode::Standby) {
-    if (serviceOta()) {
-      display_.tick();
-      delay(2);
-      return;
-    }
     display_.tick();
     delay(20);
     return;

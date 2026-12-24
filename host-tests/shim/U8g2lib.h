@@ -36,7 +36,7 @@ HostPanel& hostPanel();
 class U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI {
  public:
   U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI(const void*, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t) {}
-  void begin() {}
+  void begin() { hostPanel().powerSave = false; }
   void setContrast(uint8_t) {}
   void setPowerSave(uint8_t on) { hostPanel().powerSave = on != 0; }
   void sendF(const char*, ...) {}
