@@ -427,13 +427,15 @@ bool OutboxStore::load() {
 bool OutboxStore::settleDeviceId() {
   if (deviceIdSettled_ || deviceId_.length() == 0) return true;
   String stored;
-  if (!readDeviceId(prefs_, stored)) return false;
+  const bool readable = readDeviceId(prefs_, stored);
+  if (count_ > 0 && !readable) return false;
   if (count_ > 0 && stored.length() > 0) {
     deviceId_ = stored;
     deviceIdSettled_ = true;
   } else {
     // A queue from firmware that did not store the id was made under the one it was built with.
-    deviceIdSettled_ = stored == deviceId_ || prefs_.putString(kDeviceIdKey, deviceId_) == deviceId_.length();
+    deviceIdSettled_ = (readable && stored == deviceId_) ||
+                       prefs_.putString(kDeviceIdKey, deviceId_) == deviceId_.length();
   }
   return deviceIdSettled_;
 }
@@ -648,6 +650,9 @@ OutboxStore::RepairResult OutboxStore::repair(std::size_t& salvaged, std::size_t
     for (std::size_t slot = 0; slot < kCapacity; ++slot) eraseSlot(oldGeneration, slot);
     takeOverNewerOldQueue();
   }
+  // The operator gave up what cannot be read. That includes the id, or no scan could be stored again.
+  String queuedUnder;
+  if (!readDeviceId(prefs_, queuedUnder)) prefs_.putString(kDeviceIdKey, deviceId_);
   settleDeviceId();
 
   loaded_ = true;
