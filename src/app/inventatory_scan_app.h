@@ -145,6 +145,7 @@ class InventatoryScanApp {
   void submitCurrent(char action);
   void maybeSync();
   void handleSyncResponse(const SyncResponse& response);
+  void finishQuickLabelPrint(const SyncResponse& response);
   void updateConnectivityDisplay();
   bool scannerFaulted() const;
   DisplayConnectivityState connectivityState() const;
@@ -319,9 +320,9 @@ class InventatoryScanApp {
   bool loopStarted_ = false;
   // Random per boot, so request ids that embed a sequence (quick-label prints) do not repeat.
   uint32_t bootNonce_ = 0;
-  // When the current quick-label print was first issued. Transient failures retry the same request
-  // id, which the desktop answers from its cache, until this window passes.
-  unsigned long pendingQuickLabelPrintStartedAt_ = 0;
+  // When the current quick-label print was asked for, or last answered. Transient failures retry the same
+  // request id, which the desktop answers from its cache, until a window from here passes.
+  unsigned long quickLabelPrintHeardAt_ = 0;
   uint32_t syncSequence_ = 1;
   uint32_t lookupSequence_ = 1;
   uint8_t lookupMissCount_ = 0;

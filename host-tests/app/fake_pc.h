@@ -45,6 +45,10 @@ class FakePc {
     std::string failCode;
     std::string failMessage = "Not enough stock";
     bool offersFirmware = false;
+    // Labels the scanner may print. An older Inventatory has none and leaves them out of its answer.
+    std::vector<std::string> quickLabels;
+    // The printer needs this many polls before it is done.
+    int pollsUntilPrinted = 1;
     // Extra JSON members for the answer, starting with a comma.
     std::string extraJson;
   };
@@ -75,6 +79,8 @@ class FakePc {
   std::string lastBody() const;
   std::vector<std::string> confirmedResults() const;
   std::size_t unconfirmedResults() const;
+  // Every label that came out of the printer, as "Resistors Capacitors".
+  std::string printed() const;
   // The states the scanner reported for an update, in order, as "installing installed".
   std::string updateStates() const;
 
@@ -95,6 +101,7 @@ class FakePc {
 
   std::string signedAnswer(std::uint64_t counter, int status, const std::string& body) const;
   std::string answerSync(const std::string& body);
+  std::string answerPrint(const std::string& print);
   std::string answerFirmware(const std::string& path, const std::string& body, int& status);
   void book(const Booking& booking);
   void bookWaiting();
@@ -113,6 +120,9 @@ class FakePc {
   std::deque<Result> results_;
   std::vector<std::string> confirmed_;
   std::map<std::string, std::string> names_;
+  // Polls per print request.
+  std::map<std::string, int> prints_;
+  std::string printed_;
   std::string packagePrefix_;
   std::string image_;
   std::string updateStates_;

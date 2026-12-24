@@ -133,9 +133,30 @@ std::string FakePc::answerSync(const std::string& body) {
     out << ",\"lookupResult\":{\"lookupId\":\"" << lookupId << "\",\"status\":\""
         << (name == names_.end() ? "not_found\"" : "found\",\"itemName\":\"" + name->second + "\"") << "}";
   }
+  if (!behaviour_.quickLabels.empty()) {
+    out << ",\"quickLabels\":{\"revision\":1,\"presets\":[";
+    for (const auto& label : behaviour_.quickLabels) out << (&label == &behaviour_.quickLabels.front() ? "\"" : ",\"") << label << "\"";
+    out << "]}";
+  }
+  const auto print = body.find("\"quickLabelPrint\":");
+  if (print != std::string::npos) out << answerPrint(body.substr(print));
   if (behaviour_.offersFirmware) out << ",\"firmwareOffer\":true";
   out << behaviour_.extraJson << "}";
   return out.str();
+}
+
+// Prints once per request id. Asking again with the same id only asks how far it is.
+std::string FakePc::answerPrint(const std::string& print) {
+  const std::string id = member(print, "requestId");
+  const int polls = prints_[id]++;
+  if (polls == behaviour_.pollsUntilPrinted) {
+    const auto& label = behaviour_.quickLabels.at(static_cast<std::size_t>(number(print, "presetIndex")) - 1);
+    printed_ += (printed_.empty() ? "" : " ") + label;
+  }
+  const bool done = polls >= behaviour_.pollsUntilPrinted;
+  return ",\"quickLabelPrintResult\":{\"requestId\":\"" + id + "\"," +
+         (done ? "\"status\":\"completed\",\"code\":\"\",\"message\":\"Label sent\"}"
+               : "\"status\":\"pending\",\"code\":\"queued\",\"message\":\"Label queued; poll with the same requestId\"}");
 }
 
 std::string FakePc::answerFirmware(const std::string& path, const std::string& body, int& status) {
@@ -227,6 +248,11 @@ std::vector<std::string> FakePc::confirmedResults() const {
 std::size_t FakePc::unconfirmedResults() const {
   const std::lock_guard<std::mutex> lock(mutex_);
   return results_.size();
+}
+
+std::string FakePc::printed() const {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  return printed_;
 }
 
 std::string FakePc::updateStates() const {

@@ -309,7 +309,7 @@ void InventatoryScanApp::processNetworkResult() {
     // A lost reply does not prove the desktop did not print. Repeating the same request id is safe
     // (the desktop caches the result), so give up only after the retry window.
     const bool withinPrintRetryWindow =
-        millis() - pendingQuickLabelPrintStartedAt_ < kQuickLabelPrintRetryWindowMs;
+        millis() - quickLabelPrintHeardAt_ < kQuickLabelPrintRetryWindowMs;
     if (pendingQuickLabelPrintId_.length() > 0 && !retryableServerFailure && !withinPrintRetryWindow) {
       pendingQuickLabelPrintId_.clear();
       pendingQuickLabelPresetIndex_ = 0;
@@ -345,6 +345,16 @@ void InventatoryScanApp::processNetworkResult() {
   handleSyncResponse(response);
 }
 
+void InventatoryScanApp::finishQuickLabelPrint(const SyncResponse& response) {
+  const bool success = response.quickLabelPrintStatus == "completed";
+  const auto message = response.quickLabelPrintMessage.length() > 0 ? response.quickLabelPrintMessage
+                                                                     : response.quickLabelPrintCode;
+  pendingQuickLabelPrintId_.clear();
+  pendingQuickLabelPresetIndex_ = 0;
+  state_ = State::Idle;
+  display_.showQuickLabelPrintResult(success, message.length() > 0 ? message : "PRINT RESULT UNKNOWN");
+}
+
 void InventatoryScanApp::handleSyncResponse(const SyncResponse& response) {
   // Shown on the Ready screen only; the update starts when the user presses D there.
   noteFirmwareOffer(response.firmwareOffer);
@@ -372,13 +382,8 @@ void InventatoryScanApp::handleSyncResponse(const SyncResponse& response) {
                              quickLabelSnapshotReceived_, pcSupportsQuickLabels_);
   }
   if (response.hasQuickLabelPrintResult && response.quickLabelPrintRequestId == pendingQuickLabelPrintId_) {
-    const bool success = response.quickLabelPrintStatus == "completed";
-    const auto message = response.quickLabelPrintMessage.length() > 0 ? response.quickLabelPrintMessage
-                                                                       : response.quickLabelPrintCode;
-    pendingQuickLabelPrintId_.clear();
-    pendingQuickLabelPresetIndex_ = 0;
-    state_ = State::Idle;
-    display_.showQuickLabelPrintResult(success, message.length() > 0 ? message : "PRINT RESULT UNKNOWN");
+    quickLabelPrintHeardAt_ = millis();
+    if (response.quickLabelPrintStatus != "pending") finishQuickLabelPrint(response);
   }
   std::size_t prefix = 0;
   while (prefix < response.acceptedCount) {

@@ -274,7 +274,7 @@ void InventatoryScanApp::requestQuickLabelPrint(uint8_t presetIndex) {
   while (bootNonce_ == 0) bootNonce_ = esp_random() & 0xFFFFFFUL;
   pendingQuickLabelPrintId_ = clientConfig_.deviceId + String("-label-") + String(bootNonce_, HEX) + String("-") +
                                 String(syncSequence_++);
-  pendingQuickLabelPrintStartedAt_ = millis();
+  quickLabelPrintHeardAt_ = millis();
   pendingQuickLabelPresetIndex_ = presetIndex;
   pendingQuickLabelRevision_ = quickLabelRevision_;
   state_ = State::PrintingLabel;
