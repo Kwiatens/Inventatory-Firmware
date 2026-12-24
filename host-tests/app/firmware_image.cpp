@@ -3,6 +3,8 @@
 
 #include "firmware_image.h"
 
+#include "host_firmware_slots.h"
+
 #include <dlfcn.h>
 
 #include <cstddef>
@@ -48,6 +50,13 @@ void FirmwareImage::load(bool keepRtcMemory) {
   std::size_t bytes = 0;
   char* memory = find<RtcMemory>(library_, "hostRtcMemory")(&bytes);
   if (keepRtcMemory && rtcMemory_.size() == bytes) std::memcpy(memory, rtcMemory_.data(), bytes);
+
+  // The Arduino core confirms a new image before setup(), unless the firmware says it does that itself.
+  const auto later = reinterpret_cast<bool (*)()>(dlsym(library_, "verifyRollbackLater"));
+  auto& slot = hostFirmwareSlots().slots[hostFirmwareSlots().running];
+  if (slot.state == HostFirmwareSlots::State::PendingVerify && (later == nullptr || !later())) {
+    slot.state = HostFirmwareSlots::State::Valid;
+  }
 }
 
 void FirmwareImage::unload() {

@@ -12,6 +12,7 @@ class MDNSClass {
   bool begin(const char*) { return true; }
   int queryService(const char*, const char*) {
     ++hostNetwork().mdnsQueries;
+    delay(hostNetwork().mdnsTakesMs);
     return hostNetwork().mdnsFindsServer ? 1 : 0;
   }
   IPAddress IP(int) { return hostNetwork().serverAddress; }

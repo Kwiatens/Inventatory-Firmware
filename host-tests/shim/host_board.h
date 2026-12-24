@@ -21,19 +21,34 @@ struct HostScannerModule {
   std::deque<uint8_t> toChip;
 
   void receive(const uint8_t* bytes, std::size_t length);
-  // A label read by the module. Lost while it sleeps, or while the chip has its port closed.
+  // A label in front of the module at this moment. Its settings decide whether it reads it, how the bytes end, and
+  // how soon it reads the same label again.
+  enum class Label { Qr, DataMatrix };
+  void see(const std::string& text, Label kind, unsigned long long nowMs);
+  // Bytes on the wire. Lost while it sleeps, or while the chip has its port closed.
   void send(const std::string& bytes);
   int readByte();
+
+ private:
+  std::string lastText_;
+  unsigned long long lastReadAt_ = 0;
 };
 
 struct HostBoard {
   static constexpr int kPins = 49;
 
   HostBoard() { releasePins(); }
-  // A reset leaves every pin undriven, and the keypad lines have pull-ups.
+  // A reset leaves every pin undriven, and the keypad lines have pull-ups. Held pins keep their level.
   void releasePins();
+  void setPin(int pin, int level) {
+    if (!held[pin]) pinLevel[pin] = level;
+  }
 
   int pinLevel[kPins];
+  // A held pin ignores the chip until it is released, also after a wake from deep sleep.
+  bool held[kPins]{};
+  // The pins that end deep sleep when they go low, one bit each.
+  uint64_t wakePins = 0;
   uint32_t pinMillivolts[kPins]{};
   // Pressed keypad contacts, as column pin and row pin, and when the finger lets go. The time matters: the
   // firmware can wait for the release without returning to its loop.

@@ -41,6 +41,18 @@ void HostScannerModule::receive(const uint8_t* bytes, std::size_t length) {
   if (portOpen) toChip.insert(toChip.end(), reply, reply + sizeof(reply));
 }
 
+// Zones as in the manual: 0x0000 bits 1-0 = 10 reads all the time, 0x003F and 0x0054 allow QR and Data Matrix,
+// 0x0013 is the pause for the same label in 0.1 s, 0x0060 the tail.
+void HostScannerModule::see(const std::string& text, Label kind, unsigned long long nowMs) {
+  const bool allowed = zones[kind == Label::Qr ? 0x003F : 0x0054] == 0x01U;
+  if (asleep || (zones[0x0000] & 0x03U) != 0x02U || !allowed) return;
+  const unsigned long long pauseMs = (zones[0x0013] & 0x80U) != 0U ? (zones[0x0013] & 0x7FU) * 100ULL : 0ULL;
+  if (text == lastText_ && nowMs - lastReadAt_ < pauseMs) return;
+  lastText_ = text;
+  lastReadAt_ = nowMs;
+  send(text + (zones[0x0060] == 0x21U ? "\r\n" : ""));
+}
+
 void HostScannerModule::send(const std::string& bytes) {
   if (!connected || asleep || !portOpen) return;
   toChip.insert(toChip.end(), bytes.begin(), bytes.end());
@@ -53,7 +65,9 @@ int HostScannerModule::readByte() {
   return value;
 }
 
-void HostBoard::releasePins() { std::fill(std::begin(pinLevel), std::end(pinLevel), 1); }
+void HostBoard::releasePins() {
+  for (int pin = 0; pin < kPins; ++pin) setPin(pin, 1);
+}
 
 bool HostBoard::isClosed(const std::pair<int, int>& contact) const {
   const auto pressed = contacts.find(contact);

@@ -78,11 +78,16 @@ std::string FakePc::answer(const std::string& request) {
   lastBody_ = body;
   int status = behaviour_.refuseWith;
   if (counter <= lastCounter_) status = 409;
+  // The name in the header and the one in the body are the same scanner, and it sends four scans at most.
+  if (path == "/api/v1/device/sync" &&
+      (member(body, "deviceId") != header(request, "X-Inventatory-Device") || eventsOf(body).size() > 4)) {
+    status = 400;
+  }
   std::string answerBody = "{\"success\":false,\"message\":\"refused\"}";
   if (status == 0) {
     status = 200;
     lastCounter_ = counter;
-    answerBody = path == "/api/v1/device/sync" ? answerSync(body) : answerFirmware(path, body, status);
+    answerBody = path == "/api/v1/device/sync" ? answerSync(body, status) : answerFirmware(path, body, status);
   }
   if (status != 200) ++refusals_;
   return behaviour_.loseAnswers ? std::string() : signedAnswer(counter, status, answerBody);
@@ -97,7 +102,7 @@ std::string FakePc::signedAnswer(std::uint64_t counter, int status, const std::s
   return out.str();
 }
 
-std::string FakePc::answerSync(const std::string& body) {
+std::string FakePc::answerSync(const std::string& body, int& status) {
   const std::string acknowledged = between(body, "\"resultAcks\":[\"", "\"]");
   if (!results_.empty() && results_.front().resultId == acknowledged) {
     confirmed_.push_back(acknowledged);
@@ -108,9 +113,19 @@ std::string FakePc::answerSync(const std::string& body) {
   std::size_t taken = 0;
   for (const auto& event : eventsOf(body)) {
     if (taken == behaviour_.scansPerRequest || !behaviour_.acceptInstead.empty()) break;
+    const auto [known, isNew] = accepted_.emplace(event.eventId, event);
+    const Booking& first = known->second;
+    if (first.type != event.type || first.code != event.code || first.value != event.value) {
+      // Another scan under a known id. Taking it would lose it, so it stops everything behind it.
+      if (taken == 0) {
+        status = 503;
+        return "{\"success\":false,\"message\":\"Device event id is already used by a different scan\"}";
+      }
+      break;
+    }
     ++taken;
     acceptedIds += (acceptedIds.empty() ? "\"" : ",\"") + event.eventId + "\"";
-    if (accepted_.insert(event.eventId).second) waiting_.push_back(event);
+    if (isNew) waiting_.push_back(event);
   }
   if (!behaviour_.acceptInstead.empty()) acceptedIds = "\"" + behaviour_.acceptInstead + "\"";
   if (!behaviour_.delayBooking) bookWaiting();
@@ -123,7 +138,7 @@ std::string FakePc::answerSync(const std::string& body) {
     const auto& result = results_.front();
     out << "{\"resultId\":\"" << result.resultId << "\",\"eventId\":\"" << result.eventId << "\",\"status\":\""
         << (result.failed ? "failed" : "completed") << "\",\"itemName\":\"" << names_[result.code]
-        << "\",\"requestedDelta\":" << result.value << ",\"appliedDelta\":" << (result.failed ? 0 : result.value)
+        << "\",\"requestedDelta\":" << result.requested << ",\"appliedDelta\":" << result.applied
         << ",\"quantity\":10,\"message\":\"" << (result.failed ? behaviour_.failMessage : "") << "\"}";
   }
   out << "]";
@@ -182,8 +197,11 @@ std::string FakePc::answerFirmware(const std::string& path, const std::string& b
 
 void FakePc::book(const Booking& booking) {
   const bool failed = booking.code == behaviour_.failCode;
-  if (!failed) bookings_.push_back(booking);
-  results_.push_back({"result-" + booking.eventId, booking.eventId, booking.code, booking.value, failed});
+  auto applied = booking;
+  applied.value += booking.value < 0 ? behaviour_.shortBy : -behaviour_.shortBy;
+  if (!failed) bookings_.push_back(applied);
+  results_.push_back({"result-" + booking.eventId, booking.eventId, booking.code, booking.value,
+                      failed ? 0 : applied.value, failed});
 }
 
 void FakePc::bookWaiting() {

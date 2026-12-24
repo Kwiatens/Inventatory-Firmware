@@ -21,6 +21,8 @@ struct HostNetwork {
 
   std::atomic<bool> mdnsFindsServer{true};
   std::string mdnsHostName = "inventatory.local";
+  // A real query blocks its caller for the whole 3 s, whoever answers.
+  unsigned long mdnsTakesMs = 0;
   IPAddress serverAddress{192, 168, 1, 20};
   uint16_t serverPort = 8787;
   std::atomic<bool> connectSucceeds{true};

@@ -6,6 +6,7 @@
 #include "bench.h"
 
 #include "InventatoryScanErrorCodes.h"
+#include "esp_partition.h"
 
 using namespace inventatory_scan;
 
@@ -219,6 +220,107 @@ APP_TEST(test_app_a_failure_is_confirmed_only_after_it_was_on_the_screen) {
   TEST_ASSERT_EQUAL_UINT32(1, bench.pc.confirmedResults().size());
 }
 
+// "Not saved" means: scan it again. The result of the scan before must not cover it.
+APP_TEST(test_app_a_result_does_not_cover_an_error) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.delayBooking = true; });
+  bench.scanAndPress("0001", "A");
+  bench.run(3000);
+  bench.scan("0002");
+  host_nvs::Faults broken;
+  broken.failWrites = true;
+  host_nvs::inject(broken);
+  bench.press('A');
+  host_nvs::inject({});
+  TEST_ASSERT_TRUE(bench.shows(kScanNotSavedCode));
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.delayBooking = false; });
+  bench.run(5000);
+  TEST_ASSERT_TRUE(bench.shows(kScanNotSavedCode));
+  TEST_ASSERT_TRUE(bench.pc.confirmedResults().empty());
+
+  bench.press('C');
+  bench.run(5000);
+  TEST_ASSERT_EQUAL_UINT32(1, bench.pc.confirmedResults().size());
+  EXPECT_TEXT("0001:+1", bench.pc.stock());
+}
+
+// Flashed with another device name while a scan waits. The PC knows that scan, and this scanner, by the old one.
+APP_TEST(test_app_waiting_scans_go_out_under_the_name_they_were_made_with) {
+  Bench bench;
+  bench.pcRunning(false);
+  bench.powerOnAndConnect();
+  bench.scanAndPress("1234", "A");
+  bench.cutPower();
+  const std::string oldName = "Inventatory-SCANNER-OLD";
+  auto& stored = host_nvs::storage().at("outbox/inv_outbox").at("device");
+  stored.assign(oldName.c_str(), oldName.c_str() + oldName.size() + 1);
+
+  bench.pcRunning(true);
+  bench.powerOnAndConnect();
+  const auto body = bench.pc.lastBody();
+  TEST_ASSERT_TRUE(body.find("\"deviceId\":\"" + oldName + "\"") != std::string::npos);
+}
+
+// Successes of scans made without the PC need no screen of their own. Failures do.
+APP_TEST(test_app_a_failure_of_an_offline_scan_is_shown_too) {
+  Bench bench;
+  bench.pcRunning(false);
+  bench.powerOnAndConnect();
+  bench.scanAndPress("0042", "A");
+  bench.scanAndPress("1234", "B");
+  bench.run(3000);
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.failCode = "1234"; });
+  bench.pcRunning(true);
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.confirmedResults().size() == 2; }));
+  TEST_ASSERT_TRUE(bench.everShowed("Scan rejected"));
+  TEST_ASSERT_TRUE(bench.everShowed("Not enough stock"));
+}
+
+// The PC took the scan, but the scanner cannot write that down. It says so, and the scan still counts once.
+APP_TEST(test_app_a_sent_scan_that_cannot_leave_the_queue_is_reported) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.scansPerRequest = 0; });
+  bench.scanAndPress("1234", "A");
+  host_nvs::Faults broken;
+  broken.failWrites = true;
+  host_nvs::inject(broken);
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.scansPerRequest = 4; });
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kSyncBlockedCode); }));
+  EXPECT_TEXT("1234:+1", bench.queue());
+
+  host_nvs::inject({});
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.queue().empty(); }));
+  bench.run(3000);
+  EXPECT_TEXT("1234:+1", bench.pc.stock());
+  TEST_ASSERT_FALSE(bench.shows(kSyncBlockedCode));
+}
+
+// A signed answer that this firmware cannot read: the queue stands still, and the owner can see it.
+APP_TEST(test_app_answers_that_make_no_sense_are_reported) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.extraJson = ",\"pendingCount\":-5"; });
+  bench.scanAndPress("1234", "A");
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kSyncBlockedCode); }));
+  EXPECT_TEXT("1234:+1", bench.queue());
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.extraJson.clear(); });
+  bench.run(10000);
+  EXPECT_TEXT("1234:+1", bench.pc.stock());
+  EXPECT_TEXT("", bench.queue());
+}
+
+APP_TEST(test_app_without_its_queue_no_scan_is_called_stored) {
+  Bench bench;
+  hostPartitionTable().hasOutbox = false;
+  hostPartitionTable().canClaimOutbox = false;
+  bench.powerOnAndConnect();
+  bench.scanAndPress("1234", "A");
+  TEST_ASSERT_TRUE(bench.shows(kScanNotSavedCode));
+  TEST_ASSERT_FALSE(bench.everShowedAmount(1, "Code 1234"));
+}
+
 APP_TEST(test_app_a_supplier_bag_is_only_added) {
   Bench bench;
   bench.powerOnAndConnect();
@@ -232,6 +334,88 @@ APP_TEST(test_app_a_supplier_bag_is_only_added) {
   TEST_ASSERT_EQUAL_STRING("inventory.receive", bench.pc.bookings().at(0).type.c_str());
 }
 
+static std::string digiKeyBag(int amount) {
+  return "[)>\x1e" "06\x1d" "P311-10.0KHRCT-ND\x1d" "1PRC0603FR-0710KL\x1d" "Q" + std::to_string(amount) + "\x1e\x04";
+}
+
+APP_TEST(test_app_a_digikey_bag_brings_its_part_number_and_its_amount) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.scanBag(digiKeyBag(50));
+  bench.press('B');
+  bench.run(3000);
+  EXPECT_TEXT("", bench.pc.stock());
+  bench.press('A');
+  bench.run(3000);
+  TEST_ASSERT_EQUAL_INT(1, bench.pc.bookings().size());
+  const auto booked = bench.pc.bookings().front();
+  EXPECT_TEXT("inventory.receive", booked.type);
+  TEST_ASSERT_EQUAL_INT(50, booked.value);
+  TEST_ASSERT_TRUE(booked.code.find("311-10.0KHRCT-ND") != std::string::npos);
+}
+
+APP_TEST(test_app_a_bag_that_cannot_be_saved_is_refused) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.scanBag(digiKeyBag(50));
+  host_nvs::faults().failWrites = true;
+  bench.press('A');
+  TEST_ASSERT_TRUE(bench.shows(kScanNotSavedCode));
+  TEST_ASSERT_FALSE(bench.everShowed("Stored"));
+}
+
+// Somebody took parts out on the PC in the meantime, so fewer were left than asked for.
+APP_TEST(test_app_shows_the_amount_the_pc_booked) {
+  Bench bench;
+  bench.pc.nameItem("1234", "Resistor");
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.shortBy = 2; });
+  bench.powerOnAndConnect();
+  bench.scanAndPress("1234", "5B");
+  bench.run(5000);
+  EXPECT_TEXT("1234:-3", bench.pc.stock());
+  TEST_ASSERT_TRUE(bench.everShowedAmount(3, "Resistor"));
+  TEST_ASSERT_FALSE(bench.everShowedAmount(5, "Resistor"));
+}
+
+// A contact that closes for less than one scan of the keypad is noise.
+APP_TEST(test_app_a_bouncing_key_is_no_key) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.scan("1234");
+  bench.press('2');
+  bench.hold("5", 15);
+  bench.press('A');
+  bench.run(3000);
+  EXPECT_TEXT("1234:+2", bench.pc.stock());
+}
+
+APP_TEST(test_app_a_label_read_in_standby_does_not_wait_for_the_wake) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.hold("D", 2500);
+  bench.run(1000);
+  bench.scan("1234");
+  bench.run(1000);
+  bench.hold("D", 2500);
+  bench.run(3000);
+  TEST_ASSERT_TRUE(bench.shows("Ready to scan"));
+}
+
+// The PC knows a scan by its id. A second scan under a known id would count as a repeat.
+APP_TEST(test_app_an_id_never_repeats_after_the_flash_was_erased) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.scanAndPress("0001", "A");
+  bench.run(5000);
+  bench.cutPower();
+  host_nvs::storage()["outbox/inv_outbox"].clear();
+  host_nvs::reboot();
+  bench.powerOnAndConnect();
+  bench.scanAndPress("0001", "A");
+  bench.run(5000);
+  EXPECT_TEXT("0001:+1 0001:+1", bench.pc.stock());
+}
+
 APP_TEST(test_app_a_cut_label_never_becomes_a_code) {
   Bench bench;
   bench.powerOnAndConnect();
@@ -240,6 +424,16 @@ APP_TEST(test_app_a_cut_label_never_becomes_a_code) {
   bench.sendFromModule("34\r\n");
   bench.run(500);
   TEST_ASSERT_TRUE(bench.shows("Ready to scan"));
+  bench.scan("5678");
+  TEST_ASSERT_TRUE(bench.shows("Code 5678"));
+}
+
+APP_TEST(test_app_a_cut_label_does_not_block_the_next_one) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  // The rest of this label never comes.
+  bench.sendFromModule("12");
+  bench.run(1500);
   bench.scan("5678");
   TEST_ASSERT_TRUE(bench.shows("Code 5678"));
 }
@@ -297,4 +491,55 @@ APP_TEST(test_app_discard_keeps_the_scan_when_flash_cannot_be_read) {
   host_nvs::faults() = {};
   TEST_ASSERT_TRUE(bench.shows(kDiscardFailedCode));
   EXPECT_TEXT("0001:+1 0002:+1", bench.queue());
+}
+
+APP_TEST(test_app_a_discard_that_cannot_be_written_is_reported) {
+  Bench bench;
+  openDiscardQuestion(bench);
+  host_nvs::faults().failWrites = true;
+  bench.press('A');
+  host_nvs::faults() = {};
+  TEST_ASSERT_TRUE(bench.shows(kDiscardFailedCode));
+  EXPECT_TEXT("0001:+1 0002:+1", bench.queue());
+}
+
+APP_TEST(test_app_a_label_does_not_answer_the_discard_question) {
+  Bench bench;
+  openDiscardQuestion(bench);
+  bench.scan("0042");
+  bench.run(500);
+  TEST_ASSERT_TRUE(bench.shows("Skip stuck scan?"));
+}
+
+// Nobody would notice that scans no longer arrive, so each of these ends on the screen.
+APP_TEST(test_app_a_pc_that_never_takes_a_scan_is_reported) {
+  const std::function<void(FakePc::Behaviour&)> reasons[] = {
+      [](auto& pc) { pc.refuseWith = 400; },
+      [](auto& pc) { pc.refuseWith = 503; },
+      [](auto& pc) { pc.scansPerRequest = 0; },
+  };
+  for (const auto& reason : reasons) {
+    Bench bench;
+    bench.powerOnAndConnect();
+    bench.pc.set(reason);
+    bench.scanAndPress("0001", "A");
+    TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kSyncBlockedCode); }));
+    EXPECT_TEXT("0001:+1", bench.queue());
+  }
+}
+
+APP_TEST(test_app_a_repair_that_cannot_be_written_is_reported) {
+  Bench bench;
+  bench.pcRunning(false);
+  bench.powerOnAndConnect();
+  bench.scanAndPress("0001", "A");
+  bench.scanAndPress("0002", "A");
+  bench.cutPower();
+  host_nvs::storage()["outbox/inv_outbox"]["e0"].resize(10);
+  bench.powerOnAndConnect();
+  bench.press('C');
+  bench.press('3');
+  host_nvs::faults().failWrites = true;
+  bench.press('A');
+  TEST_ASSERT_TRUE(bench.shows(kRepairFailedCode));
 }

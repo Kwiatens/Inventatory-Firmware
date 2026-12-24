@@ -258,7 +258,7 @@ using byte = uint8_t;
 #define constrain(value, low, high) ((value) < (low) ? (low) : ((value) > (high) ? (high) : (value)))
 
 inline void pinMode(int, int) {}
-inline void digitalWrite(int pin, int level) { hostBoard().pinLevel[pin] = level; }
+inline void digitalWrite(int pin, int level) { hostBoard().setPin(pin, level); }
 inline int digitalRead(int pin) { return hostBoard().rowIsLow(pin) ? LOW : HIGH; }
 inline void analogSetPinAttenuation(int, int) {}
 inline uint32_t analogReadMilliVolts(int pin) { return hostBoard().pinMillivolts[pin]; }
@@ -273,7 +273,10 @@ class HardwareSerial {
  public:
   explicit HardwareSerial(int) {}
   void setRxBufferSize(size_t) {}
-  void begin(unsigned long, int, int, int) { hostBoard().scanner.portOpen = true; }
+  void begin(unsigned long, int, int, int txPin) {
+    txPin_ = txPin;
+    hostBoard().scanner.portOpen = true;
+  }
   void end() {
     hostBoard().scanner.portOpen = false;
     hostBoard().scanner.toChip.clear();
@@ -282,8 +285,11 @@ class HardwareSerial {
   int available() { return static_cast<int>(hostBoard().scanner.toChip.size()); }
   int read() { return hostBoard().scanner.readByte(); }
   size_t write(const uint8_t* bytes, size_t length) {
-    hostBoard().scanner.receive(bytes, length);
+    if (!hostBoard().held[txPin_]) hostBoard().scanner.receive(bytes, length);
     return length;
   }
   void flush() {}
+
+ private:
+  int txPin_ = 0;
 };

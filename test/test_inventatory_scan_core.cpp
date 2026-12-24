@@ -565,6 +565,15 @@ void test_ui_clipping_and_queue_boundaries() {
   TEST_ASSERT_TRUE(displayQueueDepth(1));
 }
 
+// The PC repeats every result until it is confirmed, so the one shown first is the one that waits longest.
+void test_sync_response_gives_the_oldest_result() {
+  const auto response = parseSyncResponseJson(
+      R"json({"protocolVersion":1,"requestId":"sync-1","acceptedEventIds":[],"results":[{"resultId":"r1","eventId":"e1","status":"failed"},{"resultId":"r2","eventId":"e2","status":"completed"}]})json");
+  TEST_ASSERT_TRUE(response.valid);
+  TEST_ASSERT_EQUAL_STRING("r1", response.result.resultId.c_str());
+  TEST_ASSERT_EQUAL_STRING("failed", response.result.status.c_str());
+}
+
 void test_queue_sync_counts_a_catch_up() {
   QueueSyncTracker sync;
   sync.update(0, false, 5, 0);
@@ -1433,6 +1442,7 @@ void setup() {
   RUN_TEST(test_quick_label_protocol_extensions);
   RUN_TEST(test_unknown_result_status_is_rejected);
   RUN_TEST(test_sync_response_json_is_strictly_parsed);
+  RUN_TEST(test_sync_response_gives_the_oldest_result);
   RUN_TEST(test_http_response_limits_are_bounded);
   RUN_TEST(test_ui_header_prefers_full_title_over_pc_status);
   RUN_TEST(test_ui_clipping_and_queue_boundaries);

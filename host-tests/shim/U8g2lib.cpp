@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "font_metrics.inc"
+#include "host_board.h"
 #include "host_tasks.h"
 
 // Each font is told apart by its number, which is also its row in g_char_w.
@@ -88,7 +89,7 @@ void Lcd::clearBuffer() {
 void Lcd::sendBuffer() {
   command("send\n");
   auto& panel = hostPanel();
-  if (panel.text == drawn_) return;
+  if (panel.text == drawn_ || hostBoard().held[csPin_]) return;
   panel.text = drawn_;
   panel.history.push_back(drawn_);
   if (panel.trace) std::printf("[%lu ms] screen: %s\n", host_tasks::now(), joined(drawn_).c_str());

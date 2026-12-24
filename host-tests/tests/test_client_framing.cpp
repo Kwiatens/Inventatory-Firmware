@@ -43,11 +43,15 @@ void test_client_refuses_a_status_line_without_http();
 void test_client_times_out_on_a_silent_server();
 void test_client_refuses_when_no_server_is_found();
 void test_client_refuses_when_the_connection_fails();
+void test_client_looks_for_the_pc_again_after_a_failed_connection();
 void test_client_refuses_when_wifi_is_down();
 void test_client_gives_every_request_a_higher_counter();
 void test_client_connects_with_a_millisecond_timeout();
 void test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges();
 void test_client_firmware_request_carries_a_full_binary_chunk();
+void test_client_gives_up_on_a_silent_server_within_a_second();
+void test_client_does_not_wait_for_an_answer_to_a_cut_request();
+void test_client_keeps_an_unsafe_host_name_out_of_the_request();
 
 namespace {
 
@@ -353,6 +357,51 @@ void test_client_times_out_on_a_silent_server() {
   TEST_ASSERT_TRUE(millis() - before >= 600UL);
 }
 
+// The worker does nothing else meanwhile: power off, standby and an update wait for it.
+void test_client_gives_up_on_a_silent_server_within_a_second() {
+  resetNetwork();
+  int httpStatus = -1;
+  std::string body;
+  const unsigned long before = millis();
+  ResponseSpec late;
+  hostNetwork().answerAfterMs = 5000;
+  TEST_ASSERT_FALSE(syncWith(late, httpStatus, body));
+  TEST_ASSERT_LESS_THAN_UINT32(1000, millis() - before);
+}
+
+void test_client_does_not_wait_for_an_answer_to_a_cut_request() {
+  resetNetwork();
+  int httpStatus = -1;
+  std::string body;
+  // The header fits, the body does not.
+  hostNetwork().bytesAccepted = 330;
+  const unsigned long before = millis();
+  SetupStateStore store;
+  store.begin();
+  InventatoryClient client;
+  InventatoryClientConfig config;
+  config.deviceId = kDeviceId;
+  config.token = kToken;
+  config.transportCounterStore = &store;
+  TEST_ASSERT_TRUE(client.begin(config));
+  String responseBody;
+  std::string payload(400, 'x');
+  TEST_ASSERT_FALSE(client.postSync(toFirmwareString(payload), httpStatus, responseBody));
+  TEST_ASSERT_LESS_THAN_UINT32(100, millis() - before);
+  TEST_ASSERT_EQUAL_STRING("request cut short", client.lastFailure());
+}
+
+void test_client_keeps_an_unsafe_host_name_out_of_the_request() {
+  resetNetwork();
+  hostNetwork().mdnsHostName = "pc\r\nX-Inventatory-Counter: 9";
+  int httpStatus = -1;
+  std::string body;
+  TEST_ASSERT_TRUE(syncWith(ResponseSpec{}, httpStatus, body));
+  const auto& request = hostNetwork().request;
+  TEST_ASSERT_TRUE(request.find("Host: 192.168.1.20:8787\r\n") != std::string::npos);
+  TEST_ASSERT_TRUE(request.find("X-Inventatory-Counter: 9") == std::string::npos);
+}
+
 void test_client_refuses_when_no_server_is_found() {
   resetNetwork();
   hostNetwork().mdnsFindsServer = false;
@@ -376,6 +425,28 @@ void test_client_refuses_when_the_connection_fails() {
   hostNetwork().connectSucceeds = false;
   ResponseSpec spec;
   expectRefused(spec, "TCP connection refused");
+}
+
+// The PC may have got a new address since.
+void test_client_looks_for_the_pc_again_after_a_failed_connection() {
+  resetNetwork();
+  int httpStatus = -1;
+  std::string body;
+  SetupStateStore store;
+  store.begin();
+  InventatoryClient client;
+  InventatoryClientConfig config;
+  config.deviceId = kDeviceId;
+  config.token = kToken;
+  config.transportCounterStore = &store;
+  TEST_ASSERT_TRUE(client.begin(config));
+  hostNetwork().connectSucceeds = false;
+  String responseBody;
+  TEST_ASSERT_FALSE(client.postSync(String("{}"), httpStatus, responseBody));
+  const int before = hostNetwork().mdnsQueries;
+  delay(ENDPOINT_RESOLVE_RETRY_INTERVAL_MS);
+  TEST_ASSERT_FALSE(client.postSync(String("{}"), httpStatus, responseBody));
+  TEST_ASSERT_EQUAL_INT(before + 1, hostNetwork().mdnsQueries);
 }
 
 void test_client_refuses_when_wifi_is_down() {
@@ -519,9 +590,13 @@ void runHostClientFramingTests() {
   RUN_TEST(test_client_times_out_on_a_silent_server);
   RUN_TEST(test_client_refuses_when_no_server_is_found);
   RUN_TEST(test_client_refuses_when_the_connection_fails);
+  RUN_TEST(test_client_looks_for_the_pc_again_after_a_failed_connection);
   RUN_TEST(test_client_refuses_when_wifi_is_down);
   RUN_TEST(test_client_gives_every_request_a_higher_counter);
   RUN_TEST(test_client_connects_with_a_millisecond_timeout);
   RUN_TEST(test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges);
   RUN_TEST(test_client_firmware_request_carries_a_full_binary_chunk);
+  RUN_TEST(test_client_gives_up_on_a_silent_server_within_a_second);
+  RUN_TEST(test_client_does_not_wait_for_an_answer_to_a_cut_request);
+  RUN_TEST(test_client_keeps_an_unsafe_host_name_out_of_the_request);
 }

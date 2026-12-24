@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <utility>
 
 using namespace inventatory_scan;
 using host_tasks::ChipStop;
@@ -41,6 +42,13 @@ std::pair<int, int> contactOf(char key) {
     if (column != std::string::npos) return {columnPins[column], rowPins[row]};
   }
   std::abort();
+}
+
+// No pin is held any more.
+void freePins() {
+  auto& board = hostBoard();
+  std::fill(std::begin(board.held), std::end(board.held), false);
+  board.releasePins();
 }
 
 // Reads the queue with the firmware's own class, on a copy of the flash: opening a queue can write.
@@ -80,12 +88,15 @@ Bench::Bench() : pc(kToken) {
   hostPartitionTable() = {};
   hostBoard().scanner = {};
   hostBoard().contacts.clear();
+  hostBoard().wakePins = 0;
+  freePins();
   hostBoard().clearLog();
   hostSeedRandom(1);
   clockAtBootMs = 0;
   batteryMillivolts(4000);
   charger(false, false);
   hostNetwork().answerAfterMs = 40;
+  hostNetwork().mdnsTakesMs = 3000;
   hostNetwork().responder = [this](const std::string& request) { return pc.answer(request); };
 
   SetupStateStore setup;
@@ -114,6 +125,9 @@ void Bench::powerOnAndConnect() {
 
 void Bench::cutPower() {
   stop();
+  // The module and the pins lose their power too.
+  hostBoard().scanner = {};
+  freePins();
   lastStop_ = ChipStop::PowerCut;
 }
 
@@ -161,6 +175,8 @@ void Bench::step(Step step) {
 void Bench::chipStopped(ChipStop why) {
   stop();
   lastStop_ = why;
+  if (why == ChipStop::PowerCut) hostBoard().scanner = {};
+  if (why != ChipStop::DeepSleep) freePins();
   if (why == ChipStop::Restart || why == ChipStop::Rollback) {
     hostSetResetReason(ESP_RST_SW);
     boot(true);
@@ -179,7 +195,17 @@ void Bench::run(unsigned long ms) {
   }
 }
 
-void Bench::scan(const std::string& label) { sendFromModule(label + "\r\n"); }
+void Bench::keepInView(const std::string& label, HostScannerModule::Label kind, unsigned long ms) {
+  constexpr unsigned long kReadIntervalMs = 500;
+  const auto see = [&] { hostBoard().scanner.see(label, kind, static_cast<unsigned long long>(benchClockUs()) / 1000ULL); };
+  see();
+  run(kStepMs);
+  for (unsigned long passed = kReadIntervalMs; passed <= ms; passed += kReadIntervalMs) {
+    run(kReadIntervalMs);
+    see();
+  }
+  if (ms > 0) run(kStepMs);
+}
 
 void Bench::sendFromModule(const std::string& bytes) {
   hostBoard().scanner.send(bytes);
@@ -191,6 +217,7 @@ void Bench::hold(const std::string& keys, unsigned long ms) {
   if (!isOn()) {
     // Deep sleep ends with '*', and the chip starts over. The start takes longer than a press.
     if (lastStop_ != ChipStop::DeepSleep || keys.find('*') == std::string::npos) return;
+    if ((std::exchange(hostBoard().wakePins, 0) >> contactOf('*').first & 1U) == 0U) return;
     contacts[contactOf('*')] = kShortPressMs;
     hostSetResetReason(ESP_RST_DEEPSLEEP);
     boot(true);

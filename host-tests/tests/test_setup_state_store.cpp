@@ -23,6 +23,8 @@ void test_host_setup_save_then_load_round_trips();
 void test_host_setup_incomplete_record_is_not_loaded();
 void test_host_setup_rejects_bad_token_and_oversized_fields();
 void test_host_setup_power_cut_during_save_never_looks_complete();
+void test_host_setup_keeps_the_old_pairing_when_a_new_one_cannot_start();
+void test_host_setup_power_cut_never_mixes_two_pairings();
 void test_host_setup_clear_removes_credentials_and_counter();
 void test_host_setup_clear_erases_the_wifi_driver_copy();
 
@@ -197,6 +199,52 @@ void test_host_setup_power_cut_during_save_never_looks_complete() {
   }
 }
 
+// The mark "incomplete" comes first. When only that write fails, nothing of the new pairing may follow it, or
+// the record still says complete with half of each pairing in it.
+void test_host_setup_keeps_the_old_pairing_when_a_new_one_cannot_start() {
+  storeProvisioned();
+  auto other = sampleSettings();
+  other.wifiSsid = "Other-Net";
+  {
+    SetupStateStore store;
+    TEST_ASSERT_TRUE(store.begin());
+    host_nvs::faults().failOneWriteAfter = 0;
+    TEST_ASSERT_FALSE(store.savePending(other));
+  }
+  host_nvs::reboot();
+  SetupStateStore store;
+  ProvisionedSettings loaded;
+  TEST_ASSERT_TRUE(store.begin() && store.load(loaded));
+  TEST_ASSERT_EQUAL_STRING("Shop-Net", loaded.wifiSsid.c_str());
+}
+
+void test_host_setup_power_cut_never_mixes_two_pairings() {
+  auto other = sampleSettings();
+  other.wifiSsid = "Other-Net";
+  other.wifiPassword = "other password";
+  for (long long write = 0;; ++write) {
+    host_nvs::reset();
+    storeProvisioned();
+    bool saved = false;
+    {
+      SetupStateStore store;
+      TEST_ASSERT_TRUE(store.begin());
+      host_nvs::faults().writesBeforePowerCut = write;
+      saved = store.save(other);
+    }
+    host_nvs::reboot();
+    SetupStateStore store;
+    ProvisionedSettings loaded;
+    TEST_ASSERT_TRUE(store.begin());
+    if (store.load(loaded)) {
+      const bool isOther = loaded.wifiSsid == other.wifiSsid;
+      TEST_ASSERT_EQUAL_STRING(isOther ? "other password" : "correct horse", loaded.wifiPassword.c_str());
+      TEST_ASSERT_EQUAL_INT(saved, isOther);
+    }
+    if (saved) return;
+  }
+}
+
 void test_host_setup_clear_removes_credentials_and_counter() {
   storeProvisioned();
   SetupStateStore store;
@@ -252,6 +300,8 @@ void runHostSetupStateTests() {
   RUN_TEST(test_host_setup_incomplete_record_is_not_loaded);
   RUN_TEST(test_host_setup_rejects_bad_token_and_oversized_fields);
   RUN_TEST(test_host_setup_power_cut_during_save_never_looks_complete);
+  RUN_TEST(test_host_setup_keeps_the_old_pairing_when_a_new_one_cannot_start);
+  RUN_TEST(test_host_setup_power_cut_never_mixes_two_pairings);
   RUN_TEST(test_host_setup_clear_removes_credentials_and_counter);
   RUN_TEST(test_host_setup_clear_erases_the_wifi_driver_copy);
 }

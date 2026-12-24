@@ -9,6 +9,7 @@
 #include "firmware_image.h"
 
 #include "Preferences.h"
+#include "host_board.h"
 #include "host_tasks.h"
 
 #include <cstddef>
@@ -55,8 +56,10 @@ class Bench {
   std::optional<host_tasks::ChipStop> lastStop() const { return lastStop_; }
   int boots() const { return boots_; }
 
-  // The module reads a label and sends it with CR LF.
-  void scan(const std::string& label);
+  // A label in front of the module, for a moment or for longer. A bag has a Data Matrix, the rest a QR code.
+  void scan(const std::string& label) { keepInView(label, HostScannerModule::Label::Qr, 0); }
+  void scanBag(const std::string& label) { keepInView(label, HostScannerModule::Label::DataMatrix, 0); }
+  void keepInView(const std::string& label, HostScannerModule::Label kind, unsigned long ms);
   // Bytes as they arrive on the wire, for cut and split labels.
   void sendFromModule(const std::string& bytes);
   void press(char key) { hold(std::string(1, key), kShortPressMs); }

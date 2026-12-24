@@ -73,3 +73,13 @@ APP_TEST(test_app_a_print_gives_up_ten_seconds_after_the_last_answer) {
   bench.run(8000);
   TEST_ASSERT_TRUE(bench.shows(kPrintNoReplyCode));
 }
+
+APP_TEST(test_app_a_printer_that_is_done_at_once_needs_no_second_question) {
+  Bench bench;
+  openQuickLabels(bench);
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.pollsUntilPrinted = 0; });
+  bench.press('2');
+  bench.run(2000);
+  TEST_ASSERT_TRUE(bench.everShowed("Label sent"));
+  EXPECT_TEXT("Capacitors", bench.pc.printed());
+}

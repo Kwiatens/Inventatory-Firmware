@@ -35,7 +35,8 @@ HostPanel& hostPanel();
 
 class U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI {
  public:
-  U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI(const void*, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t) {}
+  U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI(const void*, uint8_t, uint8_t, uint8_t csPin, uint8_t, uint8_t)
+      : csPin_(csPin) {}
   void begin() { hostPanel().powerSave = false; }
   void setContrast(uint8_t) {}
   void setPowerSave(uint8_t on) { hostPanel().powerSave = on != 0; }
@@ -59,4 +60,5 @@ class U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI {
  private:
   int font_ = 0;
   std::string drawn_;
+  int csPin_;
 };

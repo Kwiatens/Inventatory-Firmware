@@ -11,7 +11,6 @@
 #include <deque>
 #include <map>
 #include <mutex>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -44,6 +43,8 @@ class FakePc {
     // Books scans of this code as failed, with this message.
     std::string failCode;
     std::string failMessage = "Not enough stock";
+    // Takes this many fewer than asked for, as when somebody changed the stock in between.
+    int shortBy = 0;
     bool offersFirmware = false;
     // Labels the scanner may print. An older Inventatory has none and leaves them out of its answer.
     std::vector<std::string> quickLabels;
@@ -95,12 +96,13 @@ class FakePc {
     std::string resultId;
     std::string eventId;
     std::string code;
-    int value = 0;
+    int requested = 0;
+    int applied = 0;
     bool failed = false;
   };
 
   std::string signedAnswer(std::uint64_t counter, int status, const std::string& body) const;
-  std::string answerSync(const std::string& body);
+  std::string answerSync(const std::string& body, int& status);
   std::string answerPrint(const std::string& print);
   std::string answerFirmware(const std::string& path, const std::string& body, int& status);
   void book(const Booking& booking);
@@ -114,7 +116,7 @@ class FakePc {
   int refusals_ = 0;
   std::string lastBody_;
   // Every event it ever accepted. The real PC never deletes these.
-  std::set<std::string> accepted_;
+  std::map<std::string, Booking> accepted_;
   std::deque<Booking> waiting_;
   std::vector<Booking> bookings_;
   std::deque<Result> results_;
