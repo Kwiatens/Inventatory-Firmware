@@ -72,6 +72,7 @@ class InventatoryScanApp {
   void handleScan(const String& code);
   void pollScanner();
   void showScanRefusal(const char* screenMessage, const char* logMessage);
+  void refuseUnknownLabel(const char* logMessage);
   bool queueEvent(DeviceEventKind kind, const String& code, int value,
                   const String& manufacturer = String(), const String& manufacturerPartNumber = String(),
                   const String& encodedPartName = String());
@@ -152,7 +153,7 @@ class InventatoryScanApp {
   String syncMode() const;
   void reconnectWiFiWorker();
   void logState(const char* reason) const;
-  void setAwaitingQuantity();
+  void setAwaitingQuantity(const String& label);
   void resetPending();
   void openQuickLabels();
   void openQuickSettings();
@@ -247,6 +248,9 @@ class InventatoryScanApp {
   InventatoryClient client_;
   InventatoryClientConfig clientConfig_;
   QuantityComposer quantity_;
+  // The whole text of the label whose amount is open, and when the module last read it.
+  String openLabel_;
+  unsigned long openLabelReadAt_ = 0;
   String scannedCode_;
   // Vendor bag main code, sent as the event code. Empty when not a vendor bag.
   String scannedEventCode_;

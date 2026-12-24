@@ -377,6 +377,57 @@ APP_TEST(test_app_shows_the_amount_the_pc_booked) {
   TEST_ASSERT_FALSE(bench.everShowedAmount(5, "Resistor"));
 }
 
+// The module reads a label again as long as it stays in view.
+APP_TEST(test_app_a_label_left_in_view_does_not_change_the_typed_amount) {
+  for (const bool bag : {false, true}) {
+    Bench bench;
+    bench.powerOnAndConnect();
+    const auto kind = bag ? HostScannerModule::Label::DataMatrix : HostScannerModule::Label::Qr;
+    const auto label = bag ? digiKeyBag(50) : std::string("1234");
+    bench.keepInView(label, kind, 0);
+    bench.press('2');
+    bench.press('5');
+    bench.keepInView(label, kind, 6000);
+    bench.press('A');
+    bench.run(3000);
+    TEST_ASSERT_EQUAL_INT(1, bench.pc.bookings().size());
+    TEST_ASSERT_EQUAL_INT(25, bench.pc.bookings().front().value);
+  }
+}
+
+APP_TEST(test_app_another_label_or_a_second_scan_starts_a_new_amount) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.scan("1234");
+  bench.press('7');
+  bench.scanAndPress("0042", "A");
+  bench.run(3000);
+  // Typed wrong, so the label is scanned once more.
+  bench.scan("1234");
+  bench.press('2');
+  bench.press('5');
+  bench.run(4000);
+  bench.scanAndPress("1234", "3A");
+  bench.run(3000);
+  EXPECT_TEXT("0042:+1 1234:+3", bench.pc.stock());
+}
+
+// Four digits fit on the screen, so a larger amount is refused, and the owner has to know that.
+APP_TEST(test_app_a_bag_of_ten_thousand_is_refused_on_the_screen) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.scanBag(digiKeyBag(10000));
+  bench.run(500);
+  TEST_ASSERT_TRUE(bench.shows(kScanRejectedCode));
+  bench.press('C');
+
+  // An amount that is open stays open.
+  bench.scan("1234");
+  bench.scanBag(digiKeyBag(10000));
+  bench.run(500);
+  TEST_ASSERT_TRUE(bench.shows("Code 1234"));
+}
+
 // A contact that closes for less than one scan of the keypad is noise.
 APP_TEST(test_app_a_bouncing_key_is_no_key) {
   Bench bench;

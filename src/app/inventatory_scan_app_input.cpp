@@ -17,6 +17,9 @@ namespace inventatory_scan {
 
 namespace {
 
+// Longer than the module's pause for the same label (zone 0x0013) with one read interval (0x0005).
+constexpr unsigned long kLabelInViewMs = 3000UL;
+
 bool isQuantityCode(const String& code) {
   const auto trimmed = trimCopy(code);
   if (trimmed.length() == 0) {
@@ -96,11 +99,19 @@ void InventatoryScanApp::handleScan(const String& code) {
   if (trimmed.length() == 0) {
     return;
   }
+  // The module reads a label again every 2 s while it stays in view, and that must not undo the typed amount.
+  // After a longer gap somebody scanned it again on purpose, to start over.
+  const bool stillInView = trimmed == openLabel_ && millis() - openLabelReadAt_ < kLabelInViewMs;
+  if (state_ == State::AwaitQuantity && stillInView) {
+    openLabelReadAt_ = millis();
+    deviceLog.println("Ignored the label whose amount is open.");
+    return;
+  }
 
   if (isDataMatrixScan(raw)) {
     DecodedComponentFields decoded;
     if (!decodeComponentDataMatrix(raw, decoded)) {
-      deviceLog.println("Rejected non-standard Data Matrix scan.");
+      refuseUnknownLabel("Rejected non-standard Data Matrix scan.");
       return;
     }
     const auto& lookupCode = decoded.manufacturerPartNumber;
@@ -131,7 +142,7 @@ void InventatoryScanApp::handleScan(const String& code) {
     activeLookupCode_ = trimCopy(decoded.auxiliaryPartNumber);
     activeLookupId_ = clientConfig_.deviceId + String("-lookup-") + String(lookupSequence_++);
     lookupMissCount_ = 0;
-    setAwaitingQuantity();
+    setAwaitingQuantity(trimmed);
     display_.showQuantity("Checking inventory", String("Part ") + scannedCode_,
                           quantity_.displayText(), quantity_.cursor(), true,
                           QuantityLookupState::Pending);
@@ -160,7 +171,7 @@ void InventatoryScanApp::handleScan(const String& code) {
     activeLookupCode_ = tmeLabel.symbol;
     activeLookupId_ = clientConfig_.deviceId + String("-lookup-") + String(lookupSequence_++);
     lookupMissCount_ = 0;
-    setAwaitingQuantity();
+    setAwaitingQuantity(trimmed);
     display_.showQuantity("Checking inventory", String("Part ") + scannedCode_,
                           quantity_.displayText(), quantity_.cursor(), true,
                           QuantityLookupState::Pending);
@@ -174,7 +185,7 @@ void InventatoryScanApp::handleScan(const String& code) {
 
   if (isQrScan(raw) || isQuantityCode(trimmed)) {
     if (!isStandardMachineCode(trimmed)) {
-      deviceLog.println("Rejected non-standard inventory ID scan.");
+      refuseUnknownLabel("Rejected non-standard inventory ID scan.");
       return;
     }
     resetPending();
@@ -184,7 +195,7 @@ void InventatoryScanApp::handleScan(const String& code) {
     activeLookupCode_ = trimmed;
     activeLookupId_ = clientConfig_.deviceId + String("-lookup-") + String(lookupSequence_++);
     lookupMissCount_ = 0;
-    setAwaitingQuantity();
+    setAwaitingQuantity(trimmed);
     display_.showQuantity("Checking inventory", String("Code ") + trimmed,
                           quantity_.displayText(), quantity_.cursor(), false,
                           QuantityLookupState::Pending);
@@ -194,13 +205,17 @@ void InventatoryScanApp::handleScan(const String& code) {
     return;
   }
 
+  refuseUnknownLabel("Rejected unrecognized scanner data.");
+}
+
+void InventatoryScanApp::refuseUnknownLabel(const char* logMessage) {
   // A nearby code (such as on a TME label) can be read after the scan. While the scan awaits its
   // quantity, the extra frame is logged and does not replace its screen.
   if (state_ == State::AwaitQuantity && scannedCode_.length() > 0) {
     deviceLog.println("Ignored unrecognized frame while a scan is pending.");
     return;
   }
-  showScanRefusal("Scan not recognised. Add the part by hand", "Rejected unrecognized scanner data.");
+  showScanRefusal("Scan not recognised. Add the part by hand", logMessage);
 }
 
 SyncResult InventatoryScanApp::localFailure(const char* id, const char* code, const char* message) {
@@ -644,7 +659,9 @@ bool InventatoryScanApp::queueEvent(DeviceEventKind kind, const String& code, in
   return true;
 }
 
-void InventatoryScanApp::setAwaitingQuantity() {
+void InventatoryScanApp::setAwaitingQuantity(const String& label) {
+  openLabel_ = label;
+  openLabelReadAt_ = millis();
   state_ = State::AwaitQuantity;
 }
 
