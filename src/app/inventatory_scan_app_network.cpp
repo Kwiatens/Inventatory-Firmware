@@ -273,9 +273,12 @@ void InventatoryScanApp::maybeSync() {
     quickLabelPrint.revision = pendingQuickLabelRevision_;
     quickLabelPrintPtr = &quickLabelPrint;
   }
+  // After a restored backup the PC holds back every scan until the scanner reports none waiting. A queue that
+  // is not loaded may still hold scans that go out later.
+  const std::size_t waiting = outbox_.loaded() ? outbox_.size() : 1U;
   const auto requestId = clientConfig_.deviceId + String("-sync-") + String(syncSequence_++);
   const auto payload = buildSyncRequestJson(requestId, clientConfig_.deviceId, kFirmwareVersion, syncMode(),
-                                            WiFi.RSSI(), outbox_.size(), events, eventCount,
+                                            WiFi.RSSI(), waiting, events, eventCount,
                                             acknowledgements, ackCount, activeLookupId_, activeLookupCode_, quickLabelPrintPtr);
   if (queueSyncJob(requestId, payload)) {
     syncInFlight_ = true;

@@ -75,6 +75,8 @@ class OutboxStore {
   bool full() const { return count_ == kCapacity; }
   std::size_t freeStorageEntries() { return storageReady_ ? prefs_.freeEntries() : 0U; }
   uint32_t nextSequence() const { return nextSequence_; }
+  // False while the stored scans are not known: size() is 0 then and says nothing.
+  bool loaded() const { return loaded_; }
   bool unreadable() const { return unreadable_; }
   // Stored queue is in a layout this firmware cannot read; repair removes every stored scan.
   bool incompatible() const { return incompatible_; }

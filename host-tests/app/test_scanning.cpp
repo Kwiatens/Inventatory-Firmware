@@ -579,6 +579,26 @@ APP_TEST(test_app_a_pc_that_never_takes_a_scan_is_reported) {
   }
 }
 
+// "No scans" tells the PC that everything from before a restored backup has arrived, and it stops asking about them.
+APP_TEST(test_app_a_queue_that_cannot_be_read_is_not_reported_as_empty) {
+  const std::function<void()> reasons[] = {
+      [] { host_nvs::storage()["outbox/inv_outbox"]["e0"].resize(10); },
+      [] { host_nvs::faults().failNamedPartitions = true; },
+  };
+  for (const auto& breakQueue : reasons) {
+    Bench bench;
+    bench.pcRunning(false);
+    bench.powerOnAndConnect();
+    bench.scanAndPress("0001", "A");
+    bench.scanAndPress("0002", "A");
+    bench.cutPower();
+    breakQueue();
+    bench.pcRunning(true);
+    bench.powerOnAndConnect();
+    TEST_ASSERT_TRUE(bench.pc.lastBody().find("\"queueDepth\":1,") != std::string::npos);
+  }
+}
+
 APP_TEST(test_app_a_repair_that_cannot_be_written_is_reported) {
   Bench bench;
   bench.pcRunning(false);
