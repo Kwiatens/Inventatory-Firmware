@@ -83,6 +83,7 @@ void test_nvs_shim_reboot_keeps_stored_values() {
   TEST_ASSERT_EQUAL_UINT32(0, prefs.putBytes("lost", kPayload, sizeof(kPayload)));
 
   host_nvs::reboot();
+  prefs.end();
   TEST_ASSERT_TRUE(prefs.begin("inv_outbox"));
   std::uint8_t read[4] = {};
   TEST_ASSERT_EQUAL_UINT32(sizeof(read), prefs.getBytes("keep", read, sizeof(read)));

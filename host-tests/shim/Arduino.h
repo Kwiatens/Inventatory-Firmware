@@ -1,13 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Paweł Kwiatkowski
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Host stand-in for the Arduino core types. Implements only the String members the shared
-// headers call, with Arduino results, so host tests run the same logic as the device.
+// Host stand-in for the Arduino core. Implements only what the firmware calls, with Arduino results, so
+// host tests run the same logic as the device. The pins, the scanner module and the clock behind it are in
+// host_board.h and host_tasks.h.
 #pragma once
+
+#include "host_board.h"
+#include "host_tasks.h"
+
+#include <esp_system.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cstdarg>
 #include <cstddef>
+#include <cstdio>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -15,12 +23,12 @@
 
 // Templates instead of Arduino's min()/max() macros, to avoid macro side effects.
 template <typename A, typename B>
-constexpr auto min(A a, B b) -> decltype(a < b ? a : b) {
+constexpr auto min(A a, B b) {
   return a < b ? a : b;
 }
 
 template <typename A, typename B>
-constexpr auto max(A a, B b) -> decltype(a > b ? a : b) {
+constexpr auto max(A a, B b) {
   return a > b ? a : b;
 }
 
@@ -33,6 +41,11 @@ class String {
   String(unsigned int value) : data_(std::to_string(value)) {}
   String(long value) : data_(std::to_string(value)) {}
   String(unsigned long value) : data_(std::to_string(value)) {}
+  String(unsigned long value, int base) {
+    char text[24];
+    std::snprintf(text, sizeof(text), base == 16 ? "%lx" : "%lu", value);
+    data_ = text;
+  }
   String(long long value) : data_(std::to_string(value)) {}
   String(unsigned long long value) : data_(std::to_string(value)) {}
 
@@ -165,48 +178,112 @@ class String {
   std::string data_;
 };
 
-// Fake clock: moves only in delay(), so timeouts are deterministic.
-inline unsigned long& hostClockMs() {
-  static unsigned long now = 10000UL;
-  return now;
-}
-inline unsigned long millis() { return hostClockMs(); }
-inline void delay(unsigned long ms) { hostClockMs() += ms; }
+// The clock moves only in delay() and vTaskDelay(), so timeouts are deterministic.
+inline unsigned long millis() { return host_tasks::now(); }
+inline void delay(unsigned long ms) { host_tasks::sleep(ms); }
 inline void delayMicroseconds(unsigned int) {}
 
 class IPAddress {
  public:
   IPAddress() = default;
   IPAddress(uint8_t a, uint8_t b, uint8_t c, uint8_t d) : bytes_{a, b, c, d} {}
+  explicit IPAddress(uint32_t address) { std::memcpy(bytes_, &address, sizeof(bytes_)); }
+  explicit operator uint32_t() const {
+    uint32_t address = 0;
+    std::memcpy(&address, bytes_, sizeof(bytes_));
+    return address;
+  }
   String toString() const {
     return String(static_cast<int>(bytes_[0])) + "." + String(static_cast<int>(bytes_[1])) + "." +
            String(static_cast<int>(bytes_[2])) + "." + String(static_cast<int>(bytes_[3]));
   }
-  bool operator==(const IPAddress& other) const { return bytes_[0] == other.bytes_[0] && bytes_[1] == other.bytes_[1] && bytes_[2] == other.bytes_[2] && bytes_[3] == other.bytes_[3]; }
 
  private:
   uint8_t bytes_[4]{};
 };
 
-// Serial output is discarded; tests check behaviour, not log text.
-class HostSerial {
+class Print {
+ public:
+  virtual ~Print() = default;
+  virtual size_t write(uint8_t byte) = 0;
+  virtual size_t write(const uint8_t* buffer, size_t size) = 0;
+
+  size_t print(const char* text) { return write(reinterpret_cast<const uint8_t*>(text), std::strlen(text)); }
+  size_t print(const String& text) { return print(text.c_str()); }
+  size_t print(const IPAddress& address) { return print(address.toString()); }
+  size_t print(char value) { return write(static_cast<uint8_t>(value)); }
+  template <typename Number>
+  size_t print(Number value) {
+    return print(String(value));
+  }
+  size_t println() { return print("\r\n"); }
+  template <typename Value>
+  size_t println(const Value& value) {
+    return print(value) + println();
+  }
+  size_t printf(const char* format, ...) __attribute__((format(printf, 2, 3))) {
+    char text[256];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    return print(text);
+  }
+};
+
+// Keeps what the firmware prints, so a test can check that no secret reaches the log.
+class HostSerial : public Print {
  public:
   void begin(unsigned long) {}
-  void print(const char*) {}
-  void print(char) {}
-  void print(int) {}
-  void print(unsigned int) {}
-  void print(unsigned long) {}
-  void print(const String&) {}
-  void print(const IPAddress&) {}
-  void println() {}
-  void println(const char*) {}
-  void println(char) {}
-  void println(int) {}
-  void println(unsigned int) {}
-  void println(unsigned long) {}
-  void println(const String&) {}
-  void println(const IPAddress&) {}
-  void printf(const char*, ...) {}
+  size_t write(uint8_t byte) override { return write(&byte, 1); }
+  size_t write(const uint8_t* buffer, size_t size) override {
+    hostBoard().log(reinterpret_cast<const char*>(buffer), size);
+    return size;
+  }
+  using Print::print;
+  explicit operator bool() const { return true; }
 };
 inline HostSerial Serial;
+
+using byte = uint8_t;
+
+#define HEX 16
+#define HIGH 1
+#define LOW 0
+#define INPUT 0
+#define OUTPUT 1
+#define INPUT_PULLUP 2
+#define SERIAL_8N1 0
+#define ADC_11db 3
+#define constrain(value, low, high) ((value) < (low) ? (low) : ((value) > (high) ? (high) : (value)))
+
+inline void pinMode(int, int) {}
+inline void digitalWrite(int pin, int level) { hostBoard().pinLevel[pin] = level; }
+inline int digitalRead(int pin) { return hostBoard().rowIsLow(pin) ? LOW : HIGH; }
+inline void analogSetPinAttenuation(int, int) {}
+inline uint32_t analogReadMilliVolts(int pin) { return hostBoard().pinMillivolts[pin]; }
+
+struct EspClass {
+  [[noreturn]] void restart() { host_tasks::stopChip(host_tasks::ChipStop::Restart); }
+};
+inline EspClass ESP;
+
+// The UART of the GM65. A closed port loses what the module sends.
+class HardwareSerial {
+ public:
+  explicit HardwareSerial(int) {}
+  void setRxBufferSize(size_t) {}
+  void begin(unsigned long, int, int, int) { hostBoard().scanner.portOpen = true; }
+  void end() {
+    hostBoard().scanner.portOpen = false;
+    hostBoard().scanner.toChip.clear();
+  }
+  void setTimeout(unsigned long) {}
+  int available() { return static_cast<int>(hostBoard().scanner.toChip.size()); }
+  int read() { return hostBoard().scanner.readByte(); }
+  size_t write(const uint8_t* bytes, size_t length) {
+    hostBoard().scanner.receive(bytes, length);
+    return length;
+  }
+  void flush() {}
+};

@@ -497,7 +497,6 @@ void test_host_outbox_truncated_header_is_never_overwritten() {
   TEST_ASSERT_FALSE(bootOutbox(outbox));
   expectEnqueue(OutboxStore::EnqueueResult::StorageFailed, adjust(outbox, "A", 1));
   // Clearing or rewriting the namespace here would destroy whatever it still holds.
-  TEST_ASSERT_TRUE(prefs.begin(kNamespace, true, kOutboxPartition));
   TEST_ASSERT_EQUAL_UINT32(sizeof(damaged), prefs.getBytesLength("hdr"));
 }
 

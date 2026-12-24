@@ -1,22 +1,19 @@
 # SPDX-FileCopyrightText: 2026 Paweł Kwiatkowski
 # SPDX-License-Identifier: GPL-3.0-only
 
-# Host build of the firmware's Unity suites.
+# Host build of the firmware's tests.
 #
 #   make -C host-tests test                             build and run
 #   make -C host-tests SANITIZE=address,undefined test  same, with sanitizers
 #
-# Two suites run in one process:
-#   ../test/*.cpp   the shared suite that the device also runs (setup()).
-#   tests/*.cpp     host-only tests that need the NVS fault injection (runHostSuite()).
-# Hardware-only code is not compiled. The Arduino, NVS and mbedtls APIs come
-# from shim/. The HMAC shim needs the OpenSSL development headers (libssl-dev).
+# host_tests runs the shared suite the device also runs (../test) and host-only unit tests (tests/).
+# The Arduino, ESP-IDF and mbedtls APIs come from shim/. The crypto shims need the OpenSSL
+# development headers (libssl-dev).
 
 CXX      ?= g++
 CC       ?= gcc
 SANITIZE ?=
 BUILD    := build
-BIN      := $(BUILD)/host_tests
 
 WARNINGS := -Wall -Wextra -Wpedantic -Werror
 # -MMD -MP writes header dependencies, so editing a header rebuilds its users.
@@ -24,7 +21,7 @@ DEPFLAGS := -MMD -MP
 CXXFLAGS := -std=gnu++17 -g -O1 $(WARNINGS) $(DEPFLAGS) -Ishim -Ivendor/unity -I../include -I../src
 CFLAGS   := -std=c99 -g -O1 -Wall -Wextra -Werror $(DEPFLAGS) -Ivendor/unity
 LDFLAGS  :=
-LDLIBS   := -lcrypto
+LDLIBS   := -lcrypto -lpthread -ldl
 
 ifneq ($(SANITIZE),)
   SANFLAGS := -fsanitize=$(SANITIZE) -fno-omit-frame-pointer -fno-sanitize-recover=all
@@ -33,14 +30,15 @@ ifneq ($(SANITIZE),)
   LDFLAGS  += $(SANFLAGS)
 endif
 
-SHARED_SRCS := $(wildcard ../test/*.cpp)
-APP_SRCS    := ../src/storage/outbox_store.cpp ../src/setup/setup_state_store.cpp \
-             ../src/storage/battery_state_store.cpp ../src/net/inventatory_client.cpp
-HOST_SRCS   := $(wildcard tests/*.cpp) main.cpp
+SHIM_OBJS := $(patsubst %.cpp,$(BUILD)/host/%.o,$(wildcard shim/*.cpp))
 
-OBJS := $(patsubst ../%.cpp,$(BUILD)/%.o,$(SHARED_SRCS) $(APP_SRCS)) \
-        $(patsubst %.cpp,$(BUILD)/host/%.o,$(HOST_SRCS)) \
-        $(BUILD)/vendor/unity/unity.o
+UNIT_SRCS := ../src/storage/outbox_store.cpp ../src/setup/setup_state_store.cpp \
+             ../src/storage/battery_state_store.cpp ../src/net/inventatory_client.cpp ../src/log/device_log.cpp
+UNIT_OBJS := $(patsubst ../%.cpp,$(BUILD)/%.o,$(wildcard ../test/*.cpp) $(UNIT_SRCS)) \
+             $(patsubst %.cpp,$(BUILD)/host/%.o,$(wildcard tests/*.cpp) main.cpp) \
+             $(BUILD)/vendor/unity/unity.o $(SHIM_OBJS)
+
+OBJS := $(UNIT_OBJS)
 
 # Objects depend on the compiler and sanitizer setting. Changing either one
 # writes a new stamp and removes the others, so every object is rebuilt.
@@ -49,14 +47,13 @@ CONFIG_STAMP := $(BUILD)/config.$(CONFIG_KEY)
 
 .PHONY: test build clean coverage
 
-build: $(BIN)
+build: $(BUILD)/host_tests
 
-test: $(BIN)
-	./$(BIN)
+test: build
+	./$(BUILD)/host_tests
 
-$(BIN): $(OBJS)
-	@mkdir -p $(dir $@)
-	$(CXX) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
+$(BUILD)/host_tests: $(UNIT_OBJS)
+	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 $(OBJS): $(CONFIG_STAMP)
 

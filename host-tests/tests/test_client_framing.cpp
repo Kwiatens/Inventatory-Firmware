@@ -12,6 +12,7 @@
 
 #include "InventatoryScanHttp.h"
 #include "InventatoryScanSecurity.h"
+#include "config/config.h"
 #include "net/inventatory_client.h"
 #include "setup/setup_state_store.h"
 #include "hostnet.h"
@@ -113,7 +114,7 @@ std::string makeResponse(const std::string& request, const ResponseSpec& spec) {
 
 // Runs one sync with this response; returns whether the client accepted it.
 bool syncWith(const ResponseSpec& spec, int& httpStatus, std::string& body) {
-  HostConnection& net = hostNetwork();
+  HostNetwork& net = hostNetwork();
   net.responder = [spec](const std::string& request) { return makeResponse(request, spec); };
   InventatoryClient client;
   SetupStateStore store;
@@ -142,8 +143,9 @@ void provisionTransport() {
 }
 
 void resetNetwork() {
-  hostNetwork() = HostConnection{};
-  hostClockMs() = 10000UL;
+  resetHostNetwork();
+  // The client asks mDNS only once this much time has passed since the last answer, or since boot.
+  delay(ENDPOINT_RESOLVE_RETRY_INTERVAL_MS);
   provisionTransport();
 }
 
@@ -334,7 +336,7 @@ void test_client_times_out_on_a_silent_server() {
   int httpStatus = -1;
   std::string body;
   const unsigned long before = millis();
-  HostConnection& net = hostNetwork();
+  HostNetwork& net = hostNetwork();
   net.responder = nullptr;
   InventatoryClient client;
   SetupStateStore store;
@@ -378,7 +380,7 @@ void test_client_refuses_when_the_connection_fails() {
 
 void test_client_refuses_when_wifi_is_down() {
   resetNetwork();
-  hostNetwork().wifiConnected = false;
+  hostNetwork().accessPointUp = false;
   ResponseSpec spec;
   expectRefused(spec, "Wi-Fi not connected");
   TEST_ASSERT_TRUE(hostNetwork().request.empty());
@@ -447,7 +449,7 @@ void test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges() {
   for (int attempt = 0; attempt < 3; ++attempt) TEST_ASSERT_FALSE(exchange());
   TEST_ASSERT_EQUAL_INT(1, hostNetwork().mdnsQueries);
   // The resolve retry interval passes; the next exchange queries mDNS again and reaches the real server.
-  hostClockMs() += 6000UL;
+  delay(6000UL);
   hostNetwork().responder = [](const std::string& request) {
     ResponseSpec spec;
     return makeResponse(request, spec);
@@ -458,7 +460,7 @@ void test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges() {
   hostNetwork().responder = unsigned_reply;
   TEST_ASSERT_FALSE(exchange());
   TEST_ASSERT_FALSE(exchange());
-  hostClockMs() += 6000UL;
+  delay(6000UL);
   TEST_ASSERT_FALSE(exchange());
   TEST_ASSERT_EQUAL_INT(2, hostNetwork().mdnsQueries);
 }
@@ -469,7 +471,7 @@ void test_client_firmware_request_carries_a_full_binary_chunk() {
   ResponseSpec spec;
   spec.body.resize(kMaxHttpBodyBytes);
   for (std::size_t index = 0; index < spec.body.size(); ++index) spec.body[index] = static_cast<char>(index & 0xffU);
-  HostConnection& net = hostNetwork();
+  HostNetwork& net = hostNetwork();
   net.responder = [spec](const std::string& request) { return makeResponse(request, spec); };
   InventatoryClient client;
   SetupStateStore store;

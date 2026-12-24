@@ -1,30 +1,61 @@
 // SPDX-FileCopyrightText: 2026 Paweł Kwiatkowski
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Host WiFi stand-in: only the calls the network client makes.
+// Host WiFi stand-in: only the calls the firmware makes.
 #pragma once
 
 #include "Arduino.h"
 #include "WiFiClient.h"
 #include "hostnet.h"
 
+#include <atomic>
+
 enum wl_status_t { WL_IDLE_STATUS = 0, WL_CONNECTED = 3, WL_DISCONNECTED = 6 };
 enum wifi_mode_t { WIFI_OFF = 0, WIFI_STA = 1 };
 
 class WiFiClass {
  public:
-  void mode(wifi_mode_t mode) { mode_ = mode; }
+  void mode(wifi_mode_t mode) {
+    mode_ = mode;
+    if (mode == WIFI_OFF) joinedAt_ = kNotJoined;
+  }
   wifi_mode_t getMode() const { return mode_; }
   void setAutoConnect(bool) {}
   void setAutoReconnect(bool) {}
   void persistent(bool) {}
   void setSleep(bool) {}
-  wl_status_t status() const { return hostNetwork().wifiConnected ? WL_CONNECTED : WL_DISCONNECTED; }
+  void begin(const char* ssid, const char* password) {
+    ++joinAttempts_;
+    const HostNetwork& net = hostNetwork();
+    const bool accepted = net.accessPointUp && net.ssid == ssid && net.password == password;
+    joinedAt_ = accepted ? millis() + net.joinMs : kNotJoined;
+  }
+  void disconnect(bool radioOff = false) {
+    joinedAt_ = kNotJoined;
+    if (radioOff) mode_ = WIFI_OFF;
+  }
+  wl_status_t status() const {
+    const HostNetwork& net = hostNetwork();
+    if (!net.accessPointUp) joinedAt_ = kNotJoined;
+    return joinedAt_ <= millis() ? WL_CONNECTED : WL_DISCONNECTED;
+  }
   bool isConnected() const { return status() == WL_CONNECTED; }
+  int RSSI() const { return -50; }
+  IPAddress localIP() const { return {192, 168, 1, 30}; }
+  IPAddress subnetMask() const { return {255, 255, 255, 0}; }
   bool hostByName(const char*, IPAddress&) { return false; }
 
+  // For tests.
+  void joinNow() { joinedAt_ = 0; }
+  int joinAttempts() const { return joinAttempts_; }
+
  private:
-  wifi_mode_t mode_ = WIFI_OFF;
+  static constexpr unsigned long kNotJoined = ~0UL;
+
+  // Both cores ask.
+  std::atomic<wifi_mode_t> mode_{WIFI_OFF};
+  mutable std::atomic<unsigned long> joinedAt_{kNotJoined};
+  std::atomic<int> joinAttempts_{0};
 };
 
-inline WiFiClass WiFi;
+extern WiFiClass WiFi;
