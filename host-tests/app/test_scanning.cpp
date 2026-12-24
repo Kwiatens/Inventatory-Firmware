@@ -243,3 +243,58 @@ APP_TEST(test_app_a_cut_label_never_becomes_a_code) {
   bench.scan("5678");
   TEST_ASSERT_TRUE(bench.shows("Code 5678"));
 }
+
+// Two scans wait, and the PC refuses the first until the scanner calls it stuck.
+static void openDiscardQuestion(Bench& bench) {
+  bench.powerOnAndConnect();
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.refuseWith = 500; });
+  bench.scanAndPress("0001", "A");
+  bench.scanAndPress("0002", "A");
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kSyncBlockedCode); }));
+  bench.press('C');
+  bench.press('3');
+  TEST_ASSERT_TRUE(bench.shows("Skip stuck scan?"));
+}
+
+APP_TEST(test_app_discard_removes_the_stuck_scan_and_no_other) {
+  Bench bench;
+  openDiscardQuestion(bench);
+  bench.press('A');
+  EXPECT_TEXT("0002:+1", bench.queue());
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.refuseWith = 0; });
+  bench.run(10000);
+  EXPECT_TEXT("0002:+1", bench.pc.stock());
+}
+
+APP_TEST(test_app_discard_leaves_the_next_scan_when_the_pc_took_the_stuck_one) {
+  Bench bench;
+  openDiscardQuestion(bench);
+  // The question is still open when the PC takes the scan after all.
+  bench.pc.set([](FakePc::Behaviour& pc) {
+    pc.refuseWith = 0;
+    pc.scansPerRequest = 1;
+    pc.delayBooking = true;
+  });
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.queue() == "0002:+1"; }));
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.refuseWith = 500; });
+  bench.press('A');
+  EXPECT_TEXT("0002:+1", bench.queue());
+  TEST_ASSERT_FALSE(bench.shows(kDiscardFailedCode));
+
+  bench.pc.set([](FakePc::Behaviour& pc) {
+    pc.refuseWith = 0;
+    pc.delayBooking = false;
+  });
+  bench.run(10000);
+  EXPECT_TEXT("0001:+1 0002:+1", bench.pc.stock());
+}
+
+APP_TEST(test_app_discard_keeps_the_scan_when_flash_cannot_be_read) {
+  Bench bench;
+  openDiscardQuestion(bench);
+  host_nvs::faults().failReadsAfter = 0;
+  bench.press('A');
+  host_nvs::faults() = {};
+  TEST_ASSERT_TRUE(bench.shows(kDiscardFailedCode));
+  EXPECT_TEXT("0001:+1 0002:+1", bench.queue());
+}

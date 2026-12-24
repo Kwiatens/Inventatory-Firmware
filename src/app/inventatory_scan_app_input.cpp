@@ -358,8 +358,7 @@ void InventatoryScanApp::handleDigit(char digit) {
         state_ = State::ConfirmRepair;
         display_.showRepairConfirm(outbox_.incompatible());
       } else if (digit == '3' && outboxBlockedHead_.blocked()) {
-        state_ = State::ConfirmDiscard;
-        display_.showDiscardConfirm();
+        openDiscardQuestion();
       }
       return;
     case State::QuickLabels: {
@@ -561,8 +560,22 @@ void InventatoryScanApp::confirmRepair() {
   }
 }
 
+void InventatoryScanApp::openDiscardQuestion() {
+  DeviceEventRecord oldest;
+  outbox_.peek(0, oldest);
+  discardEventId_ = oldest.eventId;
+  state_ = State::ConfirmDiscard;
+  display_.showDiscardConfirm();
+}
+
 void InventatoryScanApp::confirmDiscard() {
-  if (outbox_.pop()) {
+  DeviceEventRecord oldest;
+  const bool readable = outbox_.peek(0, oldest);
+  // Syncing goes on while the question is open. Once the PC has taken the scan, another one is the oldest,
+  // and nobody agreed to delete that.
+  if (outbox_.empty() || (readable && oldest.eventId != discardEventId_)) {
+    returnToReady();
+  } else if (readable && outbox_.pop()) {
     display_.noteDiscarded();
     outboxBlockedHead_.recordProgress();
     display_.setSyncBlocked(false);

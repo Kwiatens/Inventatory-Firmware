@@ -81,6 +81,7 @@ class InventatoryScanApp {
   void handleAddSubtract(bool add);
   void confirmReprovision();
   void confirmRepair();
+  void openDiscardQuestion();
   void confirmDiscard();
   void openMenu();
   void returnToReady();
@@ -335,6 +336,8 @@ class InventatoryScanApp {
   uint8_t pendingQuickLabelPresetIndex_ = 0;
   uint32_t pendingQuickLabelRevision_ = 0;
   String lastSyncHeadEventId_;
+  // The scan the discard question is about.
+  String discardEventId_;
   BlockedHeadTracker outboxBlockedHead_;
 };
 
