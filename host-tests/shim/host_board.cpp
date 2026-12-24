@@ -73,7 +73,13 @@ bool HostBoard::columnIsLow(int columnPin) const {
 }
 
 void HostBoard::log(const char* text, std::size_t length) {
-  if (traceLog) std::fwrite(text, 1, length, stdout);
+  if (traceLog) {
+    // A line comes in pieces; the time goes before the first.
+    static bool lineStart = true;
+    if (lineStart) std::printf("[%lu ms] ", host_tasks::now());
+    std::fwrite(text, 1, length, stdout);
+    lineStart = length > 0 && text[length - 1] == '\n';
+  }
   // The lock would put the two cores in order at every line and hide a data race from ThreadSanitizer.
   if (host_tasks::parallel()) return;
   const std::lock_guard<std::mutex> lock(logMutex_);
