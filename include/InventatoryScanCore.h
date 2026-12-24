@@ -57,8 +57,8 @@ inline bool isStandardManufacturerPartNumber(const String& value) {
 }
 
 // The largest quantity the quantity screen can show and submit (kQuantityMaxDigits nines). A label quantity
-// above it refuses the scan: the screen would cut it to four digits and add the wrong amount.
-constexpr int kMaximumLabelQuantity = 9999;
+// above it refuses the scan: the screen would cut it and add the wrong amount.
+constexpr int kMaximumLabelQuantity = 99999;
 
 struct DecodedComponentFields {
   String manufacturer;
@@ -393,7 +393,7 @@ inline bool eventIdPrecedes(const String& eventId, uint32_t sequenceEnd) {
   return static_cast<int32_t>(sequenceEnd - sequence) > 0;
 }
 
-constexpr std::size_t kQuantityMaxDigits = 4;
+constexpr std::size_t kQuantityMaxDigits = 5;
 
 class QuantityComposer {
  public:

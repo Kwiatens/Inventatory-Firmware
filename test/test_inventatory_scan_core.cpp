@@ -117,9 +117,9 @@ void test_datamatrix_decoding_fixtures() {
   TEST_ASSERT_EQUAL_STRING("NE555P", decoded.auxiliaryPartNumber.c_str());
   TEST_ASSERT_EQUAL_INT(10, decoded.quantity);
 
-  TEST_ASSERT_TRUE(decodeComponentDataMatrix("[)>06PNE555P1PLOT123Q9999", decoded));
-  TEST_ASSERT_EQUAL_INT(9999, decoded.quantity);
-  TEST_ASSERT_FALSE(decodeComponentDataMatrix("[)>06PNE555P1PLOT123Q10000", decoded));
+  TEST_ASSERT_TRUE(decodeComponentDataMatrix("[)>06PNE555P1PLOT123Q99999", decoded));
+  TEST_ASSERT_EQUAL_INT(99999, decoded.quantity);
+  TEST_ASSERT_FALSE(decodeComponentDataMatrix("[)>06PNE555P1PLOT123Q100000", decoded));
 
   const String nameOnly = String("[)>") + static_cast<char>(0x1E) + "06" + static_cast<char>(0x1D) +
       "NUnidentified sensor" + static_cast<char>(0x1E) + static_cast<char>(0x04);
@@ -218,12 +218,13 @@ void test_quantity_composer_defaults_and_limit() {
   composer.appendDigit('5');
   composer.appendDigit('7');
   composer.appendDigit('9');
-  // The leading 0 is ignored, so the fifth digit wraps onto the first slot.
-  TEST_ASSERT_EQUAL_STRING("2579", composer.displayText().c_str());
+  composer.appendDigit('3');
+  // The leading 0 is ignored, so the fifth typed digit fills the field and the cursor starts over.
+  TEST_ASSERT_EQUAL_STRING("25793", composer.displayText().c_str());
   TEST_ASSERT_EQUAL_UINT32(0, composer.cursor());
-  TEST_ASSERT_EQUAL_INT(2579, composer.valueOrOne());
+  TEST_ASSERT_EQUAL_INT(25793, composer.valueOrOne());
 
-  TEST_ASSERT_EQUAL_INT(2579, composer.consume(true));
+  TEST_ASSERT_EQUAL_INT(25793, composer.consume(true));
   TEST_ASSERT_TRUE(composer.empty());
 }
 

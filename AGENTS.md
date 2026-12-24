@@ -595,7 +595,7 @@ Rules that came out of the firmware audit. Keep them:
   sync responses, and a NUL in any BLE field.
 - Clear `networkPauseAcknowledged_` before requesting a new pause. BLE status is written
   only from Core 1.
-- Refuse a TME QTY above 9999.
+- Refuse a label QTY above 99999: the amount field has five digits.
 - A 5xx, or a signed but unreadable 200, counts toward "Sync blocked".
 - Confirm a pending OTA image before a deliberate power-off or re-pair restart. A
   start-up refusal leaves it pending.

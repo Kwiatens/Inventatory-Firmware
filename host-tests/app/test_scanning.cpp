@@ -412,18 +412,29 @@ APP_TEST(test_app_another_label_or_a_second_scan_starts_a_new_amount) {
   EXPECT_TEXT("0042:+1 1234:+3", bench.pc.stock());
 }
 
-// Four digits fit on the screen, so a larger amount is refused, and the owner has to know that.
-APP_TEST(test_app_a_bag_of_ten_thousand_is_refused_on_the_screen) {
+APP_TEST(test_app_a_reel_of_ten_thousand_is_booked) {
   Bench bench;
   bench.powerOnAndConnect();
   bench.scanBag(digiKeyBag(10000));
+  TEST_ASSERT_TRUE(bench.shows("10000"));
+  bench.press('A');
+  bench.run(3000);
+  TEST_ASSERT_EQUAL_INT(1, bench.pc.bookings().size());
+  TEST_ASSERT_EQUAL_INT(10000, bench.pc.bookings().front().value);
+}
+
+// Five digits fit on the screen, so a larger amount is refused, and the owner has to know that.
+APP_TEST(test_app_a_bag_of_a_hundred_thousand_is_refused_on_the_screen) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.scanBag(digiKeyBag(100000));
   bench.run(500);
   TEST_ASSERT_TRUE(bench.shows(kScanRejectedCode));
   bench.press('C');
 
   // An amount that is open stays open.
   bench.scan("1234");
-  bench.scanBag(digiKeyBag(10000));
+  bench.scanBag(digiKeyBag(100000));
   bench.run(500);
   TEST_ASSERT_TRUE(bench.shows("Code 1234"));
 }
