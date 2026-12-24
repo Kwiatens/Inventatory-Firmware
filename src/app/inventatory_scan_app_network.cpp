@@ -16,19 +16,18 @@ namespace inventatory_scan {
 
 namespace {
 
-constexpr unsigned long kNetworkPauseTimeoutMs = 1000UL;
 constexpr unsigned long kQuickLabelPrintRetryWindowMs = 10000UL;
 
 }  // namespace
 
-bool InventatoryScanApp::pauseNetworkForSetupTransition() {
+bool InventatoryScanApp::pauseNetworkForSetupTransition(unsigned long timeoutMs) {
   const bool wasPaused = networkPaused_.load();
   const bool wasPowerOffRequested = networkPowerOffRequested_.load();
   networkPowerOffRequested_ = true;
   networkPauseAcknowledged_ = false;
   networkPaused_ = true;
 
-  const auto pauseDeadline = millis() + kNetworkPauseTimeoutMs;
+  const auto pauseDeadline = millis() + timeoutMs;
   while (networkTask_.load() != nullptr && !networkPauseAcknowledged_ &&
          static_cast<long>(pauseDeadline - millis()) > 0) {
     delay(1);

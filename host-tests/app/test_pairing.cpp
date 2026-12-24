@@ -99,6 +99,22 @@ APP_TEST(test_app_pairing_again_keeps_the_waiting_scans) {
   EXPECT_TEXT("1234:+3", bench.pc.stock());
 }
 
+// The old PC is gone, so the network task keeps looking for it, 3 s at a time.
+APP_TEST(test_app_a_new_pc_can_be_paired_at_any_moment_while_the_old_one_is_off) {
+  std::string refused;
+  for (unsigned long moment = 0; moment < 5000; moment += 500) {
+    Bench bench;
+    bench.pcRunning(false);
+    bench.powerOnAndConnect();
+    bench.run(moment);
+    bench.hold("#", 2500);
+    TEST_ASSERT_TRUE(bench.shows("Pair with new PC?"));
+    bench.press('A');
+    if (!bench.runUntil([&] { return bench.shows("Pair this scanner"); }, 10000)) refused += std::to_string(moment) + " ";
+  }
+  EXPECT_TEXT("", refused);
+}
+
 APP_TEST(test_app_wrong_pairing_codes_lock_until_a_key_is_pressed) {
   Bench bench;
   bench.unpair();
@@ -124,6 +140,22 @@ APP_TEST(test_app_pairing_opens_again_after_the_five_minutes) {
   bench.run(60000);
   TEST_ASSERT_TRUE(bench.shows("Pair this scanner"));
   TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+}
+
+APP_TEST(test_app_shows_a_new_code_when_the_pc_left_while_wifi_was_joining) {
+  Bench bench;
+  bench.unpair();
+  bench.powerOn();
+  bench.run(1000);
+  bench.wifi(false);
+  TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+  bench.run(5000);
+  hostBluetooth().server.disconnect(0);
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.everShowed(kWifiNotJoinedCode); }));
+  bench.wifi(true);
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(std::to_string(hostBluetooth().passkey)); }));
+  TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.requests() > 0; }));
 }
 
 APP_TEST(test_app_pairing_can_be_repeated_after_wifi_failed) {

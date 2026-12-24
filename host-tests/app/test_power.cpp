@@ -8,6 +8,8 @@
 #include "InventatoryScanErrorCodes.h"
 #include "WiFi.h"
 
+#include <algorithm>
+
 using namespace inventatory_scan;
 using host_tasks::ChipStop;
 
@@ -36,6 +38,23 @@ APP_TEST(test_app_powers_off_with_the_star_key_and_wakes_with_it) {
   bench.press('A');
   bench.run(3000);
   EXPECT_TEXT("1234:+1 0042:+2", bench.pc.stock());
+}
+
+// The network task looks for the PC, 3 s at a time. Off waits for it, but not that long: 4 s of holding the key,
+// 2 s for the picture, and 1 s for the network.
+APP_TEST(test_app_powers_off_quickly_while_it_looks_for_the_pc) {
+  long long slowest = 0;
+  for (unsigned long moment = 0; moment < 5000; moment += 500) {
+    Bench bench;
+    bench.pcRunning(false);
+    bench.powerOnAndConnect();
+    bench.run(moment);
+    const auto pressed = benchClockUs();
+    bench.hold("*", 5000);
+    TEST_ASSERT_TRUE(bench.runUntil([&] { return !bench.isOn(); }, 10000));
+    slowest = std::max(slowest, benchClockUs() - pressed);
+  }
+  TEST_ASSERT_LESS_THAN(7500, static_cast<int>(slowest / 1000));
 }
 
 APP_TEST(test_app_power_off_during_a_sync_counts_the_scan_once) {

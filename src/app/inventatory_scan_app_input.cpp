@@ -546,7 +546,8 @@ void InventatoryScanApp::handleAddSubtract(bool add) {
 }
 
 void InventatoryScanApp::confirmReprovision() {
-  const bool paused = pauseNetworkForSetupTransition();
+  // The worker stops between two steps, and one search for the old PC alone takes 3 s.
+  const bool paused = pauseNetworkForSetupTransition(6000UL);
   if (paused && setupStore_.clear()) {
     deviceLog.println("Re-pair requested from quick settings; restarting BLE setup.");
     confirmRunningFirmware("restarted for re-pairing");

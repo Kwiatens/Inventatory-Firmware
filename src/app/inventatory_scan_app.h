@@ -185,7 +185,8 @@ class InventatoryScanApp {
   void serviceProvisioning();
   bool beginNormalRuntime(const ProvisionedSettings& settings);
   bool enterSetupAfterRuntimeFailure();
-  bool pauseNetworkForSetupTransition();
+  // False when the network worker did not stop in time, and then it goes on.
+  bool pauseNetworkForSetupTransition(unsigned long timeoutMs = 1000UL);
   void resumeNetworkAfterSetupTransition();
 
   Gm65Scanner scanner_;
