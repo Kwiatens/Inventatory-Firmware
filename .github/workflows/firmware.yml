@@ -116,5 +116,8 @@ jobs:
           make -C host-tests clean
           make -C host-tests CXX=clang++ CC=clang test
 
+      - name: Run the whole firmware with both cores at once under ThreadSanitizer
+        run: make -C host-tests CXX=clang++ CC=clang BUILD=build/race SANITIZE=thread race-test
+
       - name: Report host line coverage
         run: make -C host-tests coverage

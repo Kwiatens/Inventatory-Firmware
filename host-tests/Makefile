@@ -5,8 +5,11 @@
 #
 #   make -C host-tests test                             build and run
 #   make -C host-tests SANITIZE=address,undefined test  same, with sanitizers
+#   make -C host-tests SANITIZE=thread race-test        the app tests with both cores running at once
 #
-# host_tests runs the shared suite the device also runs (../test) and host-only unit tests (tests/).
+# Two programs:
+#   host_tests  the shared suite the device also runs (../test) and host-only unit tests (tests/).
+#   app_tests   the whole firmware, src/main.cpp included, on fake hardware (app/).
 # The Arduino, ESP-IDF and mbedtls APIs come from shim/. The crypto shims need the OpenSSL
 # development headers (libssl-dev).
 
@@ -38,22 +41,47 @@ UNIT_OBJS := $(patsubst ../%.cpp,$(BUILD)/%.o,$(wildcard ../test/*.cpp) $(UNIT_S
              $(patsubst %.cpp,$(BUILD)/host/%.o,$(wildcard tests/*.cpp) main.cpp) \
              $(BUILD)/vendor/unity/unity.o $(SHIM_OBJS)
 
-OBJS := $(UNIT_OBJS)
+# The firmware is a library that app_tests loads again at every reset. Its own symbols win over the same
+# ones in the program (-Bsymbolic), and nothing may keep it loaded, which GCC's unique symbols would do.
+FIRMWARE       := $(BUILD)/libfirmware.so
+FIRMWARE_OBJS  := $(patsubst ../%.cpp,$(BUILD)/firmware/%.o,$(shell find ../src -name '*.cpp')) \
+                  $(BUILD)/firmware/rtc_memory.o
+FIRMWARE_FLAGS := -fPIC -DCONFIG_APP_ROLLBACK_ENABLE -DARDUINO_USB_CDC_ON_BOOT=1 \
+                  -Dgettimeofday=host_gettimeofday \
+                  $(if $(findstring clang,$(CXX)),,-fno-gnu-unique -Wno-format-truncation)
+
+APP_FLAGS := -Iapp -DUNITY_INCLUDE_CONFIG_H
+APP_OBJS  := $(patsubst %.cpp,$(BUILD)/app-tests/%.o,$(filter-out app/rtc_memory.cpp,$(wildcard app/*.cpp))) \
+             $(BUILD)/src/storage/outbox_store.o $(BUILD)/src/setup/setup_state_store.o \
+             $(BUILD)/app-tests/unity.o $(SHIM_OBJS)
+
+OBJS := $(sort $(UNIT_OBJS) $(FIRMWARE_OBJS) $(APP_OBJS))
 
 # Objects depend on the compiler and sanitizer setting. Changing either one
 # writes a new stamp and removes the others, so every object is rebuilt.
 CONFIG_KEY   := $(shell printf '%s|%s' '$(CXX)' '$(SANITIZE)' | tr -c 'A-Za-z0-9' '_')
 CONFIG_STAMP := $(BUILD)/config.$(CONFIG_KEY)
 
-.PHONY: test build clean coverage
+.PHONY: test race-test build clean coverage
 
-build: $(BUILD)/host_tests
+build: $(BUILD)/host_tests $(BUILD)/app_tests
 
 test: build
 	./$(BUILD)/host_tests
+	./$(BUILD)/app_tests
+	./$(BUILD)/app_tests --core0-first --reverse
+
+race-test: $(BUILD)/app_tests
+	./$(BUILD)/app_tests --parallel
 
 $(BUILD)/host_tests: $(UNIT_OBJS)
 	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+$(BUILD)/app_tests: $(APP_OBJS) $(FIRMWARE)
+	$(CXX) $(LDFLAGS) -rdynamic -o $@ $(APP_OBJS) $(LDLIBS)
+
+$(FIRMWARE): $(FIRMWARE_OBJS)
+	$(CXX) $(LDFLAGS) -shared -Wl,-Bsymbolic -o $@ $^ -lcrypto
 
 $(OBJS): $(CONFIG_STAMP)
 
@@ -63,6 +91,22 @@ $(CONFIG_STAMP):
 	@touch $@
 
 -include $(OBJS:.o=.d)
+
+$(BUILD)/firmware/rtc_memory.o: app/rtc_memory.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(FIRMWARE_FLAGS) -c $< -o $@
+
+$(BUILD)/firmware/%.o: ../%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(FIRMWARE_FLAGS) -c $< -o $@
+
+$(BUILD)/app-tests/unity.o: vendor/unity/unity.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(APP_FLAGS) -fexceptions -c $< -o $@
+
+$(BUILD)/app-tests/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(APP_FLAGS) -c $< -o $@
 
 $(BUILD)/%.o: ../%.cpp
 	@mkdir -p $(dir $@)

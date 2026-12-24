@@ -1,47 +1,88 @@
 # Host unit tests
 
-This directory builds the firmware's Unity suites for a desktop computer and runs
+This directory builds the firmware and its tests for a desktop computer and runs
 them. It needs no hardware, and CI runs it on every change to the firmware.
 
 ```sh
 make -C host-tests test                              # build and run
 make -C host-tests SANITIZE=address,undefined test   # the same, with sanitizers
+make -C host-tests CXX=clang++ CC=clang BUILD=build/race SANITIZE=thread race-test   # both cores at once
 make -C host-tests clean
 ```
 
 Requirements: a C++17 compiler (GCC or Clang), `make`, and the OpenSSL development
 headers (`libssl-dev` on Debian and Ubuntu, `openssl-devel` on Fedora).
 
-The Makefile needs POSIX shell tools, so on Windows run it from MSYS2 or WSL.
+It runs on Linux. On Windows, use WSL.
 
 ## What runs
 
 | Suite | Source | Purpose |
 | --- | --- | --- |
 | Shared suite | `../test/*.cpp` | The Unity suite the device also runs. The same files compile for both targets. |
-| Host-only suites | `tests/*.cpp` | Tests that need the NVS stand-in: outbox durability under write failure and power loss, and the stand-in itself. |
+| Host-only suites | `tests/*.cpp` | Tests of one class that need the NVS or network stand-in, and tests of the stand-ins. |
+| App tests | `app/test_*.cpp` | The whole firmware, `src/main.cpp` included. A test scans labels, presses keys, reads the screen, cuts the power, and checks what the PC booked. |
 
-`main.cpp` runs the shared suite through its `setup()` and then the host-only suite
-through `runHostSuite()`. The process exits non-zero if either suite has a failing
-assertion.
+`main.cpp` runs the first two in one program, `host_tests`. The app tests are a second
+program, `app_tests`.
+
+## App tests
+
+A `Bench` (`app/bench.h`) is one scanner with a PC next to it:
+
+```cpp
+APP_TEST(test_app_a_lost_answer_does_not_count_a_scan_twice) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.loseAnswers = true; });
+  bench.scanAndPress("1234", "7A");
+  ...
+  EXPECT_TEXT("1234:+7", bench.pc.stock());
+}
+```
+
+- **The firmware is a library.** A restart, a power cut or a wake from deep sleep unloads
+  it and loads it again, so no variable survives that would be lost on the chip. Flash,
+  the two update slots and RTC memory are kept as the chip keeps them.
+- **Time is virtual.** It moves only while both cores sleep, so 10 minutes take
+  milliseconds and a busy computer cannot fail a test. Code that waits for something
+  must call `delay()` or `vTaskDelay()` in its loop, as on the chip.
+- **The PC is strict** (`app/fake_pc.h`). It refuses a wrong signature and a repeated
+  request number, and books every event id once, like Inventatory does.
+- **Both orders of the cores are tested.** The tests run the cores in turns: once with
+  core 1 first, once with `--core0-first`. `race-test` runs them really at the same time
+  for ThreadSanitizer.
+
+`build/app_tests lost_answer --trace` runs the tests with that text in their name and
+prints every screen and log line.
 
 ## Stand-ins (`shim/`)
 
-The firmware headers include Arduino, NVS and mbedtls headers. The shims provide only
-what those headers call:
+The firmware includes Arduino, ESP-IDF, FreeRTOS and mbedtls headers. The shims provide
+only what it calls. The ones with behaviour:
 
 - `Arduino.h`: a `String` with the Arduino semantics the firmware relies on (length,
   `indexOf`, `substring`, `remove`, `toInt`, `getBytes`, and so on), plus `min`/`max`.
 - `Preferences.h`: an in-memory NVS. It enforces the 15-character namespace and key
-  limits, and `host_nvs::faults()` injects write failures and power loss (a write
-  budget after which every write fails). `host_nvs::reboot()` clears the faults and
-  keeps the stored data.
-- `mbedtls/md.h`: HMAC-SHA-256 backed by OpenSSL.
-- `U8g2lib.h`: the font symbols `display_style.h` takes addresses of.
+  limits, and `host_nvs::faults()` fails one read or write, all of them, or cuts the
+  power at a chosen write. `host_nvs::reboot()` clears the faults and keeps the stored
+  data.
+- `host_tasks.h`: the clock, the two cores, and how the chip stops.
+- `host_board.h`: keypad contacts, pins, battery voltage and the GM65 module.
+- `hostnet.h`: access point, mDNS and TCP.
+- `host_firmware_slots.h`: the update slots and the bootloader's rollback.
+- `BLEDevice.h`: Bluetooth pairing, and the PC on the other side of it.
+- `U8g2lib.h`: records the text of every screen. Text widths are approximate.
+- `mbedtls/`: HMAC-SHA-256 and signatures backed by OpenSSL.
 
-`main.cpp` resets the NVS stand-in before every test, so no test depends on another.
+Every test starts from empty stand-ins, so no test depends on another.
 
-## Adding a host-only test
+## Adding a test
+
+An app test is an `APP_TEST(test_app_<what>)` in `app/`. It registers itself. Check what
+the user would notice: the stock on the PC, the scans in flash, the screen.
+
+A test of one class:
 
 1. Add a file under `tests/` with functions named `test_host_<what>`.
 2. Declare each one in `tests/host_suite.cpp` and add a `RUN_TEST` line there.

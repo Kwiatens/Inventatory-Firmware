@@ -520,12 +520,13 @@ pio test -e waveshare_esp32s3_nano_usb
 ```
 
 ### Host unit tests (no device required)
-Builds the same Unity suite for the desktop, with stand-ins for the Arduino, NVS and
-mbedtls APIs (`host-tests/shim/`), and runs it. The NVS stand-in injects write failures
-and power loss, so the outbox durability tests run here:
+Builds the same Unity suite for the desktop, with stand-ins for the Arduino, ESP-IDF, NVS and
+mbedtls APIs (`host-tests/shim/`), and runs it. It also runs the whole firmware, `src/main.cpp`
+included, against a fake keypad, scanner module, PC and flash (`host-tests/app/`):
 ```bash
 make -C host-tests test
 make -C host-tests SANITIZE=address,undefined test   # what CI runs
+make -C host-tests CXX=clang++ CC=clang BUILD=build/race SANITIZE=thread race-test   # data races
 ```
 This executes assertions on a 64-bit host. It does not exercise the ESP32 toolchain,
 real NVS partitions or hardware timing.
@@ -600,7 +601,9 @@ Testing:
 
 - Unit tests run on the host (`host-tests/`) and as Unity tests on the board (`test/`).
   Host shims must never be more permissive than the real libraries. Use the fake clock.
-- A host test goes in `host-tests/tests/`, registered with its `register…Tests()` and
+- A change to what the user sees, or to when a scan is stored, sent or removed, gets an app test in
+  `host-tests/app/` (`APP_TEST`, see `host-tests/README.md`).
+- A host test of one class goes in `host-tests/tests/`, registered with its `register…Tests()` and
   `RUN_TEST`. Each test starts from empty NVS. No real time, sockets or unseeded
   randomness.
 - A bug fix gets a test first, and it must fail without the fix.
