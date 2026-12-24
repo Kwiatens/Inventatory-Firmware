@@ -157,7 +157,6 @@ class OutboxStore {
   static bool isStored(Preferences& prefs, const char* key);
   static HeaderState readHeader(StoredQueue& stored);
   static bool readRecord(Preferences& prefs, uint8_t generation, std::size_t slot, Record& record);
-  static bool readRecordForRepair(const StoredQueue& stored, std::size_t offset, Record& record);
 
   bool ensureStorage();
   StoredQueue newQueue();
@@ -166,6 +165,7 @@ class OutboxStore {
   bool isOld(const StoredQueue& stored) const { return stored.prefs == &oldPrefs_; }
   bool loadStoredQueue();
   bool everyRecordReadable(const StoredQueue& stored) const;
+  static bool readDeviceId(Preferences& prefs, String& id);
   bool copyOldDeviceId();
   bool takeOverOldQueue(const StoredQueue& old);
   void takeOverNewerOldQueue();

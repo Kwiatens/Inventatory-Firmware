@@ -290,6 +290,9 @@ Offline durability is managed by `OutboxStore` in its own ESP32 Non-Volatile Sto
   - `inv_setup`: Provisioned Wi-Fi credentials and 32-byte pairing token.
   - `inv_device`: Persisted display contrast and device preferences.
   - `inv_ota`: The minimum security counter for signed updates (`min_counter`).
+- **Failed reads**: `Preferences` answers a failed read with the default value, as if the key were missing. Never
+  overwrite, erase or ask for something because of one such read: repeat it with `readSucceeds()`
+  (`src/storage/nvs_retry.h`), and let a value that must not be lost read as invalid, not as zero.
 - **15-character namespace limit**: NVS namespace strings must not exceed 15
   characters plus null terminator. Longer strings fail silently with `KEY_TOO_LONG`.
 - **Per-record keys**: Each event is stored under its own key (`e0` through `e127`),
