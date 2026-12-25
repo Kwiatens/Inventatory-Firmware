@@ -526,14 +526,15 @@ pio test -e waveshare_esp32s3_nano_usb
 ### Host unit tests (no device required)
 Builds the same Unity suite for the desktop, with stand-ins for the Arduino, ESP-IDF, NVS and
 mbedtls APIs (`host-tests/shim/`), and runs it. It also runs the whole firmware, `src/main.cpp`
-included, against a fake keypad, scanner module, PC and flash (`host-tests/app/`):
+included, against a fake keypad, scanner module, PC and flash (`host-tests/app/`), and the pairing on
+the original NVS library with failing flash (`host-tests/nvs/`):
 ```bash
 make -C host-tests test
 make -C host-tests SANITIZE=address,undefined test   # what CI runs
 make -C host-tests CXX=clang++ CC=clang BUILD=build/race SANITIZE=thread race-test   # data races
 ```
 This executes assertions on a 64-bit host. It does not exercise the ESP32 toolchain,
-real NVS partitions or hardware timing.
+real flash or hardware timing.
 
 ### Error-code catalogue check
 Run after any change to `include/InventatoryScanErrorCodes.h`, to a code's use in `src/`,

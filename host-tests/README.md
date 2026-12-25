@@ -21,10 +21,11 @@ It runs on Linux. On Windows, use WSL.
 | --- | --- | --- |
 | Shared suite | `../test/*.cpp` | The Unity suite the device also runs. The same files compile for both targets. |
 | Host-only suites | `tests/*.cpp` | Tests of one class that need the NVS or network stand-in, and tests of the stand-ins. |
+| Flash tests | `nvs/test_*.cpp` | The pairing on the NVS library that is in the firmware, on a chip whose flash fails. |
 | App tests | `app/test_*.cpp` | The whole firmware, `src/main.cpp` included. A test scans labels, presses keys, reads the screen, cuts the power, and checks what the PC booked. |
 
-`main.cpp` runs the first two in one program, `host_tests`. The app tests are a second
-program, `app_tests`.
+`main.cpp` runs the first two in one program, `host_tests`. The flash tests are a second
+program, `nvs_tests`, and the app tests a third, `app_tests`.
 
 ## App tests
 
@@ -55,6 +56,18 @@ APP_TEST(test_app_a_lost_answer_does_not_count_a_scan_twice) {
 
 `build/app_tests lost_answer --trace` runs the tests with that text in their name and
 prints every screen and log line.
+
+## Flash that fails
+
+NVS answers a failed flash access in ways that nobody would guess, such as an old value that
+comes back at a later restart. So `nvs_tests` uses the original library (`vendor/esp-nvs/`,
+from ESP-IDF 4.4.7) on a fake chip (`nvs/flash_chip.h`). Each test repeats its story with a
+failure at the first access, then at the second, and so on to the last: one read, one write,
+everything from there on, or the power. After a restart the pairing must be the old one, the
+new one, or none, and no request number may come back.
+
+A change to how the pairing is stored needs a story here. The simple stand-in
+in `shim/Preferences.h` is too kind for that.
 
 ## Stand-ins (`shim/`)
 
@@ -97,8 +110,8 @@ defect is fixed. Do not weaken an assertion to make a defect pass.
 
 ## Limits
 
-- The shims are stand-ins, not the real libraries. They do not reproduce NVS
-  partition layout, flash wear, or the ESP32's 32-bit `unsigned long`. Timing helpers
-  therefore use fixed-width types, so they behave the same on both targets.
+- The shims are stand-ins, not the real libraries. They do not reproduce flash wear or
+  the ESP32's 32-bit `unsigned long`. Timing helpers therefore use fixed-width types, so
+  they behave the same on both targets.
 - The suite does not replace the on-board run (`pio test -e waveshare_esp32s3_nano_usb`),
   which is still required before a hardware release.

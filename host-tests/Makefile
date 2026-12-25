@@ -7,9 +7,10 @@
 #   make -C host-tests SANITIZE=address,undefined test  same, with sanitizers
 #   make -C host-tests SANITIZE=thread race-test        the app tests with both cores running at once
 #
-# Two programs:
-#   host_tests  the shared suite the device also runs (../test) and host-only unit tests (tests/).
-#   app_tests   the whole firmware, src/main.cpp included, on fake hardware (app/).
+# Programs:
+#   host_tests    the shared suite the device also runs (../test) and host-only unit tests (tests/).
+#   nvs_tests     the pairing on the real NVS library, on a chip whose flash fails (nvs/).
+#   app_tests     the whole firmware, src/main.cpp included, on fake hardware (app/).
 # The Arduino, ESP-IDF and mbedtls APIs come from shim/. The crypto shims need the OpenSSL
 # development headers (libssl-dev).
 
@@ -55,7 +56,14 @@ APP_OBJS  := $(patsubst %.cpp,$(BUILD)/app-tests/%.o,$(filter-out app/rtc_memory
              $(BUILD)/src/storage/outbox_store.o $(BUILD)/src/setup/setup_state_store.o \
              $(BUILD)/app-tests/unity.o $(SHIM_OBJS)
 
-OBJS := $(sort $(UNIT_OBJS) $(FIRMWARE_OBJS) $(APP_OBJS))
+# The pairing on the NVS library that is in the firmware. The headers of the library win over the stand-ins with
+# the same names, and its warnings are not ours.
+NVS_FLAGS  = $(subst -Ishim,-Invs/stubs -Invs -isystem vendor/esp-nvs -idirafter shim,$(CXXFLAGS)) \
+             -DLINUX_TARGET -DNO_DEBUG_STORAGE
+NVS_OBJS  := $(patsubst %.cpp,$(BUILD)/nvs/%.o,$(wildcard nvs/*.cpp) $(wildcard vendor/esp-nvs/*.cpp)) \
+             $(BUILD)/nvs/src/setup/setup_state_store.o $(BUILD)/vendor/unity/unity.o $(SHIM_OBJS)
+
+OBJS := $(sort $(UNIT_OBJS) $(FIRMWARE_OBJS) $(APP_OBJS) $(NVS_OBJS))
 
 # Objects depend on the compiler and sanitizer setting. Changing either one
 # writes a new stamp and removes the others, so every object is rebuilt.
@@ -64,10 +72,11 @@ CONFIG_STAMP := $(BUILD)/config.$(CONFIG_KEY)
 
 .PHONY: test race-test build clean coverage
 
-build: $(BUILD)/host_tests $(BUILD)/app_tests
+build: $(BUILD)/host_tests $(BUILD)/app_tests $(BUILD)/nvs_tests
 
 test: build
 	./$(BUILD)/host_tests
+	./$(BUILD)/nvs_tests
 	./$(BUILD)/app_tests
 	./$(BUILD)/app_tests --core0-first --reverse
 
@@ -79,6 +88,21 @@ $(BUILD)/host_tests: $(UNIT_OBJS)
 
 $(BUILD)/app_tests: $(APP_OBJS) $(FIRMWARE)
 	$(CXX) $(LDFLAGS) -rdynamic -o $@ $(APP_OBJS) $(LDLIBS)
+
+$(BUILD)/nvs_tests: $(NVS_OBJS)
+	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+$(BUILD)/nvs/vendor/%.o: vendor/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(NVS_FLAGS) -w -c $< -o $@
+
+$(BUILD)/nvs/src/%.o: ../src/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(NVS_FLAGS) -c $< -o $@
+
+$(BUILD)/nvs/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(NVS_FLAGS) -c $< -o $@
 
 $(FIRMWARE): $(FIRMWARE_OBJS)
 	$(CXX) $(LDFLAGS) -shared -Wl,-Bsymbolic -o $@ $^ -lcrypto
