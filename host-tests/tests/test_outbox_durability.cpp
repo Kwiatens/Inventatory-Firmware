@@ -616,15 +616,19 @@ void test_host_outbox_unrecognised_legacy_blob_is_never_destroyed() {
 }
 
 void test_host_outbox_truncated_header_is_never_overwritten() {
-  Preferences prefs;
-  TEST_ASSERT_TRUE(prefs.begin(kNamespace, false, kOutboxPartition));
   const std::uint8_t damaged[1] = {0x5A};
-  TEST_ASSERT_EQUAL_UINT32(sizeof(damaged), prefs.putBytes("hdr", damaged, sizeof(damaged)));
+  {
+    Preferences prefs;
+    TEST_ASSERT_TRUE(prefs.begin(kNamespace, false, kOutboxPartition));
+    TEST_ASSERT_EQUAL_UINT32(sizeof(damaged), prefs.putBytes("hdr", damaged, sizeof(damaged)));
+  }
 
   OutboxStore outbox;
   TEST_ASSERT_FALSE(bootOutbox(outbox));
   expectEnqueue(OutboxStore::EnqueueResult::StorageFailed, adjust(outbox, "A", 1));
   // Clearing or rewriting the namespace here would destroy whatever it still holds.
+  Preferences prefs;
+  TEST_ASSERT_TRUE(prefs.begin(kNamespace, true, kOutboxPartition));
   TEST_ASSERT_EQUAL_UINT32(sizeof(damaged), prefs.getBytesLength("hdr"));
 }
 

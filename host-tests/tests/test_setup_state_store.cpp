@@ -18,6 +18,7 @@ void runHostSetupStateTests();
 void test_host_setup_counter_is_strictly_increasing_across_blocks();
 void test_host_setup_counter_skips_but_never_reuses_after_reboot();
 void test_host_setup_counter_power_cut_hands_out_nothing();
+void test_host_setup_counter_starts_anew_with_a_new_pairing();
 void test_host_setup_counter_missing_key_fails_closed();
 void test_host_setup_save_then_load_round_trips();
 void test_host_setup_incomplete_record_is_not_loaded();
@@ -107,6 +108,22 @@ void test_host_setup_counter_power_cut_hands_out_nothing() {
   SetupStateStore rebooted;
   TEST_ASSERT_TRUE(rebooted.begin());
   TEST_ASSERT_TRUE(reserveOne(rebooted) >= 1U);
+}
+
+// The new PC has seen no number yet. If the scanner went on with the old ones, the first number of its next start would be
+// lower, and the PC would refuse it.
+void test_host_setup_counter_starts_anew_with_a_new_pairing() {
+  storeProvisioned();
+  SetupStateStore store;
+  TEST_ASSERT_TRUE(store.begin());
+  (void)reserveOne(store);
+  TEST_ASSERT_TRUE(store.save(sampleSettings()));
+  const uint64_t last = reserveOne(store);
+
+  host_nvs::reboot();
+  SetupStateStore rebooted;
+  TEST_ASSERT_TRUE(rebooted.begin());
+  TEST_ASSERT_TRUE(reserveOne(rebooted) > last);
 }
 
 void test_host_setup_counter_missing_key_fails_closed() {
@@ -295,6 +312,7 @@ void runHostSetupStateTests() {
   RUN_TEST(test_host_setup_counter_is_strictly_increasing_across_blocks);
   RUN_TEST(test_host_setup_counter_skips_but_never_reuses_after_reboot);
   RUN_TEST(test_host_setup_counter_power_cut_hands_out_nothing);
+  RUN_TEST(test_host_setup_counter_starts_anew_with_a_new_pairing);
   RUN_TEST(test_host_setup_counter_missing_key_fails_closed);
   RUN_TEST(test_host_setup_save_then_load_round_trips);
   RUN_TEST(test_host_setup_incomplete_record_is_not_loaded);

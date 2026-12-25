@@ -16,6 +16,8 @@ Faults currentFaults;
 std::atomic<long long> readCount{0};
 std::atomic<long long> writeCount{0};
 std::set<std::string> openPartitions;
+std::map<std::string, long long> closingsOf;
+std::map<std::string, long long> writesWhileLostOf;
 // Partitions with a page that the driver gave up.
 std::set<std::string> lostToReads;
 std::set<std::string> lostToWrites;
@@ -49,6 +51,7 @@ long long writes() { return writeCount; }
 void reset() {
   storage().clear();
   lateWrites.clear();
+  writesWhileLostOf.clear();
   reboot();
 }
 
@@ -81,6 +84,11 @@ void closePartition(const std::string& partition) {
   }
 }
 
+long long closings(const std::string& partition) {
+  const std::lock_guard<std::recursive_mutex> guard(lock());
+  return closingsOf[partition];
+}
+
 void closePartitions() {
   closePartition("nvs");
   closePartition("outbox");
@@ -91,6 +99,7 @@ void asAfterRestart(const std::function<void()>& look) {
   const auto flash = storage();
   const auto faults = currentFaults;
   const auto open = openPartitions;
+  const auto closed = closingsOf;
   const auto readLosses = lostToReads;
   const auto writeLosses = lostToWrites;
   const auto late = lateWrites;
@@ -101,6 +110,7 @@ void asAfterRestart(const std::function<void()>& look) {
   storage() = flash;
   currentFaults = faults;
   openPartitions = open;
+  closingsOf = closed;
   lostToReads = readLosses;
   lostToWrites = writeLosses;
   lateWrites = late;
@@ -118,6 +128,15 @@ bool lostPage(const std::string& partition) {
   return lostToReads.count(partition) > 0 || lostToWrites.count(partition) > 0 || currentFaults.failReadsAfter == 0;
 }
 
+long long writesWhileLost(const std::string& partition) {
+  const std::lock_guard<std::recursive_mutex> guard(lock());
+  return writesWhileLostOf[partition];
+}
+
+void countWriteWhileLost(const std::string& name) {
+  if (lostPage(partitionOf(name))) ++writesWhileLostOf[partitionOf(name)];
+}
+
 bool allowRead(const std::string& name) {
   ++readCount;
   if (isTheOne(currentFaults.failOneReadAfter)) return false;
@@ -128,6 +147,7 @@ bool allowRead(const std::string& name) {
 }
 
 bool allowWrite(const std::string& name) {
+  countWriteWhileLost(name);
   if (isTheOne(currentFaults.stopChipAfterWrites)) host_tasks::stopChip(host_tasks::ChipStop::PowerCut);
   ++writeCount;
   if (isTheOne(currentFaults.losePageAtWrite)) lostToWrites.insert(partitionOf(name));
@@ -177,6 +197,10 @@ esp_err_t nvs_get_stats(const char* partition, nvs_stats_t* stats) {
 }
 
 esp_err_t nvs_flash_deinit_partition(const char* partition) {
+  {
+    const std::lock_guard<std::recursive_mutex> guard(host_nvs::lock());
+    ++host_nvs::closingsOf[partition];
+  }
   host_nvs::closePartition(partition);
   return ESP_OK;
 }

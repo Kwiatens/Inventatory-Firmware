@@ -25,7 +25,9 @@ bool readSucceeds(Read read) {
 }
 
 // NVS says "not found" also about a key that it could not read. Only its statistics tell the difference: they fail
-// while a page is given up (nvs.h, nvs_get_stats).
+// while a page is given up (nvs.h, nvs_get_stats). Nothing of ours may write to "nvs" during that time, and opening a new
+// namespace writes too: it could take the last free page, and the Arduino core erases the partition when a start finds
+// none. The pairing and all settings are in it.
 inline bool flashAnswers(const char* partition) {
   nvs_stats_t stats;
   return nvs_get_stats(partition, &stats) == ESP_OK;

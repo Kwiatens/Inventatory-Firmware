@@ -548,14 +548,22 @@ void InventatoryScanApp::handleAddSubtract(bool add) {
 void InventatoryScanApp::confirmReprovision() {
   // The worker stops between two steps, and one search for the old PC alone takes 3 s.
   const bool paused = pauseNetworkForSetupTransition(6000UL);
-  if (paused && setupStore_.clear()) {
-    deviceLog.println("Re-pair requested from quick settings; restarting BLE setup.");
-    confirmRunningFirmware("restarted for re-pairing");
-    ESP.restart();
+  const bool erased = paused && setupStore_.clear();
+  if (!erased) display_.showLocalFailure(localFailure("local-reset", kPairingClearFailedCode, "Could not clear pairing"));
+  if (!paused) {
+    state_ = State::Idle;
+    return;
   }
-  if (paused) resumeNetworkAfterSetupTransition();
-  display_.showLocalFailure(localFailure("local-reset", kPairingClearFailedCode, "Could not clear pairing"));
-  state_ = State::Idle;
+  if (erased) {
+    deviceLog.println("Re-pair requested from quick settings; restarting BLE setup.");
+  } else {
+    // A part of it can be gone. Only a start opens "nvs" again, and then the scanner is paired or asks for a pairing.
+    deviceLog.println("The pairing could not be erased; restarting.");
+    display_.tick();
+    delay(2000);
+  }
+  confirmRunningFirmware("restarted for re-pairing");
+  ESP.restart();
 }
 
 void InventatoryScanApp::confirmRepair() {

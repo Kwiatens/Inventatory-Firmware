@@ -64,6 +64,7 @@ NVS_FLAGS  = $(subst -Ishim,-Invs/stubs -Invs -isystem vendor/esp-nvs -idirafter
              -DLINUX_TARGET -DNO_DEBUG_STORAGE
 NVS_OBJS  := $(patsubst %.cpp,$(BUILD)/nvs/%.o,$(wildcard nvs/*.cpp) $(wildcard vendor/esp-nvs/*.cpp)) \
              $(BUILD)/nvs/src/storage/outbox_store.o $(BUILD)/nvs/src/setup/setup_state_store.o \
+             $(BUILD)/nvs/src/storage/battery_state_store.o $(BUILD)/nvs/src/storage/device_settings_store.o \
              $(BUILD)/vendor/unity/unity.o $(SHIM_OBJS)
 
 OLD          ?=

@@ -21,7 +21,10 @@ struct ProvisionedSettings {
 class SetupStateStore {
  public:
   bool begin();
+  // True when the scanner is paired. Only for the start, while Wi-Fi is off and no other store has "nvs" open.
+  bool open(ProvisionedSettings& settings);
   bool load(ProvisionedSettings& settings) const;
+  // After a failed write the scanner has to restart before the next try: only that opens "nvs" again.
   bool savePending(const ProvisionedSettings& settings);
   bool commit();
   bool save(const ProvisionedSettings& settings);
@@ -39,6 +42,8 @@ class SetupStateStore {
   // Counters reserve NVS space in blocks: the persisted value is a ceiling over every counter handed
   // out. A reset skips counters but never reuses one, and NVS writes drop by the block size.
   static constexpr std::uint64_t kCounterBlock = 32;
+
+  bool eraseAll();
 
   mutable Preferences prefs_;
   std::uint64_t counterNext_ = 0;     // last counter handed out

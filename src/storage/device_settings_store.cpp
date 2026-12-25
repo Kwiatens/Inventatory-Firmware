@@ -8,6 +8,7 @@
 #include "InventatoryScanBattery.h"
 #include "InventatoryScanUiPolicy.h"
 #include "config/hardware.h"
+#include "storage/nvs_retry.h"
 
 namespace inventatory_scan {
 
@@ -31,7 +32,7 @@ bool DeviceSettingsStore::begin() {
 // Writes value under key unless NVS is known to hold it, so repeated saves wear no flash.
 bool DeviceSettingsStore::saveCached(const char* key, uint8_t value, int16_t& last) {
   if (last >= 0 && value == last) return true;
-  if (prefs_.putUChar(key, value) != 1) return false;
+  if (!flashAnswers(NVS_DEFAULT_PART_NAME) || prefs_.putUChar(key, value) != 1) return false;
   last = value;
   return true;
 }
@@ -88,7 +89,7 @@ uint16_t DeviceSettingsStore::batteryCapacity() const {
 bool DeviceSettingsStore::saveBatteryCapacity(uint16_t mah) {
   const uint16_t value = batteryCapacityFromStored(mah);
   if (lastBatteryCapacity_ >= 0 && value == lastBatteryCapacity_) return true;
-  if (prefs_.putUShort("batt_mah", value) != sizeof(uint16_t)) return false;
+  if (!flashAnswers(NVS_DEFAULT_PART_NAME) || prefs_.putUShort("batt_mah", value) != sizeof(uint16_t)) return false;
   lastBatteryCapacity_ = static_cast<int16_t>(value);
   return true;
 }

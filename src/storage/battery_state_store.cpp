@@ -5,6 +5,8 @@
 
 #include "storage/battery_state_store.h"
 
+#include "storage/nvs_retry.h"
+
 namespace inventatory_scan {
 
 namespace {
@@ -65,6 +67,7 @@ bool BatteryStateStore::load(BatteryGaugeState& state) const {
 }
 
 bool BatteryStateStore::save(const BatteryGaugeState& state) {
+  if (!flashAnswers(NVS_DEFAULT_PART_NAME)) return false;
   if (!haveLast_ || state.chargePpm != last_.chargePpm) {
     if (prefs_.putUInt(kChargeShareKey, state.chargePpm) != sizeof(uint32_t)) return false;
     last_.chargePpm = state.chargePpm;

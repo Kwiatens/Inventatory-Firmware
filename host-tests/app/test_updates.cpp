@@ -125,6 +125,22 @@ APP_TEST(test_app_pairing_right_after_an_update_keeps_it) {
   TEST_ASSERT_EQUAL_INT(1, hostFirmwareSlots().running);
 }
 
+APP_TEST(test_app_a_pairing_that_cannot_be_erased_right_after_an_update_keeps_it) {
+  Bench bench;
+  bench.offerUpdate();
+  bench.powerOnAndConnect();
+  bench.openUpdate();
+  bench.press('A');
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.boots() == 2; }));
+  bench.run(5000);
+  bench.hold("#", 2500);
+  host_nvs::losePage("nvs", true);
+  bench.press('A');
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.boots() == 3; }, 10000));
+  TEST_ASSERT_TRUE(bench.everShowed(kPairingClearFailedCode));
+  TEST_ASSERT_EQUAL_INT(1, hostFirmwareSlots().running);
+}
+
 APP_TEST(test_app_an_update_that_restarts_early_goes_back) {
   Bench bench;
   bench.offerUpdate();

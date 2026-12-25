@@ -21,6 +21,15 @@ constexpr char kWifiDriverNamespace[] = "nvs.net80211";
 
 bool SetupStateStore::begin() { return prefs_.begin(kSetupNamespace, false); }
 
+bool SetupStateStore::open(ProvisionedSettings& settings) {
+  // After a failed read, only another opening of the partition finds the pairing again.
+  for (uint8_t attempt = 0; attempt < 2; ++attempt) {
+    prefs_.end();
+    if (openWholePartition(NVS_DEFAULT_PART_NAME) && begin() && load(settings)) return true;
+  }
+  return false;
+}
+
 bool SetupStateStore::complete() const {
   return prefs_.getUInt("magic", 0) == kMagic &&
          prefs_.getUShort("version", 0) == kVersion &&
@@ -49,19 +58,14 @@ bool SetupStateStore::savePending(const ProvisionedSettings& settings) {
     return false;
   }
 
-  counterBlockValid_ = false;
-  // Mark incomplete first: a power loss can only return to setup mode,
-  // never make a partial set look valid.
-  if (!prefs_.putBool("complete", false)) return false;
+  // An earlier failure can have left two copies of a value in flash. Only erasing removes both.
+  if (!eraseAll()) return false;
   // putString() returns strlen(value), so an empty password (open network) is accepted.
-  if (prefs_.putString("ssid", settings.wifiSsid) != settings.wifiSsid.length() ||
-      prefs_.putString("password", settings.wifiPassword) != settings.wifiPassword.length() ||
-      prefs_.putString("token", settings.deviceToken) != settings.deviceToken.length() ||
-      prefs_.putULong64("request_counter", 0) != sizeof(uint64_t) ||
-      !prefs_.putUInt("magic", kMagic) || !prefs_.putUShort("version", kVersion)) {
-    return false;
-  }
-  return true;
+  return prefs_.putString("ssid", settings.wifiSsid) == settings.wifiSsid.length() &&
+         prefs_.putString("password", settings.wifiPassword) == settings.wifiPassword.length() &&
+         prefs_.putString("token", settings.deviceToken) == settings.deviceToken.length() &&
+         prefs_.putULong64("request_counter", 0) == sizeof(uint64_t) &&
+         prefs_.putUInt("magic", kMagic) && prefs_.putUShort("version", kVersion);
 }
 
 bool SetupStateStore::commit() {
@@ -94,9 +98,16 @@ bool SetupStateStore::reserveTransportCounter(uint64_t& counter) {
   return true;
 }
 
-bool SetupStateStore::clear() {
+bool SetupStateStore::eraseAll() {
   counterBlockValid_ = false;
-  const bool cleared = prefs_.clear();
+  // Mark it incomplete first: when the power goes or a write fails, what is left must not look like a pairing. A value on
+  // a page that NVS gave up cannot be erased, and is back at the next start.
+  return flashAnswers(NVS_DEFAULT_PART_NAME) && prefs_.putBool("complete", false) &&
+         flashAnswers(NVS_DEFAULT_PART_NAME) && prefs_.clear();
+}
+
+bool SetupStateStore::clear() {
+  const bool cleared = eraseAll();
   // Best effort: the record above decides whether pairing was cleared.
   clearWifiDriverCopy();
   return cleared;
@@ -104,7 +115,7 @@ bool SetupStateStore::clear() {
 
 bool SetupStateStore::clearWifiDriverCopy() {
   Preferences driver;
-  if (!driver.begin(kWifiDriverNamespace, false)) return false;
+  if (!flashAnswers(NVS_DEFAULT_PART_NAME) || !driver.begin(kWifiDriverNamespace, false)) return false;
   const bool cleared = driver.clear();
   driver.end();
   return cleared;

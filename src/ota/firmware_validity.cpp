@@ -45,7 +45,7 @@ uint32_t storedMinimumCounter() {
 
 // Best effort: a failed write leaves the minimum at the running image's counter, which still applies.
 void raiseMinimumCounter() {
-  if (storedMinimumCounter() >= kFirmwareSecurityCounter) return;
+  if (!flashAnswers(NVS_DEFAULT_PART_NAME) || storedMinimumCounter() >= kFirmwareSecurityCounter) return;
   Preferences prefs;
   if (!prefs.begin(kOtaNamespace, false)) return;
   if (prefs.putUInt(kMinimumCounterKey, kFirmwareSecurityCounter) != sizeof(uint32_t)) {

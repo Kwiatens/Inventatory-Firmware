@@ -122,8 +122,8 @@ void InventatoryScanApp::enterPowerOff() {
   // Chip sleep does not cut scanner power, so the module sleeps first.
   scanner_.deepSleep();
   deviceLog.println("Powered off. Press * to wake.");
-  saveBatteryState();
-  markPowerOffTime();
+  // The time tells the next start that the saved charge is the one of now.
+  if (saveBatteryState()) markPowerOffTime();
   // Waking from deep sleep is a reset: an update still pending would be rolled back.
   if (loopStarted_) confirmRunningFirmware("powered off after a healthy start");
   holdPinsForDeepSleep();
@@ -176,12 +176,13 @@ uint32_t InventatoryScanApp::batteryLoadMilliamps() const {
   return milliamps;
 }
 
-// Writes the gauge state to NVS for the next boot. Nothing is written before the first reading.
-void InventatoryScanApp::saveBatteryState() {
-  if (!batteryTracker_.started()) return;
-  batteryStore_.save(batteryTracker_.state());
+// Writes the gauge state to NVS for the next boot. Before the first reading there is nothing new to write.
+bool InventatoryScanApp::saveBatteryState() {
+  if (!batteryTracker_.started()) return true;
+  const bool saved = batteryStore_.save(batteryTracker_.state());
   batterySavedPercent_ = batteryTracker_.percent();
   lastBatterySaveAt_ = millis();
+  return saved;
 }
 
 // Saves on a percent move, on charge completion, and every kBatterySaveIntervalMs on battery.

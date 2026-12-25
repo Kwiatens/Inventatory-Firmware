@@ -58,6 +58,26 @@ APP_TEST(test_app_one_failed_read_changes_nothing) {
   }
 }
 
+// The real NVS gives up the whole page then. What was read by that time must be right, and the next start finds all.
+APP_TEST(test_app_a_page_lost_at_the_start_is_back_after_a_restart) {
+  for (long long read = 0;; ++read) {
+    Bench bench;
+    queueUnderAnotherId(bench);
+    host_nvs::faults().losePageAtRead = read;
+    bench.powerOnAndConnect();
+    const auto readsWhileStarting = host_nvs::reads();
+    const std::string which = "failed read " + std::to_string(read);
+    TEST_ASSERT_FALSE_MESSAGE(bench.everShowed("Pair this scanner"), which.c_str());
+    TEST_ASSERT_FALSE_MESSAGE(bench.shows(kQueueUnreadableCode), which.c_str());
+    bench.run(20000);
+    bench.cutPower();
+    bench.powerOnAndConnect();
+    bench.run(20000);
+    expectBothScansBookedOnce(bench, read);
+    if (read > readsWhileStarting) return;
+  }
+}
+
 // The same while the repair itself reads the queue, which really has a damaged record.
 APP_TEST(test_app_one_failed_read_during_a_repair_loses_no_readable_scan) {
   for (long long read = 0;; ++read) {

@@ -118,7 +118,7 @@ class InventatoryScanApp {
   void onUnplugged();
   void serviceDockPowerOff(unsigned long now);
   void saveBatteryStateIfDue(unsigned long now);
-  void saveBatteryState();
+  bool saveBatteryState();
   uint32_t batteryLoadMilliamps() const;
   // Marks the power-off time in RTC memory; the next boot reads how long the device was off, once.
   static void markPowerOffTime();

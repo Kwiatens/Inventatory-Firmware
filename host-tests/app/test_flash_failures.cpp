@@ -102,13 +102,27 @@ void expectBothScansBookedOnce(Bench& bench) {
 constexpr char kNewToken[] = "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100";
 
 // Pairs when the scanner asks for it. It must either ask or reach the PC.
-void pairIfAsked(Bench& bench) {
-  bench.powerOn();
+void waitForThePcOrPair(Bench& bench) {
   const int before = bench.pc.requests();
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("Pair this scanner") || bench.pc.requests() > before; }));
   if (bench.shows("Pair this scanner")) TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.requests() > before; }));
   bench.run(20000);
+}
+
+void pairIfAsked(Bench& bench) {
+  bench.powerOn();
+  waitForThePcOrPair(bench);
+}
+
+// A version that was just installed starts for the first time. It may stay or go back: the scans and the pairing are
+// there both times.
+void startNewVersion(Bench& bench) {
+  queueTwoScansOffline(bench);
+  bench.cutPower();
+  auto& slots = hostFirmwareSlots();
+  slots.slots[1].state = HostFirmwareSlots::State::Valid;
+  slots.slots[slots.running].state = HostFirmwareSlots::State::New;
 }
 
 }  // namespace
@@ -239,6 +253,51 @@ APP_TEST(test_app_failing_flash_while_the_old_pairing_is_erased_keeps_the_scans)
   });
 }
 
+// While flash does not answer, every write to "nvs" could take its last free page, and the next start would find nothing in
+// it. An update is confirmed, all settings change, the battery drains, and the owner wants another pairing.
+APP_TEST(test_app_writes_nothing_while_flash_does_not_answer) {
+  Bench bench;
+  startNewVersion(bench);
+  bench.powerOn();
+  bench.run(5000);
+  host_nvs::losePage("nvs", true);
+  bench.run(60000);
+  TEST_ASSERT_TRUE(hostFirmwareSlots().slots[hostFirmwareSlots().running].state == HostFirmwareSlots::State::Valid);
+  for (const char key : std::string("C211AC2ACC21C21")) bench.press(key);
+  for (int millivolts = 4100; millivolts > 3800; millivolts -= 75) {
+    bench.batteryMillivolts(millivolts);
+    bench.run(10UL * 60000UL);
+  }
+  TEST_ASSERT_TRUE(bench.runUntil([&] { bench.press('C'); return bench.shows("Ready to scan"); }, 5000));
+  bench.hold("#", 2500);
+  TEST_ASSERT_TRUE_MESSAGE(bench.shows("Pair with new PC?"), bench.screen().c_str());
+  bench.press('A');
+  bench.run(5000);
+  TEST_ASSERT_TRUE(bench.everShowed(kPairingClearFailedCode));
+  TEST_ASSERT_EQUAL_INT(0, host_nvs::writesWhileLost("nvs"));
+}
+
+// Nobody switches the scanner off after it. It says that the pairing could not be erased, and helps itself.
+APP_TEST(test_app_an_erase_that_fails_once_does_not_leave_the_scanner_offline) {
+  for (long long good = 0;; ++good) {
+    Bench bench;
+    queueTwoScansOffline(bench);
+    bench.hold("#", 2500);
+    TEST_ASSERT_TRUE(bench.shows("Pair with new PC?"));
+    bench.forgetScreens();
+    host_nvs::faults().losePageAtWrite = good;
+    bench.press('A');
+    bench.run(5000);
+    const bool failed = bench.everShowed(kPairingClearFailedCode);
+    bench.pcRunning(true);
+    waitForThePcOrPair(bench);
+    expectBothScansBookedOnce(bench);
+    if (failed) continue;
+    TEST_ASSERT_GREATER_THAN(0, good);
+    return;
+  }
+}
+
 // A setting is the old or the new one after the next start, and the scanner works.
 APP_TEST(test_app_failing_flash_while_settings_change_leaves_a_working_scanner) {
   failEveryAccess([](FailingFlash& flash) {
@@ -282,14 +341,30 @@ APP_TEST(test_app_failing_flash_never_makes_a_good_battery_look_empty) {
   });
 }
 
-// A version that was just installed starts for the first time. It may stay or go back: the scans and the pairing are
-// there both times.
-void startNewVersion(Bench& bench) {
-  queueTwoScansOffline(bench);
-  bench.cutPower();
-  auto& slots = hostFirmwareSlots();
-  slots.slots[1].state = HostFirmwareSlots::State::Valid;
-  slots.slots[slots.running].state = HostFirmwareSlots::State::New;
+// The scanner comes to the charger almost empty, and from then on nothing is saved. A few minutes after power off the next
+// start must not take the charge of that morning for the one of now.
+APP_TEST(test_app_a_full_battery_starts_although_its_charge_was_not_saved) {
+  for (const bool flashFails : {false, true}) {
+    Bench bench;
+    bench.batteryMillivolts(3400);
+    bench.charger(true, true);
+    bench.powerOnAndConnect();
+    bench.run(60000);
+    if (flashFails) host_nvs::losePage("nvs", false);
+    bench.batteryMillivolts(4200);
+    bench.run(30UL * 60000UL);
+    bench.charger(false, false);
+    bench.batteryMillivolts(4150);
+    bench.run(60000);
+    bench.hold("*", 5000);
+    bench.run(5UL * 60000UL);
+    TEST_ASSERT_FALSE(bench.isOn());
+    bench.forgetScreens();
+    bench.hold("*", 100);
+    bench.run(8000);
+    TEST_ASSERT_FALSE_MESSAGE(bench.everShowed("Charge to power on"), flashFails ? "flash failed" : "flash is good");
+    TEST_ASSERT_TRUE(bench.isOn());
+  }
 }
 
 APP_TEST(test_app_failing_flash_at_the_first_start_of_an_update_keeps_the_scans_and_the_pairing) {

@@ -91,12 +91,17 @@ bool openPartition(const std::string& partition);
 // Forgets what the driver knows about a partition, so that the next access opens it anew. The faults go on.
 void closePartition(const std::string& partition);
 void closePartitions();
+// How often the firmware itself closed the partition. A store that was open then is of no use any more.
+long long closings(const std::string& partition);
 // Looks at flash as the next start would find it, then puts everything back as it was.
 void asAfterRestart(const std::function<void()>& look);
 // The same loss as Faults::losePageAtRead and losePageAtWrite, at once and in this partition.
 void losePage(const std::string& partition, bool atWrite);
 // True after an access to this partition failed, until it is opened anew.
 bool lostPage(const std::string& partition);
+// How often a store tried to write to a partition in that time, since the last reset().
+long long writesWhileLost(const std::string& partition);
+void countWriteWhileLost(const std::string& name);
 
 // "inv_outbox" lies in the partition "nvs", "outbox/inv_outbox" in "outbox".
 inline std::string partitionOf(const std::string& name) {
@@ -131,7 +136,10 @@ class Preferences {
     if (partition != nullptr && !host_nvs::openPartition(partition)) return false;
     const auto stored = partition == nullptr ? std::string(name) : std::string(partition) + "/" + name;
     if (readOnly && host_nvs::storage().count(stored) == 0) return false;
+    // The real one writes the name of a new store.
+    if (host_nvs::storage().count(stored) == 0) host_nvs::countWriteWhileLost(stored);
     name_ = stored;
+    closings_ = host_nvs::closings(host_nvs::partitionOf(stored));
     readOnly_ = readOnly;
     open_ = true;
     return true;
@@ -257,10 +265,11 @@ class Preferences {
     return key != nullptr && key[0] != '\0' && std::strlen(key) <= host_nvs::kMaxNameLength;
   }
 
-  bool writable() const { return open_ && !readOnly_; }
+  bool usable() const { return open_ && closings_ == host_nvs::closings(host_nvs::partitionOf(name_)); }
+  bool writable() const { return usable() && !readOnly_; }
 
   const host_nvs::Blob* read(const char* key) const {
-    return open_ && validKey(key) && host_nvs::allowRead(name_) ? find(key) : nullptr;
+    return usable() && validKey(key) && host_nvs::allowRead(name_) ? find(key) : nullptr;
   }
 
   const host_nvs::Blob* find(const char* key) const {
@@ -271,6 +280,7 @@ class Preferences {
   }
 
   std::string name_;
+  long long closings_ = 0;
   bool open_ = false;
   bool readOnly_ = false;
 };

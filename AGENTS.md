@@ -297,7 +297,10 @@ Offline durability is managed by `OutboxStore` in its own ESP32 Non-Volatile Sto
 - **Failed lookups**: after one failed flash access NVS (ESP-IDF 4.4) gives up the page. Its keys look missing, however
   often they are asked for, until the partition is opened again. Before a missing key in `outbox` counts as missing,
   `OutboxStore::lookUp()` asks `nvs_get_stats()`, which fails while a page is given up. `OutboxStore::reload()` opens
-  the partition again. `nvs` is shared with the Wi-Fi driver, so only a restart opens that one again.
+  the partition again. `nvs` is shared with the Wi-Fi driver, so only a restart opens that one again. After a failed
+  write there, a new pairing shows `SAVE FAILED`, an erased one shows `PAI-04`, and the scanner restarts. Before that
+  nothing of ours writes to `nvs`, and opening a new namespace writes too: it could take the last free page, and the
+  Arduino core erases a partition without one.
 - **Hidden pages**: one failed read while NVS opens a partition can hide its newest page, and `nvs_get_stats()` still
   reports no error. So `openWholePartition()` opens it until it finds the same number of entries twice.
 - **Old values that come back**: a value written while a page is given up leaves its old copy on that page, and the

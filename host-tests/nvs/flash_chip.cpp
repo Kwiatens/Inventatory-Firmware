@@ -144,8 +144,11 @@ void replace(int queuePages) {
 
 void restart() {
   openPartitions.clear();
-  // The Arduino core opens this one before setup().
-  nvs_flash_init_partition(kDefault);
+  // The Arduino core opens this one before setup(), and erases it when it has no free page (esp32-hal-misc.c).
+  if (nvs_flash_init_partition(kDefault) == ESP_ERR_NVS_NO_FREE_PAGES) {
+    ChipPartition(kDefault).erase_range(0, cells.at(kDefault).size());
+    nvs_flash_init_partition(kDefault);
+  }
 }
 
 void workAgain() { armed = false; }
