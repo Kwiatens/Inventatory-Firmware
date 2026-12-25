@@ -25,6 +25,12 @@ struct HostFirmwareSlots {
   std::size_t expectedBytes = 0;
   bool failBegin = false;
   bool failEnd = false;
+  // The next reads of a slot's record fail.
+  int failRecordReads = 0;
+  // A record is changed by erasing it and writing it again. One letter for each of the next changes: with 'e' the
+  // erase fails and the record stays as it is, with 'w' the write fails and it is gone, '.' is a good one.
+  std::string recordChanges;
+  int recordErases = 0;
 
   // Scanner fresh from the factory: slot 0 runs and is valid.
   HostFirmwareSlots() { slots[0].state = State::Valid; }

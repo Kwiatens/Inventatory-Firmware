@@ -5,6 +5,7 @@
 
 #include "config/version.h"
 #include "log/device_log.h"
+#include "storage/nvs_retry.h"
 
 #include <Arduino.h>
 #include <Preferences.h>
@@ -30,6 +31,9 @@ constexpr char kOtaNamespace[] = "inv_ota";
 static_assert(sizeof(kOtaNamespace) <= 16, "NVS namespace exceeds ESP32's 15-character limit");
 constexpr char kMinimumCounterKey[] = "min_counter";
 bool confirmed = false;
+#ifdef CONFIG_APP_ROLLBACK_ENABLE
+bool wasPending = false;
+#endif
 
 uint32_t storedMinimumCounter() {
   Preferences prefs;
@@ -50,6 +54,25 @@ void raiseMinimumCounter() {
   prefs.end();
 }
 
+#ifdef CONFIG_APP_ROLLBACK_ENABLE
+bool readState(const esp_partition_t* running, esp_ota_img_states_t& state) {
+  return running != nullptr && readSucceeds([&] { return esp_ota_get_state_partition(running, &state) == ESP_OK; });
+}
+
+bool tryToConfirm() {
+  esp_ota_img_states_t state;
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  const bool found = readState(running, state);
+  if (found && state == ESP_OTA_IMG_PENDING_VERIFY) wasPending = true;
+  // An image flashed over USB has no record, and an older one is confirmed already.
+  if (!wasPending || (found && state == ESP_OTA_IMG_VALID)) return true;
+  // esp_ota_mark_app_valid_cancel_rollback() erases the record before it writes the new one. When that write fails
+  // the record is gone, and the next start would run the other version. So it is made again.
+  if (!found && esp_ota_set_boot_partition(running) != ESP_OK) return false;
+  return esp_ota_mark_app_valid_cancel_rollback() == ESP_OK;
+}
+#endif
+
 }  // namespace
 
 uint32_t minimumFirmwareSecurityCounter() {
@@ -60,21 +83,12 @@ uint32_t minimumFirmwareSecurityCounter() {
 void confirmRunningFirmware(const char* reason) {
 #ifdef CONFIG_APP_ROLLBACK_ENABLE
   if (confirmed) return;
-  esp_ota_img_states_t state;
-  const esp_partition_t* running = esp_ota_get_running_partition();
-  // Only a pending image needs confirming; an image flashed over USB has no OTA state to change. The state
-  // is read once, since the loop calls this on every pass after 30 s.
-  if (running == nullptr || esp_ota_get_state_partition(running, &state) != ESP_OK ||
-      state != ESP_OTA_IMG_PENDING_VERIFY) {
-    confirmed = true;
-    return;
-  }
-  if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
-    confirmed = true;
-    deviceLog.print("Firmware confirmed: ");
-    deviceLog.println(reason);
-    raiseMinimumCounter();
-  }
+  // More than once, because after a power off or a new pairing there is no later.
+  for (int attempt = 0; attempt < 3 && !confirmed; ++attempt) confirmed = tryToConfirm();
+  if (!confirmed || !wasPending) return;
+  deviceLog.print("Firmware confirmed: ");
+  deviceLog.println(reason);
+  raiseMinimumCounter();
 #else
   (void)reason;
   confirmed = true;
@@ -87,10 +101,7 @@ void rejectRunningFirmware(const char* reason) {
 #ifdef CONFIG_APP_ROLLBACK_ENABLE
   esp_ota_img_states_t state;
   const esp_partition_t* running = esp_ota_get_running_partition();
-  if (running == nullptr || esp_ota_get_state_partition(running, &state) != ESP_OK ||
-      state != ESP_OTA_IMG_PENDING_VERIFY) {
-    return;
-  }
+  if (!readState(running, state) || state != ESP_OTA_IMG_PENDING_VERIFY) return;
   deviceLog.print("Firmware rejected, going back to the previous one: ");
   deviceLog.println(reason);
   esp_ota_mark_app_invalid_rollback_and_reboot();
