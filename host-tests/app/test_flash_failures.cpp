@@ -256,6 +256,31 @@ APP_TEST(test_app_failing_flash_while_settings_change_leaves_a_working_scanner) 
   });
 }
 
+bool showedGoodBattery(const Bench& bench) {
+  return bench.everShowed("\n86%\n") || bench.everShowed("\n87%\n") || bench.everShowed("\n88%\n");
+}
+
+// The cell stays at 87 %. What was saved at power off, or could not be, must not turn that into an empty one.
+APP_TEST(test_app_failing_flash_never_makes_a_good_battery_look_empty) {
+  failEveryAccess([](FailingFlash& flash) {
+    Bench bench;
+    bench.powerOnAndConnect();
+    flash.start();
+    bench.hold("*", 5000);
+    bench.run(5000);
+    bench.forgetScreens();
+    bench.hold("*", 5000);
+    bench.run(8000);
+    // Without the pairing it may ask for a new one, on a screen that has no battery.
+    TEST_ASSERT_TRUE_MESSAGE(bench.isOn(), bench.screen().c_str());
+    TEST_ASSERT_TRUE_MESSAGE(showedGoodBattery(bench) || bench.shows("Pair this scanner"), bench.screen().c_str());
+    flash.stop(bench);
+    bench.forgetScreens();
+    bench.powerOnAndConnect();
+    TEST_ASSERT_TRUE_MESSAGE(showedGoodBattery(bench), bench.screen().c_str());
+  });
+}
+
 // One page lost while the scanner runs must not stop the queue until the next start.
 APP_TEST(test_app_the_queue_goes_on_after_flash_failed_once) {
   Bench bench;

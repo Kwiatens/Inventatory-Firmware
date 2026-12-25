@@ -25,11 +25,12 @@ bool BatteryStateStore::begin() { return prefs_.begin(kBatteryNamespace, false);
 bool BatteryStateStore::load(BatteryGaugeState& state) const {
   BatteryGaugeState stored;
   if (prefs_.isKey(kChargeShareKey)) {
-    stored.chargePpm = prefs_.getUInt(kChargeShareKey, 0);
+    // A failed read is out of range too. As zero it would be an empty battery, and the scanner would not start.
+    stored.chargePpm = prefs_.getUInt(kChargeShareKey, UINT32_MAX);
     stored.loadScalePpm = prefs_.getUInt(kLoadScaleKey, 0);
     legacy_ = false;
   } else if (prefs_.isKey(kLegacyRemainingKey)) {
-    const uint32_t remainingUah = prefs_.getUInt(kLegacyRemainingKey, 0);
+    const uint32_t remainingUah = prefs_.getUInt(kLegacyRemainingKey, UINT32_MAX);
     if (remainingUah > kBatteryReferenceCapacityUah) return false;
     stored.chargePpm = static_cast<uint32_t>(
         scaleToCapacity(remainingUah, kBatteryReferenceCapacityUah, kBatteryChargePpmFull));
