@@ -7,6 +7,7 @@ them. It needs no hardware, and CI runs it on every change to the firmware.
 make -C host-tests test                              # build and run
 make -C host-tests SANITIZE=address,undefined test   # the same, with sanitizers
 make -C host-tests CXX=clang++ CC=clang BUILD=build/race SANITIZE=thread race-test   # both cores at once
+make -C host-tests OLD=/path/to/old update-test       # an update from an older version, and back
 make -C host-tests clean
 ```
 
@@ -69,6 +70,19 @@ may come back.
 
 A change to how the queue or the pairing is stored needs a story here. The simple stand-in
 in `shim/Preferences.h` is too kind for that.
+
+## An update and back
+
+`update-test` builds two versions of the firmware, this one and a checkout of an older one,
+and installs one over the other on the same fake flash, with scans waiting. Run it before a
+release, against the version that is out there:
+
+```sh
+git worktree add ../old <commit of the older version>
+make -C host-tests OLD=$(realpath ../old) update-test
+```
+
+CI does not run it. The older version must know the signed update (0.1.0 or later).
 
 ## Stand-ins (`shim/`)
 

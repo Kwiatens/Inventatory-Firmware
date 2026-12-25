@@ -49,6 +49,7 @@ void HostFirmwareSlots::boot() {
 bool UpdateClass::begin(std::size_t size, int) {
   if (current.failBegin || size == 0 || size > HostFirmwareSlots::kSlotBytes) return false;
   current.slots[current.other()] = {};
+  current.slots[current.other()].library = current.offeredLibrary;
   current.expectedBytes = size;
   current.writing = true;
   return true;

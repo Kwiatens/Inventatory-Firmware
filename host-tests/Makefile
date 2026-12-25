@@ -6,11 +6,13 @@
 #   make -C host-tests test                             build and run
 #   make -C host-tests SANITIZE=address,undefined test  same, with sanitizers
 #   make -C host-tests SANITIZE=thread race-test        the app tests with both cores running at once
+#   make -C host-tests OLD=<checkout> update-test       an update from that version, and back to it
 #
 # Programs:
 #   host_tests    the shared suite the device also runs (../test) and host-only unit tests (tests/).
 #   nvs_tests     the queue and the pairing on the real NVS library, on a chip whose flash fails (nvs/).
 #   app_tests     the whole firmware, src/main.cpp included, on fake hardware (app/).
+#   update_tests  the same bench with two builds of the firmware (update/)
 # The Arduino, ESP-IDF and mbedtls APIs come from shim/. The crypto shims need the OpenSSL
 # development headers (libssl-dev).
 
@@ -64,14 +66,20 @@ NVS_OBJS  := $(patsubst %.cpp,$(BUILD)/nvs/%.o,$(wildcard nvs/*.cpp) $(wildcard 
              $(BUILD)/nvs/src/storage/outbox_store.o $(BUILD)/nvs/src/setup/setup_state_store.o \
              $(BUILD)/vendor/unity/unity.o $(SHIM_OBJS)
 
-OBJS := $(sort $(UNIT_OBJS) $(FIRMWARE_OBJS) $(APP_OBJS) $(NVS_OBJS))
+OLD          ?=
+OLD_FIRMWARE := $(BUILD)/libfirmware-old.so
+OLD_OBJS     := $(if $(OLD),$(patsubst $(OLD)/%.cpp,$(BUILD)/old/%.o,$(shell find $(OLD)/src -name '*.cpp')))
+UPDATE_OBJS  := $(filter-out $(BUILD)/app-tests/app/test_%,$(APP_OBJS)) \
+                $(patsubst %.cpp,$(BUILD)/app-tests/%.o,$(wildcard update/*.cpp))
+
+OBJS := $(sort $(UNIT_OBJS) $(FIRMWARE_OBJS) $(APP_OBJS) $(OLD_OBJS) $(UPDATE_OBJS) $(NVS_OBJS))
 
 # Objects depend on the compiler and sanitizer setting. Changing either one
 # writes a new stamp and removes the others, so every object is rebuilt.
 CONFIG_KEY   := $(shell printf '%s|%s' '$(CXX)' '$(SANITIZE)' | tr -c 'A-Za-z0-9' '_')
 CONFIG_STAMP := $(BUILD)/config.$(CONFIG_KEY)
 
-.PHONY: test race-test build clean coverage
+.PHONY: test race-test update-test build clean coverage
 
 build: $(BUILD)/host_tests $(BUILD)/app_tests $(BUILD)/nvs_tests
 
@@ -84,11 +92,22 @@ test: build
 race-test: $(BUILD)/app_tests
 	./$(BUILD)/app_tests --parallel
 
+update-test: $(BUILD)/update_tests
+	./$(BUILD)/update_tests
+	./$(BUILD)/update_tests --core0-first
+
 $(BUILD)/host_tests: $(UNIT_OBJS)
 	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 $(BUILD)/app_tests: $(APP_OBJS) $(FIRMWARE)
 	$(CXX) $(LDFLAGS) -rdynamic -o $@ $(APP_OBJS) $(LDLIBS)
+
+$(BUILD)/update_tests: $(UPDATE_OBJS) $(FIRMWARE) $(OLD_FIRMWARE)
+	$(CXX) $(LDFLAGS) -rdynamic -o $@ $(UPDATE_OBJS) $(LDLIBS)
+
+$(OLD_FIRMWARE): $(OLD_OBJS) $(BUILD)/firmware/rtc_memory.o
+	@test -n "$(OLD)" || { echo "OLD=<checkout of the older version> is missing"; exit 1; }
+	$(CXX) $(LDFLAGS) -shared -Wl,-Bsymbolic -o $@ $^ -lcrypto
 
 $(BUILD)/nvs_tests: $(NVS_OBJS)
 	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS)
@@ -124,6 +143,11 @@ $(BUILD)/firmware/rtc_memory.o: app/rtc_memory.cpp
 $(BUILD)/firmware/%.o: ../%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(FIRMWARE_FLAGS) -c $< -o $@
+
+# The older version with its own headers and today's stand-ins.
+$(BUILD)/old/%.o: $(OLD)/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(subst -I../,-I$(OLD)/,$(CXXFLAGS)) $(FIRMWARE_FLAGS) -c $< -o $@
 
 $(BUILD)/app-tests/unity.o: vendor/unity/unity.c
 	@mkdir -p $(dir $@)

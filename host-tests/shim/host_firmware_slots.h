@@ -14,12 +14,16 @@ struct HostFirmwareSlots {
   struct Slot {
     std::string image;
     State state = State::Empty;
+    // The build of the firmware that starts from this slot. Only the update tests have a second one.
+    std::string library = "libfirmware.so";
   };
   static constexpr std::size_t kSlotBytes = 0x300000;
 
   Slot slots[2];
   int running = 0;
   int next = 0;
+  // The build that the next update brings.
+  std::string offeredLibrary = "libfirmware.so";
   // An update being written, and how much of it is there.
   bool writing = false;
   std::size_t expectedBytes = 0;

@@ -297,7 +297,7 @@ APP_TEST(test_app_a_low_battery_refuses_an_update) {
   TEST_ASSERT_TRUE(bench.everShowed("Charge to update"));
 }
 
-// Versions up to 0.2.9 keep the queue in another place. Until the new version is confirmed it may still go back,
+// Versions before 0.2.5 keep the queue in another place. Until the new version is confirmed it may still go back,
 // and the old one must find its scans.
 APP_TEST(test_app_the_old_queue_stays_until_the_update_is_confirmed) {
   Bench bench;
