@@ -4,7 +4,6 @@
 // The pairing and the request number on the real NVS library, on a chip whose flash fails.
 #include "Preferences.h"
 #include "flash_chip.h"
-#include "nvs.h"
 #include "setup/setup_state_store.h"
 #include "storage/battery_state_store.h"
 #include "storage/device_settings_store.h"
@@ -79,6 +78,13 @@ std::unique_ptr<SetupStateStore> pairedScannerWithTheNameBehind() {
     others.putUInt(std::to_string((random >> 16) % 220).c_str(), change);
   }
   return store;
+}
+
+// It takes half a page of "nvs".
+void keepRadioCalibration() {
+  const std::vector<std::uint8_t> calibration(1904, 0x5A);
+  Preferences radio;
+  TEST_ASSERT_TRUE(radio.begin("phy") && radio.putBytes("cal_data", calibration.data(), calibration.size()) > 0);
 }
 
 // None, up to the end of the first page, and more than all pages.
@@ -175,10 +181,7 @@ void test_a_pairing_made_after_a_failed_one_stays() {
 void test_other_values_never_cost_the_pairing() {
   const auto broken = flash_chip::firstBrokenPromise({flash_chip::Fault::OneWrite}, [](const flash_chip::Failure& failure) {
     auto store = pairedScanner(0);
-    // The radio keeps its calibration there.
-    const std::vector<std::uint8_t> calibration(1904, 0x5A);
-    Preferences radio;
-    TEST_ASSERT_TRUE(radio.begin("phy") && radio.putBytes("cal_data", calibration.data(), calibration.size()) > 0);
+    keepRadioCalibration();
     BatteryStateStore battery;
     TEST_ASSERT_TRUE(battery.begin());
     saveBatteryState(battery, 300);
@@ -232,42 +235,112 @@ void test_an_erased_pairing_does_not_come_back() {
   expectErasedPairingStaysAway(pairedScannerWithTheNameBehind);
 }
 
-// A page has 126 entries, and a copy that a failure leaves behind survives only on another page than the new one.
-void fillPageExceptFor(int entries) {
-  Preferences other;
-  other.begin("other");
-  nvs_stats_t stats;
-  nvs_get_stats(nullptr, &stats);
-  const auto written = static_cast<int>(stats.used_entries);
-  for (int entry = written + 2; entry < 126 - entries; ++entry) other.putUInt("value", static_cast<uint32_t>(entry));
+// The PC refuses a request number that it has seen, and a scanner that gets none is offline.
+void test_request_numbers_go_up_after_every_start() {
+  for (const int batteryStates : kBatteryStates) {
+    const auto broken =
+        flash_chip::firstBrokenPromise(flash_chip::kEveryFault, [&](const flash_chip::Failure& failure) -> std::string {
+          std::uint64_t highest = 0;
+          std::string wrong;
+          const auto use = [&](int numbers) {
+            SetupStateStore store;
+            ProvisionedSettings found;
+            BatteryStateStore battery;
+            if (!store.open(found) || !battery.begin()) return;
+            for (int turn = 0; turn < numbers; ++turn) {
+              std::uint64_t number = 0;
+              if (!store.reserveTransportCounter(number)) {
+                wrong = "no number";
+              } else if (number <= highest) {
+                wrong = "number " + std::to_string(number) + " after " + std::to_string(highest);
+              }
+              highest = std::max(highest, number);
+              if (turn % 32 == 0) saveBatteryState(battery, 1);
+            }
+          };
+          pairedScanner(0).reset();
+          use(1);
+          BatteryStateStore battery;
+          battery.begin();
+          saveBatteryState(battery, batteryStates);
+          failure.during([&] {
+            flash_chip::restart();
+            use(32 * 5);
+          });
+          for (int start = 0; start < 5; ++start) {
+            switchOffAndOn();
+            const auto before = highest;
+            use(1);
+            if (highest == before) return "no number after a restart";
+          }
+          return wrong;
+        });
+    TEST_ASSERT_EQUAL_STRING("", broken.c_str());
+  }
 }
 
-// The PC refuses a request number that it has seen. Flash gets one entry for every 32 numbers.
-void test_request_numbers_never_come_back() {
-  const auto broken =
-      flash_chip::firstBrokenPromise(flash_chip::kEveryFault, [](const flash_chip::Failure& failure) -> std::string {
-        flash_chip::replace();
+// A failed write can leave the old number behind. A full day of battery states moves the new one to a later page, and
+// then a start finds the old one first. Our own stores are quiet while flash does not answer. The Wi-Fi driver is not.
+void test_request_numbers_go_up_when_an_old_one_was_left_behind() {
+  constexpr int kStatesInADay = 130;
+  // From here a second try is needed until the old number is gone.
+  constexpr int kStatesBefore = 60;
+  const auto broken = flash_chip::firstBrokenPromise(
+      {flash_chip::Fault::OneRead, flash_chip::Fault::OneWrite},
+      [](const flash_chip::Failure& failure) -> std::string {
         std::uint64_t highest = 0;
-        const auto take = [&highest](SetupStateStore& store, int times) {
-          std::uint64_t number = 0;
-          while (times-- > 0) {
-            if (store.reserveTransportCounter(number)) highest = std::max(highest, number);
-          }
-        };
-        {
+        std::string wrong;
+        const auto day = [&] {
           SetupStateStore store;
-          if (!store.begin() || !store.save(pairing('1'))) return "the pairing failed";
-          take(store, 40);
-          fillPageExceptFor(4);
-          failure.during([&] { take(store, 32 * 8); });
+          ProvisionedSettings found;
+          BatteryStateStore battery;
+          std::uint64_t number = 0;
+          if (!store.open(found) || !battery.begin() || !store.reserveTransportCounter(number)) return;
+          if (number <= highest) wrong = "number " + std::to_string(number) + " after " + std::to_string(highest);
+          highest = std::max(highest, number);
+          Preferences driver;
+          driver.begin("nvs.net80211");
+          driver.putUInt("channel", static_cast<std::uint32_t>(highest));
+          saveBatteryState(battery, kStatesInADay);
+        };
+        pairedScanner(kStatesBefore).reset();
+        day();
+        failure.during([&] {
+          flash_chip::restart();
+          day();
+        });
+        for (int start = 0; start < 8; ++start) {
+          switchOffAndOn();
+          day();
         }
-        switchOffAndOn();
-        SetupStateStore store;
-        std::uint64_t next = 0;
-        if (!store.begin() || !store.reserveTransportCounter(next)) return "no number after a restart";
-        return next > highest ? "" : "number " + std::to_string(next) + " after " + std::to_string(highest);
+        return wrong;
       });
   TEST_ASSERT_EQUAL_STRING("", broken.c_str());
+}
+
+// The number is saved at every start. When that fails with only one free page left, another try would take it. The
+// battery states move the number through a whole page of 126 values.
+void test_saving_the_request_number_never_costs_the_pairing() {
+  for (int batteryStates = 380; batteryStates < 380 + 126; ++batteryStates) {
+    const auto broken =
+        flash_chip::firstBrokenPromise({flash_chip::Fault::OneWrite}, [&](const flash_chip::Failure& failure) {
+          auto store = pairedScanner(0);
+          keepRadioCalibration();
+          BatteryStateStore battery;
+          battery.begin();
+          saveBatteryState(battery, batteryStates);
+          ProvisionedSettings found;
+          failure.during([&] {
+            flash_chip::restart();
+            store = std::make_unique<SetupStateStore>();
+            store->open(found);
+          });
+          switchOffAndOn();
+          SetupStateStore next;
+          return std::string(next.open(found) ? "" : "the pairing is gone");
+        });
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("", broken.c_str(), std::to_string(batteryStates).c_str());
+  }
 }
 
 }  // namespace
@@ -279,5 +352,7 @@ void runPairingOnNvsTests() {
   RUN_TEST(test_a_pairing_made_after_a_failed_one_stays);
   RUN_TEST(test_other_values_never_cost_the_pairing);
   RUN_TEST(test_an_erased_pairing_does_not_come_back);
-  RUN_TEST(test_request_numbers_never_come_back);
+  RUN_TEST(test_request_numbers_go_up_after_every_start);
+  RUN_TEST(test_request_numbers_go_up_when_an_old_one_was_left_behind);
+  RUN_TEST(test_saving_the_request_number_never_costs_the_pairing);
 }

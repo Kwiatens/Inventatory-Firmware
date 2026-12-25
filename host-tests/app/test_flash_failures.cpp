@@ -422,6 +422,24 @@ APP_TEST(test_app_the_queue_goes_on_after_flash_failed_once) {
   EXPECT_TEXT("0001:+1 0002:-5 0003:+1 0004:+1", bench.pc.stock());
 }
 
+// The battery state shares its flash with the request number. A scanner that cannot save the number goes on without.
+APP_TEST(test_app_scans_are_sent_although_the_request_number_cannot_be_saved) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  host_nvs::losePage("nvs", true);
+  // More requests than one reserved block.
+  const auto before = bench.pc.lastCounter();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.lastCounter() > before + 40; }, 600000));
+  bench.scanAndPress("0001", "A");
+  bench.run(20000);
+  EXPECT_TEXT("0001:+1", bench.pc.stock());
+  bench.cutPower();
+  bench.powerOnAndConnect();
+  bench.scanAndPress("0002", "A");
+  bench.run(20000);
+  EXPECT_TEXT("0001:+1 0002:+1", bench.pc.stock());
+}
+
 // One failed write can take the header away. The scans are still there and know their numbers.
 APP_TEST(test_app_scans_are_sent_although_the_header_of_the_queue_is_gone) {
   Bench bench;

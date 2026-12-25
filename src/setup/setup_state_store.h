@@ -39,16 +39,17 @@ class SetupStateStore {
   static constexpr uint32_t kMagic = 0x49534554UL;  // "ISET"
   static constexpr uint16_t kVersion = 1;
 
-  // Counters reserve NVS space in blocks: the persisted value is a ceiling over every counter handed
-  // out. A reset skips counters but never reuses one, and NVS writes drop by the block size.
-  static constexpr std::uint64_t kCounterBlock = 32;
+  // The PC refuses a request number that it has seen, and NVS can find an old one after a failed write. So every start
+  // skips a block, and saves the end of the block that it uses. One block lasts a scanner for more than 60 days.
+  static constexpr std::uint64_t kCounterBlock = 1ULL << 20;
+
+  bool startCounter();
 
   bool eraseAll();
 
   mutable Preferences prefs_;
   std::uint64_t counterNext_ = 0;     // last counter handed out
-  std::uint64_t counterCeiling_ = 0;  // highest counter covered by the persisted ceiling
-  bool counterBlockValid_ = false;
+  std::uint64_t counterCeiling_ = 0;  // end of the block in use
 };
 
 }  // namespace inventatory_scan
