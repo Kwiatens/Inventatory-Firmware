@@ -242,6 +242,15 @@ String InventatoryScanApp::syncMode() const {
   return "ready";
 }
 
+// The queue can load late, after a repair or a flash failure. Its scans keep the id they were made under, and the PC
+// takes them only from a scanner with that name. The worker reads the name when it goes on after a pause. It has no
+// request to send now, so it pauses at once.
+void InventatoryScanApp::useDeviceIdOfQueue() {
+  if (!pauseNetworkForSetupTransition()) return;
+  clientConfig_.deviceId = outbox_.deviceId();
+  resumeNetworkAfterSetupTransition();
+}
+
 void InventatoryScanApp::maybeSync() {
   if (!WiFi.isConnected()) {
     pcOnline_ = false;
@@ -253,6 +262,10 @@ void InventatoryScanApp::maybeSync() {
                                      ? 1000UL
                                      : 5000UL;
   if (syncInFlight_ || (lastSyncAttempt_ != 0 && millis() - lastSyncAttempt_ < interval)) return;
+  if (outbox_.loaded() && outbox_.deviceId() != clientConfig_.deviceId) {
+    useDeviceIdOfQueue();
+    return;
+  }
 
   DeviceEventRecord events[kSyncBatchSize];
   std::size_t eventCount = 0;

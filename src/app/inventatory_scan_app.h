@@ -145,6 +145,7 @@ class InventatoryScanApp {
   bool canShowBatteryCard() const;
   void submitCurrent(char action);
   void maybeSync();
+  void useDeviceIdOfQueue();
   void handleSyncResponse(const SyncResponse& response);
   void finishQuickLabelPrint(const SyncResponse& response);
   void updateConnectivityDisplay();
