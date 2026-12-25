@@ -8,6 +8,7 @@
 #include "nvs_flash.h"
 #include "nvs_storage.hpp"
 
+#include <array>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -184,11 +185,17 @@ esp_err_t nvs_get_stats(const char* partition, nvs_stats_t* stats) {
 }
 
 uint32_t esp_rom_crc32_le(uint32_t crc, const uint8_t* bytes, uint32_t length) {
+  // With a table, because the tests spend most of their time in here.
+  static const auto table = [] {
+    std::array<uint32_t, 256> values{};
+    for (uint32_t byte = 0; byte < values.size(); ++byte) {
+      auto& value = values[byte] = byte;
+      for (int bit = 0; bit < 8; ++bit) value = (value >> 1) ^ (0xEDB88320U & (0U - (value & 1U)));
+    }
+    return values;
+  }();
   crc = ~crc;
-  while (length-- > 0) {
-    crc ^= *bytes++;
-    for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (0xEDB88320U & (0U - (crc & 1U)));
-  }
+  while (length-- > 0) crc = (crc >> 8) ^ table[(crc ^ *bytes++) & 0xFFU];
   return ~crc;
 }
 
