@@ -42,8 +42,9 @@ void HostFirmwareSlots::boot() {
     slots[next].state = State::Invalid;
     next = 1 - next;
   }
-  if (slots[next].state == State::New) slots[next].state = State::PendingVerify;
   running = next;
+  // The bootloader starts the slot also when it cannot write this down (bootloader_utility.c).
+  if (slots[running].state == State::New) changeRecord(running, State::PendingVerify);
 }
 
 bool UpdateClass::begin(std::size_t size, int) {
@@ -90,7 +91,6 @@ esp_err_t esp_ota_get_state_partition(const esp_partition_t* partition, esp_ota_
     --current.failRecordReads;
     return ESP_ERR_NOT_FOUND;
   }
-  // An image flashed over USB has none.
   if (slotOf(partition).state == HostFirmwareSlots::State::Empty) return ESP_ERR_NOT_FOUND;
   const auto stored = slotOf(partition).state;
   *state = stored == HostFirmwareSlots::State::PendingVerify ? ESP_OTA_IMG_PENDING_VERIFY

@@ -13,13 +13,15 @@ struct HostFirmwareSlots {
   enum class State { Empty, New, PendingVerify, Valid, Invalid };
   struct Slot {
     std::string image;
+    // Empty also when the bootloader has no record of the slot.
     State state = State::Empty;
     // The build of the firmware that starts from this slot. Only the update tests have a second one.
     std::string library = "libfirmware.so";
   };
   static constexpr std::size_t kSlotBytes = 0x300000;
 
-  Slot slots[2];
+  // The first image comes over USB, together with a record for it (boot_app0.bin).
+  Slot slots[2] = {{"", State::Valid}, {}};
   int running = 0;
   int next = 0;
   // The build that the next update brings.

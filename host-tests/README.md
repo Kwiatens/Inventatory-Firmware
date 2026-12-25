@@ -82,7 +82,8 @@ git worktree add ../old <commit of the older version>
 make -C host-tests OLD=$(realpath ../old) update-test
 ```
 
-CI does not run it. The older version must know the signed update (0.1.0 or later).
+CI does not run it. The older version must have the queue in its own
+partition (0.2.5 or later).
 
 ## Stand-ins (`shim/`)
 

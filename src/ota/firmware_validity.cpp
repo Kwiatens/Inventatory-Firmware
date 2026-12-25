@@ -31,9 +31,6 @@ constexpr char kOtaNamespace[] = "inv_ota";
 static_assert(sizeof(kOtaNamespace) <= 16, "NVS namespace exceeds ESP32's 15-character limit");
 constexpr char kMinimumCounterKey[] = "min_counter";
 bool confirmed = false;
-#ifdef CONFIG_APP_ROLLBACK_ENABLE
-bool wasPending = false;
-#endif
 
 uint32_t storedMinimumCounter() {
   Preferences prefs;
@@ -59,15 +56,15 @@ bool readState(const esp_partition_t* running, esp_ota_img_states_t& state) {
   return running != nullptr && readSucceeds([&] { return esp_ota_get_state_partition(running, &state) == ESP_OK; });
 }
 
-bool tryToConfirm() {
+// The bootloader keeps a record for the version that runs, also for one that was flashed over USB.
+bool tryToConfirm(bool& changed) {
   esp_ota_img_states_t state;
   const esp_partition_t* running = esp_ota_get_running_partition();
   const bool found = readState(running, state);
-  if (found && state == ESP_OTA_IMG_PENDING_VERIFY) wasPending = true;
-  // An image flashed over USB has no record, and an older one is confirmed already.
-  if (!wasPending || (found && state == ESP_OTA_IMG_VALID)) return true;
-  // esp_ota_mark_app_valid_cancel_rollback() erases the record before it writes the new one. When that write fails
-  // the record is gone, and the next start would run the other version. So it is made again.
+  if (found && state != ESP_OTA_IMG_PENDING_VERIFY && state != ESP_OTA_IMG_NEW) return true;
+  changed = true;
+  // The bootloader and esp_ota_mark_app_valid_cancel_rollback() erase the record before they write the new one. When
+  // that write fails the record is gone, and the next start would run the other version. So it is made again.
   if (!found && esp_ota_set_boot_partition(running) != ESP_OK) return false;
   return esp_ota_mark_app_valid_cancel_rollback() == ESP_OK;
 }
@@ -84,8 +81,9 @@ void confirmRunningFirmware(const char* reason) {
 #ifdef CONFIG_APP_ROLLBACK_ENABLE
   if (confirmed) return;
   // More than once, because after a power off or a new pairing there is no later.
-  for (int attempt = 0; attempt < 3 && !confirmed; ++attempt) confirmed = tryToConfirm();
-  if (!confirmed || !wasPending) return;
+  bool changed = false;
+  for (int attempt = 0; attempt < 3 && !confirmed; ++attempt) confirmed = tryToConfirm(changed);
+  if (!confirmed || !changed) return;
   deviceLog.print("Firmware confirmed: ");
   deviceLog.println(reason);
   raiseMinimumCounter();
