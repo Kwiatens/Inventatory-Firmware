@@ -8,6 +8,7 @@
 #include "bench.h"
 
 #include "InventatoryScanErrorCodes.h"
+#include "host_firmware_slots.h"
 
 #include <string>
 
@@ -278,6 +279,45 @@ APP_TEST(test_app_failing_flash_never_makes_a_good_battery_look_empty) {
     bench.forgetScreens();
     bench.powerOnAndConnect();
     TEST_ASSERT_TRUE_MESSAGE(showedGoodBattery(bench), bench.screen().c_str());
+  });
+}
+
+// A version that was just installed starts for the first time. It may stay or go back: the scans and the pairing are
+// there both times.
+void startNewVersion(Bench& bench) {
+  queueTwoScansOffline(bench);
+  bench.cutPower();
+  auto& slots = hostFirmwareSlots();
+  slots.slots[1].state = HostFirmwareSlots::State::Valid;
+  slots.slots[slots.running].state = HostFirmwareSlots::State::New;
+}
+
+APP_TEST(test_app_failing_flash_at_the_first_start_of_an_update_keeps_the_scans_and_the_pairing) {
+  failEveryAccess([](FailingFlash& flash) {
+    Bench bench;
+    startNewVersion(bench);
+    flash.start();
+    bench.powerOn();
+    bench.run(8000);
+    flash.stop(bench);
+    startAndSync(bench);
+    // Nothing confirmed it, so the other version runs again.
+    TEST_ASSERT_EQUAL_INT(1, hostFirmwareSlots().running);
+    expectBothScansBookedOnce(bench);
+  });
+}
+
+APP_TEST(test_app_failing_flash_while_an_update_is_confirmed_keeps_the_scans_and_the_pairing) {
+  failEveryAccess([](FailingFlash& flash) {
+    Bench bench;
+    startNewVersion(bench);
+    bench.powerOn();
+    bench.run(29000);
+    flash.start();
+    bench.run(3000);
+    flash.stop(bench);
+    startAndSync(bench);
+    expectBothScansBookedOnce(bench);
   });
 }
 
