@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 #include "InventatoryScanOutbox.h"
 #include "Preferences.h"
@@ -27,8 +28,15 @@ void test_host_outbox_empty_foreign_header_is_adopted_and_keeps_its_sequence();
 void test_host_outbox_empty_foreign_header_without_a_sequence_is_refused_and_kept();
 void test_host_outbox_failed_adoption_keeps_the_header_and_retries_at_next_boot();
 void test_host_outbox_operator_discard_recovers_a_foreign_header();
+void test_host_outbox_first_scan_after_a_discard_keeps_its_id();
 void test_host_outbox_operator_discard_removes_an_unrecognised_legacy_blob();
 void test_host_outbox_repair_with_a_failed_read_keeps_the_device_id_of_the_scans();
+void test_host_outbox_without_a_header_finds_its_scans_across_the_wrap();
+void test_host_outbox_without_a_header_never_reuses_the_number_of_a_lost_scan();
+void test_host_outbox_without_a_header_asks_when_a_scan_is_missing();
+void test_host_outbox_without_a_header_uses_the_finished_copy_of_a_repair();
+void test_host_outbox_without_a_header_uses_the_whole_set_after_a_second_repair();
+void test_host_outbox_without_a_header_waits_for_flash_that_answers();
 void test_host_outbox_copy_never_splits_a_utf8_sequence();
 
 namespace {
@@ -85,6 +93,27 @@ bool bootWithSeed(OutboxStore& outbox, uint32_t freshSequenceStart) {
 void expectQueued(OutboxStore& outbox, const char* code) {
   TEST_ASSERT_EQUAL_INT(static_cast<int>(OutboxStore::EnqueueResult::Queued),
                         static_cast<int>(outbox.enqueue(DeviceEventKind::InventoryAdjust, String(code), 1)));
+}
+
+host_nvs::Namespace& stored() { return host_nvs::storage()["outbox/inv_outbox"]; }
+
+std::string waiting(const OutboxStore& outbox) {
+  std::string codes;
+  DeviceEventRecord event;
+  for (std::size_t offset = 0; outbox.peek(offset, event); ++offset) codes += event.code.c_str();
+  return codes;
+}
+
+// The scanner is off after it.
+uint32_t storeScans(const std::string& codes, int sentBefore = 0) {
+  OutboxStore outbox;
+  TEST_ASSERT_TRUE(bootWithSeed(outbox, 1000001U));
+  while (sentBefore-- > 0) {
+    expectQueued(outbox, "sent");
+    TEST_ASSERT_TRUE(outbox.acceptPrefix(1, 0));
+  }
+  for (const char code : codes) expectQueued(outbox, std::string(1, code).c_str());
+  return outbox.nextSequence();
 }
 
 }  // namespace
@@ -277,6 +306,34 @@ void test_host_outbox_operator_discard_recovers_a_foreign_header() {
   TEST_ASSERT_EQUAL_STRING("R1-TEST-20481", event.eventId.c_str());
 }
 
+// The PC knows a scan by its id. If the name of the discarded queue stayed in flash, the scan would get another id at the
+// next start, and count twice.
+void test_host_outbox_first_scan_after_a_discard_keeps_its_id() {
+  OutboxStore before;
+  TEST_ASSERT_TRUE(before.begin(kNamespace, "R1-OLD") && before.load());
+  expectQueued(before, "A");
+  RawHeader foreign = readRawHeader();
+  foreign.version = 7;
+  storeRawHeader(foreign);
+
+  host_nvs::reboot();
+  OutboxStore outbox;
+  TEST_ASSERT_FALSE(bootWithSeed(outbox, 0x5001U));
+  std::size_t salvaged = 0;
+  std::size_t dropped = 0;
+  TEST_ASSERT_TRUE(outbox.repair(salvaged, dropped) == OutboxStore::RepairResult::Repaired);
+  expectQueued(outbox, "B");
+  DeviceEventRecord sent;
+  TEST_ASSERT_TRUE(outbox.peek(0, sent));
+
+  host_nvs::reboot();
+  OutboxStore rebooted;
+  TEST_ASSERT_TRUE(bootWithSeed(rebooted, 0x7001U));
+  DeviceEventRecord sentAgain;
+  TEST_ASSERT_TRUE(rebooted.peek(0, sentAgain));
+  TEST_ASSERT_EQUAL_STRING(sent.eventId.c_str(), sentAgain.eventId.c_str());
+}
+
 void test_host_outbox_operator_discard_removes_an_unrecognised_legacy_blob() {
   // Blob of a size no layout uses. Kept until discard is confirmed: it may be the only copy.
   Preferences prefs;
@@ -326,6 +383,95 @@ void test_host_outbox_repair_with_a_failed_read_keeps_the_device_id_of_the_scans
   }
 }
 
+// NVS can lose the header alone (see findStoredQueue()). The scans are still there, and each has its number.
+void test_host_outbox_without_a_header_finds_its_scans_across_the_wrap() {
+  storeScans("ABCDEF", 125);
+  stored().erase("hdr");
+  host_nvs::reboot();
+  OutboxStore outbox;
+  TEST_ASSERT_TRUE(bootWithSeed(outbox, 7U));
+  TEST_ASSERT_EQUAL_STRING("ABCDEF", waiting(outbox).c_str());
+}
+
+void test_host_outbox_without_a_header_never_reuses_the_number_of_a_lost_scan() {
+  const auto end = storeScans("ABC");
+  stored().erase("hdr");
+  stored().erase("e2");
+  host_nvs::reboot();
+  OutboxStore outbox;
+  TEST_ASSERT_TRUE(bootWithSeed(outbox, 7U));
+  TEST_ASSERT_EQUAL_STRING("AB", waiting(outbox).c_str());
+  TEST_ASSERT_GREATER_OR_EQUAL_UINT32(end, outbox.nextSequence());
+}
+
+void test_host_outbox_without_a_header_asks_when_a_scan_is_missing() {
+  storeScans("ABCD");
+  stored().erase("hdr");
+  stored().erase("e1");
+  host_nvs::reboot();
+  OutboxStore outbox;
+  TEST_ASSERT_FALSE(bootWithSeed(outbox, 7U));
+  TEST_ASSERT_TRUE(outbox.unreadable());
+  std::size_t salvaged = 0;
+  std::size_t dropped = 0;
+  TEST_ASSERT_TRUE(outbox.repair(salvaged, dropped) == OutboxStore::RepairResult::Repaired);
+  TEST_ASSERT_EQUAL_UINT32(1, dropped);
+  TEST_ASSERT_EQUAL_STRING("ACD", waiting(outbox).c_str());
+}
+
+// The scan in the slot is damaged, and the owner lets the scanner repair its queue. It copies the others into the other slots.
+void damageAndRepair(const char* slot) {
+  stored()[slot] = {0};
+  host_nvs::reboot();
+  OutboxStore outbox;
+  TEST_ASSERT_FALSE(bootWithSeed(outbox, 7U));
+  std::size_t salvaged = 0;
+  std::size_t dropped = 0;
+  TEST_ASSERT_TRUE(outbox.repair(salvaged, dropped) == OutboxStore::RepairResult::Repaired);
+  TEST_ASSERT_EQUAL_UINT32(1, dropped);
+}
+
+std::string waitingWithoutHeader() {
+  stored().erase("hdr");
+  host_nvs::reboot();
+  OutboxStore outbox;
+  TEST_ASSERT_TRUE(bootWithSeed(outbox, 7U));
+  return waiting(outbox);
+}
+
+// The power went while the repair erased the slots that it had copied.
+void test_host_outbox_without_a_header_uses_the_finished_copy_of_a_repair() {
+  storeScans("ABCD");
+  const auto before = stored();
+  damageAndRepair("e0");
+  stored()["e3"] = before.at("e3");
+  TEST_ASSERT_EQUAL_STRING("BCD", waitingWithoutHeader().c_str());
+}
+
+// The second repair copies back into the first slots.
+void test_host_outbox_without_a_header_uses_the_whole_set_after_a_second_repair() {
+  storeScans("ABCDE");
+  damageAndRepair("e0");
+  const auto before = stored();
+  damageAndRepair("f0");
+  stored()["f3"] = before.at("f3");
+  TEST_ASSERT_EQUAL_STRING("CDE", waitingWithoutHeader().c_str());
+}
+
+void test_host_outbox_without_a_header_waits_for_flash_that_answers() {
+  storeScans("ABCD");
+  stored().erase("hdr");
+  const auto before = host_nvs::storage();
+  for (long long read = 0;; ++read) {
+    host_nvs::storage() = before;
+    host_nvs::reboot();
+    host_nvs::faults().losePageAtRead = read;
+    OutboxStore outbox;
+    if (bootWithSeed(outbox, 7U)) TEST_ASSERT_EQUAL_UINT32(4, outbox.size());
+    if (read > host_nvs::reads()) return;
+  }
+}
+
 void test_host_outbox_copy_never_splits_a_utf8_sequence() {
   OutboxStore outbox;
   TEST_ASSERT_TRUE(bootWithSeed(outbox, 1U));
@@ -365,7 +511,14 @@ void runHostOutboxRecoveryTests() {
   RUN_TEST(test_host_outbox_empty_foreign_header_without_a_sequence_is_refused_and_kept);
   RUN_TEST(test_host_outbox_failed_adoption_keeps_the_header_and_retries_at_next_boot);
   RUN_TEST(test_host_outbox_operator_discard_recovers_a_foreign_header);
+  RUN_TEST(test_host_outbox_first_scan_after_a_discard_keeps_its_id);
   RUN_TEST(test_host_outbox_operator_discard_removes_an_unrecognised_legacy_blob);
   RUN_TEST(test_host_outbox_repair_with_a_failed_read_keeps_the_device_id_of_the_scans);
+  RUN_TEST(test_host_outbox_without_a_header_finds_its_scans_across_the_wrap);
+  RUN_TEST(test_host_outbox_without_a_header_never_reuses_the_number_of_a_lost_scan);
+  RUN_TEST(test_host_outbox_without_a_header_asks_when_a_scan_is_missing);
+  RUN_TEST(test_host_outbox_without_a_header_uses_the_finished_copy_of_a_repair);
+  RUN_TEST(test_host_outbox_without_a_header_uses_the_whole_set_after_a_second_repair);
+  RUN_TEST(test_host_outbox_without_a_header_waits_for_flash_that_answers);
   RUN_TEST(test_host_outbox_copy_never_splits_a_utf8_sequence);
 }

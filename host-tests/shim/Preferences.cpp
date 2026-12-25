@@ -180,3 +180,8 @@ esp_err_t nvs_flash_deinit_partition(const char* partition) {
   host_nvs::closePartition(partition);
   return ESP_OK;
 }
+
+esp_err_t nvs_flash_init_partition(const char* partition) {
+  const std::lock_guard<std::recursive_mutex> guard(host_nvs::lock());
+  return host_nvs::openPartition(partition) ? ESP_OK : ESP_FAIL;
+}

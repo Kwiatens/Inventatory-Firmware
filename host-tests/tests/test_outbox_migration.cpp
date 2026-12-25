@@ -212,8 +212,11 @@ void test_host_outbox_failed_migration_write_keeps_the_legacy_blob() {
   host_nvs::faults().failWrites = true;
   OutboxStore failed;
   TEST_ASSERT_FALSE(bootOutbox(failed));
-  // The old queue is intact, so nothing is discarded and the scan is not reported as queued.
+  // The old queue is intact, so nothing is discarded and the scan is not reported as queued. It also stays when flash
+  // is back and the new version is confirmed.
   TEST_ASSERT_FALSE(failed.unreadable());
+  host_nvs::faults().failWrites = false;
+  failed.eraseOldQueue();
   TEST_ASSERT_TRUE(storedKey(kLegacyKey));
   TEST_ASSERT_FALSE(storedKey("hdr"));
 

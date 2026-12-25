@@ -347,18 +347,31 @@ APP_TEST(test_app_the_queue_goes_on_after_flash_failed_once) {
   EXPECT_TEXT("0001:+1 0002:-5 0003:+1 0004:+1", bench.pc.stock());
 }
 
-// NVS drops a damaged entry without a word, so a header can be gone while its scans are still there.
-APP_TEST(test_app_a_queue_without_its_header_is_not_taken_for_a_new_one) {
+// One failed write can take the header away. The scans are still there and know their numbers.
+APP_TEST(test_app_scans_are_sent_although_the_header_of_the_queue_is_gone) {
   Bench bench;
   queueTwoScansOffline(bench);
   bench.cutPower();
   host_nvs::storage()["outbox/inv_outbox"].erase("hdr");
+  bench.pcRunning(true);
+  bench.powerOnAndConnect();
+  bench.run(20000);
+  expectBothScansBookedOnce(bench);
+  TEST_ASSERT_FALSE(bench.everShowed(kQueueUnreadableCode));
+}
+
+// The scans are gone too, and something else says that there was a queue. A repair cannot keep what it cannot find,
+// so it must not promise to.
+APP_TEST(test_app_a_queue_without_header_and_scans_is_not_taken_for_a_new_one) {
+  Bench bench;
+  queueTwoScansOffline(bench);
+  bench.cutPower();
+  for (const char* const key : {"hdr", "e0", "e1"}) host_nvs::storage()["outbox/inv_outbox"].erase(key);
   bench.powerOnAndConnect();
   TEST_ASSERT_TRUE(bench.shows(kQueueUnreadableCode));
   bench.scanAndPress("0003", "A");
   TEST_ASSERT_TRUE(bench.shows(kScanNotSavedCode));
   bench.press('C');
-  // A repair cannot find these scans, so it must not promise to keep them.
   bench.press('C');
   bench.press('3');
   TEST_ASSERT_TRUE(bench.shows("Repair scan queue?"));

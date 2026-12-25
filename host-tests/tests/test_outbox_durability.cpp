@@ -552,10 +552,10 @@ void test_host_outbox_repair_without_the_old_place_gives_up_nothing() {
   OutboxStore outbox;
   TEST_ASSERT_TRUE(outbox.begin(kNamespace, kDevice));
   host_nvs::losePage("outbox", false);
+  host_nvs::faults().failDefaultPartition = true;
   TEST_ASSERT_FALSE(outbox.load());
   TEST_ASSERT_TRUE(outbox.unreadable());
 
-  host_nvs::faults().failDefaultPartition = true;
   std::size_t salvaged = 0;
   std::size_t dropped = 0;
   TEST_ASSERT_EQUAL_INT(static_cast<int>(OutboxStore::RepairResult::StorageFailed),

@@ -5,5 +5,6 @@
 
 #include "esp_err.h"
 
-// Preferences::begin() opens it again, and reads all of it from flash.
+// Opening it again reads all of it from flash.
+esp_err_t nvs_flash_init_partition(const char* partition);
 esp_err_t nvs_flash_deinit_partition(const char* partition);

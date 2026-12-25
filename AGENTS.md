@@ -298,17 +298,23 @@ Offline durability is managed by `OutboxStore` in its own ESP32 Non-Volatile Sto
   often they are asked for, until the partition is opened again. Before a missing key in `outbox` counts as missing,
   `OutboxStore::lookUp()` asks `nvs_get_stats()`, which fails while a page is given up. `OutboxStore::reload()` opens
   the partition again. `nvs` is shared with the Wi-Fi driver, so only a restart opens that one again.
+- **Hidden pages**: one failed read while NVS opens a partition can hide its newest page, and `nvs_get_stats()` still
+  reports no error. So `openWholePartition()` opens it until it finds the same number of entries twice.
 - **Old values that come back**: a value written while a page is given up leaves its old copy on that page, and the
   copy can win at a later restart. So a write counts only when flash still answers after it
-  (`OutboxStore::written()`), and `reload()` writes the header once more to get rid of a copy. Test every change here
-  with `host-tests/nvs/`, which runs the original NVS library.
+  (`OutboxStore::written()`), and after one that does not count, `ready()` opens the partition again before the next
+  write. `reload()` gets rid of a copy: it writes the header once more and opens the partition again. Test every change
+  here with `host-tests/nvs/`, which runs the original NVS library.
+- **A header that is gone**: one failed write of `hdr` can erase the old value too (`Storage::writeMultiPageBlob`), and
+  so can one failed read while the partition opens (`Storage::eraseOrphanDataBlobs`). The scans are still there, so
+  `findStoredQueue()` goes on with the last header of this start, or finds the queue by the numbers of its scans.
 - **15-character namespace limit**: NVS namespace strings must not exceed 15
   characters plus null terminator. Longer strings fail silently with `KEY_TOO_LONG`.
 - **Per-record keys**: Each event is stored under its own key (`e0` through `e127`),
   coordinated by a small header (`hdr`). `peek()` reads it from flash, so a long queue
   takes no RAM. A repair writes into the other set, `f0` through `f127`, and the header version says which set is live (5 for `e`, 6 for `f`).
 - **Event ids**: `<device id>-<sequence>`. The desktop deduplicates on this id, so a
-  sequence must never restart at a value already used. A new outbox (no `hdr`) starts
+  sequence must never restart at a value already used. A new outbox (no `hdr` and no scans) starts
   at `freshOutboxSequenceStart(esp_random())`, which is a random odd value below 2^31.
 - **Header validation**: A header is trusted only when its size, magic, version and
   every field are in range (`outboxHeaderFieldsValid`). Out-of-range values are never

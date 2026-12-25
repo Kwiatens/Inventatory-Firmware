@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <new>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,7 @@ bool armed = false;
 Fault fault = Fault::OneRead;
 long long goodLeft = 0;
 bool failedOnce = false;
+std::optional<flash_chip::Failure::Second> second;
 
 enum class Access { Works, Fails, StopsHalfway };
 
@@ -48,6 +50,13 @@ Access access(bool isWrite) {
   }
   const bool again = failedOnce;
   failedOnce = true;
+  if (second) {
+    fault = second->fault;
+    goodLeft = second->good;
+    failedOnce = false;
+    second.reset();
+    return Access::Fails;
+  }
   switch (fault) {
     case Fault::OneRead:
     case Fault::OneWrite: return again ? Access::Works : Access::Fails;
@@ -146,6 +155,7 @@ void Failure::during(const std::function<void()>& job) const {
   fault = fault_;
   goodLeft = good_;
   failedOnce = false;
+  second = second_;
   try {
     job();
   } catch (const PowerCut&) {
@@ -159,6 +169,24 @@ std::string firstBrokenPromise(const std::vector<Fault>& faults, const std::func
     for (long long good = 0; failedOnce; ++good) {
       const auto broken = round(Failure(which, good));
       if (!broken.empty()) return std::string(nameOf(which)) + " after " + std::to_string(good) + ": " + broken;
+    }
+  }
+  return "";
+}
+
+std::string firstBrokenPromiseAfterTwo(const std::function<std::string(const Failure&)>& round) {
+  // The second one has to hit what the code does about the first. With 40 instead of 10 nothing more was found.
+  constexpr long long kMostBetween = 10;
+  for (const auto first : {Fault::OneRead, Fault::OneWrite}) {
+    bool firstCame = true;
+    for (long long good = 0; firstCame; ++good) {
+      for (long long between = 0; firstCame && between < kMostBetween; ++between) {
+        const auto broken = round(Failure(first, good).followedBy({Fault::OneWrite, between}));
+        firstCame = !second.has_value();
+        if (broken.empty()) continue;
+        return std::string(nameOf(first)) + " after " + std::to_string(good) + ", and one failed write after " +
+               std::to_string(between) + " more: " + broken;
+      }
     }
   }
   return "";

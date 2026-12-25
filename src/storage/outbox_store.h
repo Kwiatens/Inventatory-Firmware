@@ -96,7 +96,7 @@ class OutboxStore {
   // Older firmware numbered queues from 1, and the desktop keeps those event ids. An empty queue
   // below this floor moves to a fresh start, so its next id is not a stored one.
   static constexpr uint32_t kLowSequenceFloor = 1000000UL;
-  // After a takeover the numbers jump by this much. Older firmware may run again after a rollback and count
+  // After a takeover the numbers jump by at least this much. Older firmware may run again after a rollback and count
   // on from the old end, and two scans must never share an id.
   static constexpr uint32_t kTakeOverSequenceGap = 1000000UL;
   // The header version names the slot set: 5 for "e<n>" keys, 6 for "f<n>" keys, which repair()
@@ -167,10 +167,17 @@ class OutboxStore {
 
   bool ensureStorage();
   bool reopen();
+  // Call before writing.
+  bool ready();
+  bool holds(uint32_t sequence) const;
+  // Different at every start: a queue can be taken over twice, when flash loses the header after the first time.
+  uint32_t sequenceGap() const { return kTakeOverSequenceGap + freshSequenceStart_ % kTakeOverSequenceGap; }
   StoredQueue newQueue();
   StoredQueue oldQueue();
   StoredQueue findStoredQueue();
+  void findQueueByItsScans(StoredQueue& stored, const Header& old);
   bool isOld(const StoredQueue& stored) const { return stored.prefs == &oldPrefs_; }
+  bool loadQueue();
   bool loadStoredQueue();
   bool everyRecordReadable(const StoredQueue& stored) const;
   bool readDeviceId(Preferences& prefs, String& id) const;
@@ -186,8 +193,9 @@ class OutboxStore {
   DeviceEventRecord fromRecord(const Record& record) const;
   bool writeHeader(const OutboxQueueState& state, uint8_t generation);
   bool writeSlot(uint8_t generation, std::size_t slot, const Record& record);
-  bool eraseSlot(uint8_t generation, std::size_t slot);
-  bool written(bool reported) const;
+  void eraseSlot(uint8_t generation, std::size_t slot);
+  bool writeDeviceId(const String& id);
+  bool written(bool reported);
   RepairResult discardUnreadableQueue(bool oldIsLost, std::size_t& dropped);
 
   mutable Preferences prefs_;  // peek() reads flash.
@@ -197,6 +205,9 @@ class OutboxStore {
   bool deviceIdSettled_ = false;
   bool storageReady_ = false;
   bool loaded_ = false;
+  bool mustReopen_ = false;  // A write failed, see written().
+  bool headerWasSeen_ = false;
+  Header lastHeader_;  // What flash had at last, see findStoredQueue().
   bool unreadable_ = false;
   bool incompatible_ = false;
   // The slot set the current header uses: 0 for "e<n>", 1 for "f<n>". See kVersionAltSlots.
