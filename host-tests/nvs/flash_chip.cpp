@@ -16,6 +16,9 @@
 #include <string>
 #include <vector>
 
+// A power cut is thrown through the library, which cannot free its list of pages then.
+extern "C" const char* __lsan_default_suppressions() { return "leak:nvs::Storage::writeMultiPageBlob\n"; }
+
 namespace {
 
 using flash_chip::Fault;

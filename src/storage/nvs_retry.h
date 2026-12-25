@@ -8,7 +8,9 @@
 namespace inventatory_scan {
 
 // Preferences answers a failed read with the default value, as if the key were missing. So a read that finds
-// nothing is repeated before anything is overwritten, erased or asked for again because of it.
+// nothing is repeated before anything is overwritten, erased or asked for again because of it. That helps when a
+// value was read badly. When NVS could not look the key up, it goes on saying "missing" until its partition is
+// opened again: see OutboxStore::lookUp().
 template <typename Read>
 bool readSucceeds(Read read) {
   constexpr uint8_t kAttempts = 3;

@@ -21,7 +21,7 @@ It runs on Linux. On Windows, use WSL.
 | --- | --- | --- |
 | Shared suite | `../test/*.cpp` | The Unity suite the device also runs. The same files compile for both targets. |
 | Host-only suites | `tests/*.cpp` | Tests of one class that need the NVS or network stand-in, and tests of the stand-ins. |
-| Flash tests | `nvs/test_*.cpp` | The pairing on the NVS library that is in the firmware, on a chip whose flash fails. |
+| Flash tests | `nvs/test_*.cpp` | The queue and the pairing on the NVS library that is in the firmware, on a chip whose flash fails. |
 | App tests | `app/test_*.cpp` | The whole firmware, `src/main.cpp` included. A test scans labels, presses keys, reads the screen, cuts the power, and checks what the PC booked. |
 
 `main.cpp` runs the first two in one program, `host_tests`. The flash tests are a second
@@ -63,10 +63,11 @@ NVS answers a failed flash access in ways that nobody would guess, such as an ol
 comes back at a later restart. So `nvs_tests` uses the original library (`vendor/esp-nvs/`,
 from ESP-IDF 4.4.7) on a fake chip (`nvs/flash_chip.h`). Each test repeats its story with a
 failure at the first access, then at the second, and so on to the last: one read, one write,
-everything from there on, or the power. After a restart the pairing must be the old one, the
-new one, or none, and no request number may come back.
+everything from there on, or the power. After a restart no stored scan may be missing or
+booked twice, the pairing must be the old one, the new one, or none, and no request number
+may come back.
 
-A change to how the pairing is stored needs a story here. The simple stand-in
+A change to how the queue or the pairing is stored needs a story here. The simple stand-in
 in `shim/Preferences.h` is too kind for that.
 
 ## Stand-ins (`shim/`)
@@ -78,8 +79,10 @@ only what it calls. `tools/dev-harness/lcd` uses them too. The ones with behavio
   `indexOf`, `substring`, `remove`, `toInt`, `getBytes`, and so on), plus `min`/`max`.
 - `Preferences.h`: an in-memory NVS. It enforces the 15-character namespace and key
   limits, and `host_nvs::faults()` fails one read or write, all of them, or cuts the
-  power at a chosen write. `host_nvs::reboot()` clears the faults and keeps the stored
-  data.
+  power at a chosen write. `losePageAtRead` and `losePageAtWrite` do what the real NVS
+  does after a flash error: its keys look missing until the partition is opened again.
+  `host_nvs::reboot()` clears the faults and keeps the stored data. `nvs.h` and
+  `nvs_flash.h` are the few calls below Preferences that the firmware uses.
 - `host_tasks.h`: the clock, the two cores, and how the chip stops.
 - `host_board.h`: keypad contacts, pins, battery voltage and the GM65 module.
 - `hostnet.h`: access point, mDNS and TCP.

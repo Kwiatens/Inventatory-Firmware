@@ -3,6 +3,7 @@
 
 #include <unity.h>
 
+void runQueueOnNvsTests();
 void runPairingOnNvsTests();
 
 void setUp() {}
@@ -10,6 +11,7 @@ void tearDown() {}
 
 int main() {
   UNITY_BEGIN();
+  runQueueOnNvsTests();
   runPairingOnNvsTests();
   return UNITY_END();
 }

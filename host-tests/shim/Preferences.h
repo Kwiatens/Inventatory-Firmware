@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -57,8 +58,17 @@ struct Faults {
   Shared<long long> failOneReadAfter = -1;
   // Fails every read and key lookup after this many good ones (negative: never).
   Shared<long long> failReadsAfter = -1;
-  // Fails the next key lookups. The device cannot tell such an error from a missing key.
+  // Fails the next key lookups. Preferences cannot tell such an error from a missing key.
   Shared<int> failLookups = 0;
+  // What the real NVS does when flash fails: it gives up the page until the partition is opened anew. After this
+  // many good reads one fails, and from then on nothing in its partition is found. A write still succeeds, on
+  // another page (negative: never).
+  Shared<long long> losePageAtRead = -1;
+  // After this many good writes one fails, and from then on its partition finds nothing and stores nothing.
+  Shared<long long> losePageAtWrite = -1;
+  // The write after this many good ones is reported as failed, but it is there once the partition is opened anew,
+  // as ESP_ERR_NVS_REMOVE_FAILED says (negative: never).
+  Shared<long long> lateWriteAfter = -1;
   // Fails to open the default partition, or the one of the scan queue.
   Shared<bool> failDefaultPartition = false;
   Shared<bool> failNamedPartitions = false;
@@ -76,10 +86,29 @@ long long writes();
 void reset();
 // Clears the injected faults and keeps storage: the device rebooted.
 void reboot();
+// The driver reads all of a partition when it is first opened. False when that fails.
+bool openPartition(const std::string& partition);
+// Forgets what the driver knows about a partition, so that the next access opens it anew. The faults go on.
+void closePartition(const std::string& partition);
+void closePartitions();
+// Looks at flash as the next start would find it, then puts everything back as it was.
+void asAfterRestart(const std::function<void()>& look);
+// The same loss as Faults::losePageAtRead and losePageAtWrite, at once and in this partition.
+void losePage(const std::string& partition, bool atWrite);
+// True after an access to this partition failed, until it is opened anew.
+bool lostPage(const std::string& partition);
+
+// "inv_outbox" lies in the partition "nvs", "outbox/inv_outbox" in "outbox".
+inline std::string partitionOf(const std::string& name) {
+  const auto slash = name.find('/');
+  return slash == std::string::npos ? "nvs" : name.substr(0, slash);
+}
 
 // Each consumes one access. False when it must fail.
-bool allowRead();
-bool allowWrite();
+bool allowRead(const std::string& name);
+bool allowWrite(const std::string& name);
+// Stores a value now, or later when the fault says so. False when NVS would report an error.
+bool store(const std::string& name, const char* key, const Blob& value);
 
 // Both cores use NVS, and the real one has a lock of its own.
 std::recursive_mutex& lock();
@@ -99,6 +128,7 @@ class Preferences {
     if (open_ || !host_nvs::validName(name)) return false;
     if (partition == nullptr && host_nvs::faults().failDefaultPartition) return false;
     if (partition != nullptr && host_nvs::faults().failNamedPartitions) return false;
+    if (partition != nullptr && !host_nvs::openPartition(partition)) return false;
     const auto stored = partition == nullptr ? std::string(name) : std::string(partition) + "/" + name;
     if (readOnly && host_nvs::storage().count(stored) == 0) return false;
     name_ = stored;
@@ -114,14 +144,14 @@ class Preferences {
 
   bool clear() {
     const Guard guard(host_nvs::lock());
-    if (!writable() || !host_nvs::allowWrite()) return false;
+    if (!writable() || !host_nvs::allowWrite(name_)) return false;
     host_nvs::storage()[name_].clear();
     return true;
   }
 
   bool remove(const char* key) {
     const Guard guard(host_nvs::lock());
-    if (!writable() || !validKey(key) || !host_nvs::allowWrite()) return false;
+    if (!writable() || !validKey(key) || !host_nvs::allowWrite(name_)) return false;
     return host_nvs::storage()[name_].erase(key) > 0;
   }
 
@@ -151,10 +181,9 @@ class Preferences {
   // Returns the number of bytes written, or 0 when the write failed.
   std::size_t putBytes(const char* key, const void* value, std::size_t length) {
     const Guard guard(host_nvs::lock());
-    if (!writable() || !validKey(key) || value == nullptr || !host_nvs::allowWrite()) return 0;
+    if (!writable() || !validKey(key) || value == nullptr) return 0;
     const auto* bytes = static_cast<const std::uint8_t*>(value);
-    host_nvs::storage()[name_][key].assign(bytes, bytes + length);
-    return length;
+    return host_nvs::store(name_, key, host_nvs::Blob(bytes, bytes + length)) ? length : 0;
   }
 
   // Returns bytes read, or 0 if the key is missing or larger than maxLength.
@@ -231,7 +260,7 @@ class Preferences {
   bool writable() const { return open_ && !readOnly_; }
 
   const host_nvs::Blob* read(const char* key) const {
-    return open_ && validKey(key) && host_nvs::allowRead() ? find(key) : nullptr;
+    return open_ && validKey(key) && host_nvs::allowRead(name_) ? find(key) : nullptr;
   }
 
   const host_nvs::Blob* find(const char* key) const {

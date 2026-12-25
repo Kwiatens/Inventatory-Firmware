@@ -51,20 +51,15 @@ void freePins() {
   board.releasePins();
 }
 
-// Reads the queue with the firmware's own class, on a copy of the flash: opening a queue can write.
+// Reads the queue with the firmware's own class.
 template <typename Read>
 void readQueue(Read read) {
-  const std::lock_guard<std::recursive_mutex> guard(host_nvs::lock());
-  const auto flash = host_nvs::storage();
-  const auto faults = host_nvs::faults();
-  host_nvs::faults() = {};
-  OutboxStore queue;
-  if (queue.begin("inv_outbox", Bench::kDeviceId) && queue.load()) {
+  host_nvs::asAfterRestart([&] {
+    OutboxStore queue;
+    if (!queue.begin("inv_outbox", Bench::kDeviceId) || !queue.load()) return;
     DeviceEventRecord scan;
     for (std::size_t index = 0; queue.peek(index, scan); ++index) read(scan);
-  }
-  host_nvs::storage() = flash;
-  host_nvs::faults() = faults;
+  });
 }
 
 }  // namespace
@@ -158,6 +153,7 @@ void Bench::later(unsigned long ms, std::function<void()> action) {
 void Bench::boot(bool keepRtcMemory) {
   ++boots_;
   hostFirmwareSlots().boot();
+  host_nvs::closePartitions();
   image_.load(keepRtcMemory);
   forgetScreens();
   step([&] { image_.setup(); });

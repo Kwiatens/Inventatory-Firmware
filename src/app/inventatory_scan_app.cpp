@@ -168,8 +168,8 @@ bool InventatoryScanApp::begin() {
     rejectRunningFirmware("the scan queue cannot be opened");
     deviceLog.println("Outbox storage unavailable; scans cannot be queued until NVS recovers.");
   } else {
-    if (!outbox_.load()) {
-      deviceLog.println("Outbox storage was reset; queued events could not be restored.");
+    if (!outbox_.load() && !outbox_.reload()) {
+      deviceLog.println("The stored scans cannot be read.");
     }
     if (outbox_.deviceId() != clientConfig_.deviceId) {
       deviceLog.println("Queued scans belong to the previous device id; keeping it until they are sent.");

@@ -256,7 +256,14 @@ void InventatoryScanApp::maybeSync() {
 
   DeviceEventRecord events[kSyncBatchSize];
   std::size_t eventCount = 0;
-  while (eventCount < kSyncBatchSize && outbox_.peek(eventCount, events[eventCount])) ++eventCount;
+  const auto readOldestScans = [&] {
+    while (eventCount < kSyncBatchSize && outbox_.peek(eventCount, events[eventCount])) ++eventCount;
+  };
+  readOldestScans();
+  // After a flash failure the waiting scans look missing until the queue is read again. An unreadable queue waits
+  // for the repair instead.
+  const bool scansMayWait = !outbox_.loaded() || !outbox_.empty();
+  if (eventCount == 0 && scansMayWait && !outbox_.unreadable() && outbox_.reload()) readOldestScans();
   if (eventCount > 0) {
     lastSyncHeadEventId_ = events[0].eventId;
   } else {

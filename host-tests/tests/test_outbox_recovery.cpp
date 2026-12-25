@@ -28,6 +28,7 @@ void test_host_outbox_empty_foreign_header_without_a_sequence_is_refused_and_kep
 void test_host_outbox_failed_adoption_keeps_the_header_and_retries_at_next_boot();
 void test_host_outbox_operator_discard_recovers_a_foreign_header();
 void test_host_outbox_operator_discard_removes_an_unrecognised_legacy_blob();
+void test_host_outbox_repair_with_a_failed_read_keeps_the_device_id_of_the_scans();
 void test_host_outbox_copy_never_splits_a_utf8_sequence();
 
 namespace {
@@ -297,6 +298,34 @@ void test_host_outbox_operator_discard_removes_an_unrecognised_legacy_blob() {
   expectQueued(outbox, "A");
 }
 
+// The kept scans were made under another device id. Under this one the desktop would count them again.
+void test_host_outbox_repair_with_a_failed_read_keeps_the_device_id_of_the_scans() {
+  bool failed = true;
+  for (long long good = 0; failed; ++good) {
+    host_nvs::reset();
+    OutboxStore made;
+    TEST_ASSERT_TRUE(made.begin(kNamespace, "R1-OLD") && made.load());
+    expectQueued(made, "A1");
+    expectQueued(made, "B2");
+    host_nvs::storage()["outbox/inv_outbox"]["e0"].resize(10);
+    host_nvs::reboot();
+
+    OutboxStore outbox;
+    TEST_ASSERT_TRUE(outbox.begin(kNamespace, kDevice));
+    TEST_ASSERT_FALSE(outbox.load());
+    const auto before = host_nvs::reads();
+    host_nvs::faults().losePageAtRead = good;
+    std::size_t salvaged = 0;
+    std::size_t dropped = 0;
+    const auto result = outbox.repair(salvaged, dropped);
+    failed = host_nvs::reads() - before > good;
+    TEST_ASSERT_TRUE(failed || result == OutboxStore::RepairResult::Repaired);
+    if (result == OutboxStore::RepairResult::Repaired) {
+      TEST_ASSERT_EQUAL_STRING("R1-OLD", outbox.deviceId().c_str());
+    }
+  }
+}
+
 void test_host_outbox_copy_never_splits_a_utf8_sequence() {
   OutboxStore outbox;
   TEST_ASSERT_TRUE(bootWithSeed(outbox, 1U));
@@ -337,5 +366,6 @@ void runHostOutboxRecoveryTests() {
   RUN_TEST(test_host_outbox_failed_adoption_keeps_the_header_and_retries_at_next_boot);
   RUN_TEST(test_host_outbox_operator_discard_recovers_a_foreign_header);
   RUN_TEST(test_host_outbox_operator_discard_removes_an_unrecognised_legacy_blob);
+  RUN_TEST(test_host_outbox_repair_with_a_failed_read_keeps_the_device_id_of_the_scans);
   RUN_TEST(test_host_outbox_copy_never_splits_a_utf8_sequence);
 }

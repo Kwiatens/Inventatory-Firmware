@@ -294,6 +294,14 @@ Offline durability is managed by `OutboxStore` in its own ESP32 Non-Volatile Sto
 - **Failed reads**: `Preferences` answers a failed read with the default value, as if the key were missing. Never
   overwrite, erase or ask for something because of one such read: repeat it with `readSucceeds()`
   (`src/storage/nvs_retry.h`), and let a value that must not be lost read as invalid, not as zero.
+- **Failed lookups**: after one failed flash access NVS (ESP-IDF 4.4) gives up the page. Its keys look missing, however
+  often they are asked for, until the partition is opened again. Before a missing key in `outbox` counts as missing,
+  `OutboxStore::lookUp()` asks `nvs_get_stats()`, which fails while a page is given up. `OutboxStore::reload()` opens
+  the partition again. `nvs` is shared with the Wi-Fi driver, so only a restart opens that one again.
+- **Old values that come back**: a value written while a page is given up leaves its old copy on that page, and the
+  copy can win at a later restart. So a write counts only when flash still answers after it
+  (`OutboxStore::written()`), and `reload()` writes the header once more to get rid of a copy. Test every change here
+  with `host-tests/nvs/`, which runs the original NVS library.
 - **15-character namespace limit**: NVS namespace strings must not exceed 15
   characters plus null terminator. Longer strings fail silently with `KEY_TOO_LONG`.
 - **Per-record keys**: Each event is stored under its own key (`e0` through `e127`),
@@ -526,8 +534,8 @@ pio test -e waveshare_esp32s3_nano_usb
 ### Host unit tests (no device required)
 Builds the same Unity suite for the desktop, with stand-ins for the Arduino, ESP-IDF, NVS and
 mbedtls APIs (`host-tests/shim/`), and runs it. It also runs the whole firmware, `src/main.cpp`
-included, against a fake keypad, scanner module, PC and flash (`host-tests/app/`), and the pairing on
-the original NVS library with failing flash (`host-tests/nvs/`):
+included, against a fake keypad, scanner module, PC and flash (`host-tests/app/`), and the queue and the
+pairing on the original NVS library with failing flash (`host-tests/nvs/`):
 ```bash
 make -C host-tests test
 make -C host-tests SANITIZE=address,undefined test   # what CI runs

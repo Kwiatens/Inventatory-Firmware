@@ -6,6 +6,9 @@
 #include "InventatoryScanCore.h"
 #include "storage/nvs_retry.h"
 
+#include <nvs.h>
+#include <nvs_flash.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -82,6 +85,13 @@ String boundedString(const char* data, std::size_t capacity) {
   return value;
 }
 
+// True for a partition that never held a key. False also when flash does not answer.
+bool neverUsed(const char* partition) {
+  nvs_stats_t stats;
+  // A namespace takes one entry itself.
+  return nvs_get_stats(partition, &stats) == ESP_OK && stats.used_entries <= stats.namespace_count;
+}
+
 }  // namespace
 
 bool OutboxStore::begin(const char* namespaceName, const char* deviceId, uint32_t freshSequenceStart) {
@@ -99,13 +109,16 @@ bool OutboxStore::ensureStorage() {
   // refuse scans for the rest of the session.
   if (storageReady_) return true;
   if (namespaceName_.length() == 0 || namespaceName_.length() > kMaxNamespaceLength) return false;
-  // Both must open: a queue in the old place that cannot be read must not look like an empty one.
-  storageReady_ = prefs_.begin(namespaceName_.c_str(), false, kOutboxPartition) &&
-                  oldPrefs_.begin(namespaceName_.c_str(), false);
-  if (!storageReady_) {
+  storageReady_ = readSucceeds([&] {
+    // Both must open: a queue in the old place that cannot be read must not look like an empty one.
+    if (prefs_.begin(namespaceName_.c_str(), false, kOutboxPartition) &&
+        oldPrefs_.begin(namespaceName_.c_str(), false)) {
+      return true;
+    }
     prefs_.end();
     oldPrefs_.end();
-  }
+    return false;
+  });
   return storageReady_;
 }
 
@@ -114,6 +127,22 @@ void OutboxStore::end() {
   oldPrefs_.end();
   storageReady_ = false;
   loaded_ = false;
+}
+
+bool OutboxStore::reload() {
+  if (!reopen()) return false;
+  // A header written while NVS could not see the old one leaves a copy behind, and the copy can win at a later start.
+  // Another header replaces both. NVS does not write an equal one, so this one skips a number.
+  const auto healed = makeOutboxQueueState(head_, count_, tail_, nextSequence_ + 1U);
+  if (writeHeader(healed, generation_)) useQueue(healed, generation_);
+  return true;
+}
+
+bool OutboxStore::reopen() {
+  end();
+  // Only the partition of the queue. The other one is also used by the pairing, the settings and the Wi-Fi driver.
+  nvs_flash_deinit_partition(kOutboxPartition);
+  return ensureStorage() && load();
 }
 
 void OutboxStore::copyString(char* dest, std::size_t capacity, const String& value) {
@@ -168,13 +197,17 @@ bool OutboxStore::acceptPrefix(std::size_t accepted, uint16_t desktopPending) {
   desktopPending_ = desktopPending;
   if (!writeHeader(next, generation_)) {
     desktopPending_ = previous;
+    reload();
     return false;
   }
   const auto oldHead = head_;
   head_ = next.head;
   count_ = next.count;
   tail_ = next.tail;
-  for (std::size_t n = 0; n < accepted; ++n) eraseSlot(generation_, (oldHead + n) % kCapacity);
+  bool erased = true;
+  for (std::size_t n = 0; n < accepted; ++n) erased = eraseSlot(generation_, (oldHead + n) % kCapacity) && erased;
+  // What is left in a slot could come back in place of the next scan there.
+  if (!erased || !flashAnswers(prefs_)) reload();
   return true;
 }
 
@@ -187,13 +220,17 @@ bool OutboxStore::writeHeader(const OutboxQueueState& state, uint8_t generation)
   header.desktopPending = desktopPending_;
   header.nextSequence = state.nextSequence;
   header.takenOverEnd = takenOverEnd_;
-  return prefs_.putBytes(kHeaderKey, &header, sizeof(header)) == sizeof(header);
+  return written(prefs_.putBytes(kHeaderKey, &header, sizeof(header)) == sizeof(header));
 }
+
+// NVS writes the new value first and erases the old one after that. On a page that it gave up, the old value stays,
+// and it can be the one that the next start finds.
+bool OutboxStore::written(bool reported) const { return reported && flashAnswers(prefs_); }
 
 bool OutboxStore::writeSlot(uint8_t generation, std::size_t slot, const Record& record) {
   char key[8];
   slotKey(generation, slot, key);
-  return prefs_.putBytes(key, &record, sizeof(Record)) == sizeof(Record);
+  return written(prefs_.putBytes(key, &record, sizeof(Record)) == sizeof(Record));
 }
 
 bool OutboxStore::readRecord(Preferences& prefs, uint8_t generation, std::size_t slot, Record& record) {
@@ -204,24 +241,35 @@ bool OutboxStore::readRecord(Preferences& prefs, uint8_t generation, std::size_t
   });
 }
 
-void OutboxStore::eraseSlot(uint8_t generation, std::size_t slot) {
+bool OutboxStore::eraseSlot(uint8_t generation, std::size_t slot) {
   char key[8];
   slotKey(generation, slot, key);
-  if (prefs_.isKey(key)) prefs_.remove(key);
+  return !prefs_.isKey(key) || prefs_.remove(key);
 }
 
-bool OutboxStore::isStored(Preferences& prefs, const char* key) {
-  return readSucceeds([&] { return prefs.isKey(key); });
+// NVS says "not found" also about a key that it could not read. Only its statistics tell the difference: they fail
+// while a page is given up (nvs.h, nvs_get_stats).
+bool OutboxStore::flashAnswers(const Preferences& prefs) const {
+  nvs_stats_t stats;
+  return nvs_get_stats(&prefs == &oldPrefs_ ? NVS_DEFAULT_PART_NAME : kOutboxPartition, &stats) == ESP_OK;
 }
 
-OutboxStore::HeaderState OutboxStore::readHeader(StoredQueue& stored) {
+OutboxStore::KeyState OutboxStore::lookUp(Preferences& prefs, const char* key) const {
+  if (readSucceeds([&] { return prefs.isKey(key); })) return KeyState::Stored;
+  return flashAnswers(prefs) ? KeyState::Missing : KeyState::Unreadable;
+}
+
+OutboxStore::HeaderState OutboxStore::readHeader(StoredQueue& stored) const {
   auto& prefs = *stored.prefs;
   auto& header = stored.header;
-  if (!isStored(prefs, kHeaderKey)) return HeaderState::Absent;
+  const auto key = lookUp(prefs, kHeaderKey);
+  if (key == KeyState::Missing) return HeaderState::Absent;
+  if (key == KeyState::Unreadable) return HeaderState::Unreadable;
   const bool read = readSucceeds([&] {
     return prefs.getBytesLength(kHeaderKey) == stored.headerBytes &&
            prefs.getBytes(kHeaderKey, &header, stored.headerBytes) == stored.headerBytes;
   });
+  if (!read && !flashAnswers(prefs)) return HeaderState::Unreadable;
   if (!read || header.magic != kMagic) return HeaderState::Invalid;
   // Version 5 uses "e<n>" slots, version 6 "f<n>" slots. Any other version is another layout.
   if (header.version != kVersion && header.version != kVersionAltSlots) return HeaderState::OtherVersion;
@@ -292,9 +340,10 @@ void OutboxStore::eraseOldQueue() {
 }
 
 // The id the scans were queued under; empty when none is stored. False when there is one that cannot be read.
-bool OutboxStore::readDeviceId(Preferences& prefs, String& id) {
+bool OutboxStore::readDeviceId(Preferences& prefs, String& id) const {
   id = String();
-  if (!isStored(prefs, kDeviceIdKey)) return true;
+  const auto key = lookUp(prefs, kDeviceIdKey);
+  if (key != KeyState::Stored) return key == KeyState::Missing;
   return readSucceeds([&] {
     id = prefs.getString(kDeviceIdKey, "");
     return id.length() > 0;
@@ -492,8 +541,14 @@ bool OutboxStore::loadStoredQueue() {
     }
   }
 
+  if (stored.state == HeaderState::Unreadable) {
+    clear();
+    unreadable_ = true;
+    return false;
+  }
+
   if (stored.state != HeaderState::Absent) {
-    // Unreadable header: scans from another layout (e.g. after an OTA rollback), damage, out-of-range
+    // Refused header: scans from another layout (e.g. after an OTA rollback), damage, out-of-range
     // fields, or an empty header that could not be replaced. Leave the bytes for an operator repair.
     // Migration never runs here, so an older blob cannot overwrite a live queue.
     clear();
@@ -505,7 +560,12 @@ bool OutboxStore::loadStoredQueue() {
   // No header in either place: migrate an older layout. An unrecognised blob is kept and reported,
   // as it may hold the only copy of the queue.
   clear();
-  if (isStored(oldPrefs_, kLegacyStateKey)) {
+  const auto legacy = lookUp(oldPrefs_, kLegacyStateKey);
+  if (legacy == KeyState::Unreadable) {
+    unreadable_ = true;
+    return false;
+  }
+  if (legacy == KeyState::Stored) {
     const auto migration = migrateLegacyState();
     if (migration == MigrationResult::Migrated) {
       loaded_ = true;
@@ -515,6 +575,14 @@ bool OutboxStore::loadStoredQueue() {
     // WriteFailed: the old queue is still intact, so it is retried on the next boot.
     unreadable_ = migration == MigrationResult::NotRecognized;
     incompatible_ = unreadable_;
+    return false;
+  }
+
+  // NVS drops a damaged entry without a word. A queue that lost its header that way still has its scans and its
+  // device id, so only an operator may give it up.
+  if (!neverUsed(kOutboxPartition)) {
+    unreadable_ = true;
+    incompatible_ = true;
     return false;
   }
 
@@ -530,8 +598,7 @@ OutboxStore::EnqueueResult OutboxStore::enqueue(DeviceEventKind kind, const Stri
                                                 const String& encodedPartName) {
   const auto trimmed = trimCopy(code);
   if (trimmed.length() == 0 || trimmed.length() >= kCodeLen || value == 0) return EnqueueResult::Rejected;
-  if (!ensureStorage()) return EnqueueResult::StorageFailed;
-  if (!loaded_ && !load()) return EnqueueResult::StorageFailed;
+  if ((!loaded_ || !flashAnswers(prefs_)) && !reload()) return EnqueueResult::StorageFailed;
   if (full()) return EnqueueResult::QueueFull;
   // A scan stored under an id the next boot does not know would change its event id there.
   if (!settleDeviceId()) return EnqueueResult::StorageFailed;
@@ -549,12 +616,14 @@ OutboxStore::EnqueueResult OutboxStore::enqueue(DeviceEventKind kind, const Stri
   copyString(record.manufacturerPartNumber, sizeof(record.manufacturerPartNumber), manufacturerPartNumber);
   copyString(record.encodedPartName, sizeof(record.encodedPartName), encodedPartName);
   // Store the record before the header: a power cut leaves at most an unreferenced slot.
-  // If either write fails, the old header and RAM state still rule; the new slot is harmless.
-  if (!writeSlot(generation_, slot, record) || !writeHeader(next, generation_)) {
+  // If the first write fails, the old header still rules; the new slot is harmless.
+  if (writeSlot(generation_, slot, record) && writeHeader(next, generation_)) {
+    useQueue(next, generation_);
+  } else if (!reload() || tail_ != next.tail) {
+    // NVS can report a header as failed that is in flash all the same (ESP_ERR_NVS_REMOVE_FAILED). What it finds
+    // when it reads everything again is what the next start will find too.
     return EnqueueResult::StorageFailed;
   }
-
-  useQueue(next, generation_);
   if (created != nullptr) *created = fromRecord(record);
   return EnqueueResult::Queued;
 }
@@ -616,17 +685,24 @@ OutboxStore::RepairResult OutboxStore::discardUnreadableQueue(bool oldIsLost, st
 OutboxStore::RepairResult OutboxStore::repair(std::size_t& salvaged, std::size_t& dropped) {
   salvaged = 0;
   dropped = 0;
-  if (!storageReady_ || !unreadable_) return RepairResult::NothingToRepair;
+  if (!unreadable_) return RepairResult::NothingToRepair;
+  // The failure may have been a passing one. A scan that can be read again must not be given up.
+  if (reload()) return RepairResult::NothingToRepair;
+  if (!storageReady_) return RepairResult::StorageFailed;
 
   const auto stored = findStoredQueue();
+  if (stored.state == HeaderState::Unreadable) return RepairResult::StorageFailed;
   if (stored.state != HeaderState::Valid) {
     // An unreadable header cannot locate the records, so the whole queue is discarded.
     // Runs only after the operator confirms the repair.
     return discardUnreadableQueue(isOld(stored), dropped);
   }
 
-  if (load()) return RepairResult::NothingToRepair;  // The read failure was a passing one.
   takenOverEnd_ = isOld(stored) ? stored.header.nextSequence : stored.header.takenOverEnd;
+
+  String queuedUnder;
+  const bool nameIsKnown = readDeviceId(*stored.prefs, queuedUnder);
+  if (!nameIsKnown && !flashAnswers(*stored.prefs)) return RepairResult::StorageFailed;
 
   // Readable records go into the slot set that the current header does not use. The header write is the
   // single commit; a power cut before it leaves the old queue repairable again.
@@ -637,6 +713,7 @@ OutboxStore::RepairResult OutboxStore::repair(std::size_t& salvaged, std::size_t
   for (std::size_t offset = 0; offset < stored.header.count; ++offset) {
     const auto slot = (stored.header.head + offset) % stored.capacity;
     if (!readRecord(*stored.prefs, oldGeneration, slot, record)) {
+      if (!flashAnswers(*stored.prefs)) return RepairResult::StorageFailed;
       ++dropped;
     } else if (writeSlot(newGeneration, salvaged, record)) {
       ++salvaged;
@@ -651,8 +728,8 @@ OutboxStore::RepairResult OutboxStore::repair(std::size_t& salvaged, std::size_t
     takeOverNewerOldQueue();
   }
   // The operator gave up what cannot be read. That includes the id, or no scan could be stored again.
-  String queuedUnder;
-  if (!readDeviceId(prefs_, queuedUnder)) prefs_.putString(kDeviceIdKey, deviceId_);
+  if (!nameIsKnown) prefs_.putString(kDeviceIdKey, deviceId_);
+  if (salvaged > 0 && queuedUnder.length() > 0) deviceId_ = queuedUnder;
   settleDeviceId();
 
   loaded_ = true;

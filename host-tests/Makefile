@@ -9,7 +9,7 @@
 #
 # Programs:
 #   host_tests    the shared suite the device also runs (../test) and host-only unit tests (tests/).
-#   nvs_tests     the pairing on the real NVS library, on a chip whose flash fails (nvs/).
+#   nvs_tests     the queue and the pairing on the real NVS library, on a chip whose flash fails (nvs/).
 #   app_tests     the whole firmware, src/main.cpp included, on fake hardware (app/).
 # The Arduino, ESP-IDF and mbedtls APIs come from shim/. The crypto shims need the OpenSSL
 # development headers (libssl-dev).
@@ -56,12 +56,13 @@ APP_OBJS  := $(patsubst %.cpp,$(BUILD)/app-tests/%.o,$(filter-out app/rtc_memory
              $(BUILD)/src/storage/outbox_store.o $(BUILD)/src/setup/setup_state_store.o \
              $(BUILD)/app-tests/unity.o $(SHIM_OBJS)
 
-# The pairing on the NVS library that is in the firmware. The headers of the library win over the stand-ins with
-# the same names, and its warnings are not ours.
+# The queue and the pairing on the NVS library that is in the firmware. The headers of the library win over the
+# stand-ins with the same names, and its warnings are not ours.
 NVS_FLAGS  = $(subst -Ishim,-Invs/stubs -Invs -isystem vendor/esp-nvs -idirafter shim,$(CXXFLAGS)) \
              -DLINUX_TARGET -DNO_DEBUG_STORAGE
 NVS_OBJS  := $(patsubst %.cpp,$(BUILD)/nvs/%.o,$(wildcard nvs/*.cpp) $(wildcard vendor/esp-nvs/*.cpp)) \
-             $(BUILD)/nvs/src/setup/setup_state_store.o $(BUILD)/vendor/unity/unity.o $(SHIM_OBJS)
+             $(BUILD)/nvs/src/storage/outbox_store.o $(BUILD)/nvs/src/setup/setup_state_store.o \
+             $(BUILD)/vendor/unity/unity.o $(SHIM_OBJS)
 
 OBJS := $(sort $(UNIT_OBJS) $(FIRMWARE_OBJS) $(APP_OBJS) $(NVS_OBJS))
 

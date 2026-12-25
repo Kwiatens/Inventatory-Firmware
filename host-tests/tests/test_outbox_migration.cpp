@@ -19,6 +19,7 @@ void runHostOutboxMigrationTests();
 
 void test_host_outbox_version4_queue_migrates_in_order_across_the_wrap();
 void test_host_outbox_version2_queue_migrates_with_its_values();
+void test_host_outbox_a_legacy_blob_that_flash_does_not_give_is_not_forgotten();
 void test_host_outbox_failed_migration_write_keeps_the_legacy_blob();
 void test_host_outbox_power_cut_at_every_migration_write_keeps_the_queue();
 void test_host_outbox_one_failed_migration_write_loses_nothing();
@@ -182,6 +183,28 @@ void test_host_outbox_version2_queue_migrates_with_its_values() {
   TEST_ASSERT_EQUAL_UINT32(7, outbox.nextSequence());
 }
 
+// The blob lies in the partition "nvs". When that does not answer, there is no telling whether there is one.
+void test_host_outbox_a_legacy_blob_that_flash_does_not_give_is_not_forgotten() {
+  const V4State blob = makeV4Wrapped(40);
+  bool failed = true;
+  for (long long good = 0; failed; ++good) {
+    host_nvs::reset();
+    storeLegacy(&blob, sizeof(blob));
+    OutboxStore outbox;
+    TEST_ASSERT_TRUE(outbox.begin(kNamespace, kDevice));
+    const auto before = host_nvs::reads();
+    host_nvs::faults().losePageAtRead = good;
+    outbox.load();
+    failed = host_nvs::reads() - before > good;
+
+    host_nvs::reboot();
+    OutboxStore rebooted;
+    TEST_ASSERT_TRUE(bootOutbox(rebooted));
+    const char* const codes[] = {"A1", "B2", "C3"};
+    expectCodes(rebooted, codes, 3);
+  }
+}
+
 void test_host_outbox_failed_migration_write_keeps_the_legacy_blob() {
   const V4State blob = makeV4Wrapped(40);
   storeLegacy(&blob, sizeof(blob));
@@ -277,6 +300,7 @@ void test_host_outbox_version4_sized_blob_of_another_version_is_refused_and_kept
 void runHostOutboxMigrationTests() {
   RUN_TEST(test_host_outbox_version4_queue_migrates_in_order_across_the_wrap);
   RUN_TEST(test_host_outbox_version2_queue_migrates_with_its_values);
+  RUN_TEST(test_host_outbox_a_legacy_blob_that_flash_does_not_give_is_not_forgotten);
   RUN_TEST(test_host_outbox_failed_migration_write_keeps_the_legacy_blob);
   RUN_TEST(test_host_outbox_power_cut_at_every_migration_write_keeps_the_queue);
   RUN_TEST(test_host_outbox_one_failed_migration_write_loses_nothing);
