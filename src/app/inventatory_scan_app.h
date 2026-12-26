@@ -262,9 +262,9 @@ class InventatoryScanApp {
   // The screen the fault details were opened from, so C returns to it.
   State faultDetailReturn_ = State::Idle;
   PendingScanType pendingScanType_ = PendingScanType::None;
-  std::atomic<PowerMode> powerMode_{PowerMode::Normal};
+  PowerMode powerMode_ = PowerMode::Normal;
   std::atomic_bool wifiStarted_{false};
-  std::atomic_bool wifiConnectedReported_{false};
+  bool wifiConnectedReported_ = false;
   // Re-pair confirmation opened by holding #; C returns to Ready.
   bool reprovisionFromHold_ = false;
   // An update runs Connecting (Wi-Fi and the desktop's offer), AwaitConsent (A installs, C declines),
@@ -284,7 +284,7 @@ class InventatoryScanApp {
   FirmwarePackageHeader otaHeader_;
   // Last percent drawn; redraw only when it changes.
   int otaDisplayedPercent_ = -1;
-  std::atomic_bool pcOnline_{false};
+  bool pcOnline_ = false;
   bool syncInFlight_ = false;
   std::atomic_bool networkStarted_{false};
   std::atomic_bool networkInitializationComplete_{false};

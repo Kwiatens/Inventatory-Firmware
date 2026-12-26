@@ -172,14 +172,6 @@ bool InventatoryScanApp::queueSyncJob(const String& requestId, const String& pay
 }
 
 void InventatoryScanApp::reconnectWiFiWorker() {
-  if (!wifiStarted_) {
-    return;
-  }
-
-  if (powerMode_ == PowerMode::Standby) {
-    return;
-  }
-
   if (WiFi.status() == WL_CONNECTED) {
     if (!wifiConnectedReported_) {
       wifiConnectedReported_ = true;
@@ -191,7 +183,6 @@ void InventatoryScanApp::reconnectWiFiWorker() {
   }
 
   wifiConnectedReported_ = false;
-  pcOnline_ = false;
   if (lastReconnectAttempt_ != 0 && millis() - lastReconnectAttempt_ < WIFI_RECONNECT_INTERVAL_MS) {
     return;
   }

@@ -31,9 +31,7 @@ void InventatoryScanApp::enterStandby() {
   resetPending();
   otaRequested_ = false;
   otaActive_ = false;
-  lastReconnectAttempt_ = 0;
   lastSyncAttempt_ = 0;
-  wifiConnectedReported_ = false;
 
   networkPowerOffRequested_ = true;
   // An acknowledgement left from an update that just ended would leave Wi-Fi on.
@@ -57,7 +55,6 @@ void InventatoryScanApp::exitStandby() {
   const bool scannerReady = scanner_.resume();
   networkPowerOffRequested_ = false;
   networkPaused_ = false;
-  wifiConnectedReported_ = false;
   lastReconnectAttempt_ = 0;
   lastSyncAttempt_ = 0;
   powerMode_ = PowerMode::Normal;
