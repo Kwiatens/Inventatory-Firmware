@@ -51,13 +51,13 @@ class PcLink {
 
   // The task ends what it does and rests until resume(). paused() says when. A search for the PC takes 3 s.
   void requestPause(WifiInPause wifi);
-  bool paused() const { return paused_; }
+  bool paused() const { return pauseRequested_ && paused_; }
   // Waits for it, with Wi-Fi off. False when it took too long, and then the pause is taken back. The usual limit is
   // longer than a request (0.6 s) and too short to make power off feel stuck.
   bool pauseAndWait(unsigned long timeoutMs = 1000UL);
   void resume();
 
-  // A firmware update uses the connection from core 1, and only in a pause.
+  // A firmware update uses the connection from core 1. Refused outside a pause.
   bool postFirmware(const char* path, const String& body, int& status, String& response);
   const char* lastFailure() const { return client_.lastFailure(); }
   // Joins again when needed. True when Wi-Fi is there.

@@ -111,6 +111,7 @@ void PcLink::resume() {
 }
 
 bool PcLink::postFirmware(const char* path, const String& body, int& status, String& response) {
+  if (!paused()) return false;
   return client_.postFirmware(path, body, status, response);
 }
 

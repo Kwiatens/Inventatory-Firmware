@@ -197,9 +197,25 @@ APP_TEST(test_link_turns_wifi_off_or_keeps_it) {
   TEST_ASSERT_FALSE(it.link.keepWifiInPause());
   host_tasks::sleep(3000);
   TEST_ASSERT_TRUE(it.link.keepWifiInPause());
-  int status = 0;
-  String answer;
-  TEST_ASSERT_TRUE(it.link.postFirmware("/api/v1/device/firmware/offer", "{}", status, answer));
+}
+
+APP_TEST(test_link_lets_an_update_use_the_connection_only_in_a_pause) {
+  Setting it;
+  it.startAndConnect();
+  const auto ask = [&] {
+    int status = 0;
+    String answer;
+    return it.link.postFirmware("/api/v1/device/firmware/offer", "{}", status, answer) && status == 200;
+  };
+  TEST_ASSERT_FALSE(ask());
+  it.link.requestPause(PcLink::WifiInPause::Keep);
+  TEST_ASSERT_FALSE(ask());
+  host_tasks::sleep(50);
+  TEST_ASSERT_TRUE(ask());
+  // At once, although the task has not looked yet.
+  it.link.resume();
+  TEST_ASSERT_FALSE(ask());
+  TEST_ASSERT_EQUAL_INT(1, it.pc.requests());
 }
 
 APP_TEST(test_link_joins_wifi_again_after_every_pause) {
