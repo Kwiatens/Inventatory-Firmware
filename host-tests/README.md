@@ -58,6 +58,21 @@ APP_TEST(test_app_a_lost_answer_does_not_count_a_scan_twice) {
 `build/app_tests lost_answer --trace` runs the tests with that text in their name and
 prints every screen and log line.
 
+## Comparing two versions
+
+`build/app_tests --record <folder>` writes down every drawing command, every request to the
+PC and every write to flash, in three files per test and without times. A change that should
+change nothing gives the same files as the version before it:
+
+```sh
+build/app_tests --record before          # on the old version
+build/app_tests --record after           # on the new one, with the same tests
+diff -r before after
+```
+
+Do it with `--core0-first` too. `test_app_a_whole_day_through_every_screen` takes one scanner
+through every mode and every screen, so a new screen belongs in it as well.
+
 ## Flash that fails
 
 NVS answers a failed flash access in ways that nobody would guess, such as an old value that
