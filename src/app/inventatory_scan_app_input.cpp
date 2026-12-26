@@ -140,7 +140,7 @@ void InventatoryScanApp::handleScan(const String& code) {
     // Look up by DigiKey part number, or a Mouser bag's P field, which the desktop matches as the part's SKU;
     // manufacturer number is display only.
     activeLookupCode_ = trimCopy(decoded.auxiliaryPartNumber);
-    activeLookupId_ = clientConfig_.deviceId + String("-lookup-") + String(lookupSequence_++);
+    activeLookupId_ = link_.deviceId() + String("-lookup-") + String(lookupSequence_++);
     lookupMissCount_ = 0;
     setAwaitingQuantity(trimmed);
     display_.showQuantity("Checking inventory", String("Part ") + scannedCode_,
@@ -168,7 +168,7 @@ void InventatoryScanApp::handleScan(const String& code) {
     // The desktop matches lookups on SKU, which a TME label fills with its TME symbol. The
     // manufacturer part number is not searched, so it would never find the part.
     activeLookupCode_ = tmeLabel.symbol;
-    activeLookupId_ = clientConfig_.deviceId + String("-lookup-") + String(lookupSequence_++);
+    activeLookupId_ = link_.deviceId() + String("-lookup-") + String(lookupSequence_++);
     lookupMissCount_ = 0;
     setAwaitingQuantity(trimmed);
     display_.showQuantity("Checking inventory", String("Part ") + scannedCode_,
@@ -191,7 +191,7 @@ void InventatoryScanApp::handleScan(const String& code) {
     quantity_.setDefaultValue(1);
     pendingScanType_ = PendingScanType::InventatoryQuantity;
     activeLookupCode_ = trimmed;
-    activeLookupId_ = clientConfig_.deviceId + String("-lookup-") + String(lookupSequence_++);
+    activeLookupId_ = link_.deviceId() + String("-lookup-") + String(lookupSequence_++);
     lookupMissCount_ = 0;
     setAwaitingQuantity(trimmed);
     display_.showQuantity("Checking inventory", String("Code ") + trimmed,
@@ -544,7 +544,7 @@ void InventatoryScanApp::handleAddSubtract(bool add) {
 
 void InventatoryScanApp::confirmReprovision() {
   // The worker stops between two steps, and one search for the old PC alone takes 3 s.
-  const bool paused = pauseNetworkForSetupTransition(6000UL);
+  const bool paused = link_.pauseAndWait(6000UL);
   const bool erased = paused && setupStore_.clear();
   if (!erased) display_.showLocalFailure(localFailure("local-reset", kPairingClearFailedCode, "Could not clear pairing"));
   if (!paused) {
