@@ -197,11 +197,6 @@ void InventatoryScanApp::reconnectWiFiWorker() {
   }
   lastReconnectAttempt_ = millis();
 
-  if (provisionedSettings_.wifiSsid.length() == 0) {
-    deviceLog.println("Wi-Fi setup is incomplete; staying offline.");
-    return;
-  }
-
   deviceLog.println("Reconnecting to saved local Wi-Fi.");
   WiFi.begin(provisionedSettings_.wifiSsid.c_str(), provisionedSettings_.wifiPassword.c_str());
 }

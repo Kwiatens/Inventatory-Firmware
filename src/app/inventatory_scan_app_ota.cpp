@@ -89,7 +89,7 @@ void InventatoryScanApp::requestOtaUpdate() {
     deviceLog.println("OTA update already requested.");
     return;
   }
-  if (setupMode_ || provisionedSettings_.wifiSsid.length() == 0) {
+  if (setupMode_) {
     deviceLog.println("OTA update ignored because setup is incomplete.");
     return;
   }
@@ -123,12 +123,6 @@ void InventatoryScanApp::requestOtaUpdate() {
 
 bool InventatoryScanApp::serviceOta() {
   if (!otaRequested_) {
-    return false;
-  }
-
-  if (provisionedSettings_.wifiSsid.length() == 0) {
-    deviceLog.println("OTA request ignored because setup is incomplete.");
-    recoverFromOtaFailure();
     return false;
   }
 
@@ -334,13 +328,6 @@ void InventatoryScanApp::finishOtaQuietly() {
 bool InventatoryScanApp::ensureWiFiForOta() {
   if (WiFi.isConnected()) {
     return true;
-  }
-
-  if (provisionedSettings_.wifiSsid.length() == 0) {
-    deviceLog.println("OTA request ignored because setup is incomplete.");
-    otaRequested_ = false;
-    otaActive_ = false;
-    return false;
   }
 
   if (WiFi.getMode() != WIFI_STA) {

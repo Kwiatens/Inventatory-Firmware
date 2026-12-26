@@ -67,10 +67,6 @@ void InventatoryScanApp::exitStandby() {
     deviceLog.println("Scanner resume failed; verify the GM65 connection and profile.");
     display_.showLocalFailure(localFailure("local-scanner", kScannerFaultCode, "Check scanner cable"));
   }
-
-  if (provisionedSettings_.wifiSsid.length() == 0) {
-    deviceLog.println("Standby exit complete; Wi-Fi remains offline.");
-  }
 }
 
 void InventatoryScanApp::logState(const char* reason) const {
@@ -288,10 +284,8 @@ void InventatoryScanApp::persistContrast() {
 
 DisplayConnectivityState InventatoryScanApp::connectivityState() const {
   if (!WiFi.isConnected()) {
-    if (provisionedSettings_.wifiSsid.length() > 0 && powerMode_ == PowerMode::Normal) {
-      return DisplayConnectivityState::WifiConnecting;
-    }
-    return DisplayConnectivityState::Offline;
+    return powerMode_ == PowerMode::Normal ? DisplayConnectivityState::WifiConnecting
+                                           : DisplayConnectivityState::Offline;
   }
   if (!pcOnline_) return DisplayConnectivityState::PcSearching;
   if (!outbox_.empty() || outbox_.desktopPending() || pendingResultAck_.length() > 0 || activeLookupId_.length() > 0 ||
