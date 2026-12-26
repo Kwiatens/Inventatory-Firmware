@@ -14,8 +14,6 @@
 #include "storage/queue_partition.h"
 #include "power/sleep_pins.h"
 
-#include <WiFi.h>
-
 #include <cstddef>
 
 namespace inventatory_scan {
@@ -62,27 +60,17 @@ static_assert(sizeof(kOutboxNamespace) <= 16, "NVS namespace exceeds ESP32's 15-
 // Boot splash hold; the mark blooms in over its first part.
 constexpr unsigned long kBootSplashHoldMs = 1200UL;
 
-// Per-step timeout when starting the network worker.
-constexpr unsigned long kNetworkStepTimeoutMs = 1000UL;
-
-// Waits for done() for up to kNetworkStepTimeoutMs; true if it became true in time.
-template <typename Done>
-bool waitFor(Done done) {
-  const unsigned long deadline = millis() + kNetworkStepTimeoutMs;
-  while (!done() && static_cast<long>(deadline - millis()) > 0) delay(1);
-  return done();
-}
-
 }  // namespace
 
 bool InventatoryScanApp::begin() {
   deviceLog.println("Inventatory Scanner R1 booting");
   // A wake from power off leaves the scanner, LCD and backlight pins held; nothing reaches them until released.
   releaseDeepSleepPins();
-  // Before any WiFi.mode(): the driver picks flash or RAM storage once, at its first start, and in flash
-  // it keeps its own copy of the SSID, password and PMK. A copy left by an earlier build is erased too.
-  WiFi.persistent(false);
-  const bool paired = setupStore_.open(provisionedSettings_);
+  link_.begin(DEVICE_ID);
+  ProvisionedSettings pairing;
+  const bool paired = setupStore_.open(pairing);
+  link_.setPairing(pairing);
+  // One that an earlier build left in flash.
   if (!SetupStateStore::clearWifiDriverCopy()) deviceLog.println("Could not erase the Wi-Fi driver's stored settings.");
   display_.begin();
   // Lit for the splash; the configured mode takes over in loop().
@@ -148,18 +136,12 @@ bool InventatoryScanApp::begin() {
   display_.showBoot({});
   display_.tick();
   powerMode_ = PowerMode::Normal;
-  otaRequested_ = false;
-  otaActive_ = false;
   lastSyncAttempt_ = 0;
   // Drawn at the first label print, once Wi-Fi runs: before the radio starts esp_random() is only
   // pseudo-random, and a nonce repeated across boots could match a print result the desktop cached.
   bootNonce_ = 0;
   syncSequence_ = 1;
   lookupSequence_ = 1;
-
-  clientConfig_.deviceId = DEVICE_ID;
-  clientConfig_.fallbackHost = FALLBACK_HOST;
-  clientConfig_.fallbackPort = FALLBACK_PORT;
 
   display_.setQueueCapacity(OutboxStore::kCapacity);
   // A new or erased outbox starts at a random sequence point, so event ids cannot repeat.
@@ -172,16 +154,16 @@ bool InventatoryScanApp::begin() {
     if (!outbox_.load()) {
       deviceLog.println("The stored scans cannot be read.");
     }
-    if (outbox_.deviceId() != clientConfig_.deviceId) {
+    if (outbox_.deviceId() != link_.deviceId()) {
       deviceLog.println("Queued scans belong to the previous device id; keeping it until they are sent.");
-      clientConfig_.deviceId = outbox_.deviceId();
+      link_.setDeviceId(outbox_.deviceId());
     }
     deviceLog.printf("Outbox ready: %u queued, %u free NVS entries.\r\n", static_cast<unsigned>(outbox_.size()),
                   static_cast<unsigned>(outbox_.freeStorageEntries()));
   }
   if (!paired) {
     setupMode_ = true;
-    if (!provisioning_.begin(clientConfig_.deviceId)) {
+    if (!provisioning_.begin(link_.deviceId())) {
       deviceLog.println("BLE provisioning could not start");
       display_.showBoot("Bluetooth error", kBluetoothStartFailedCode);
       display_.tick();
@@ -191,7 +173,7 @@ bool InventatoryScanApp::begin() {
     display_.tick();
     return true;
   }
-  if (beginNormalRuntime(provisionedSettings_)) return true;
+  if (beginNormalRuntime()) return true;
   deviceLog.println("Normal runtime initialization failed; returning to BLE setup");
   return enterSetupAfterRuntimeFailure();
 }
@@ -218,9 +200,7 @@ void InventatoryScanApp::loop() {
   InventatoryKeyEvent event;
   while (keypadPoll(event)) {
     handleKey(event);
-    if (otaRequested_) {
-      break;
-    }
+    if (updating()) break;
   }
 
   if (powerMode_ == PowerMode::Standby) {
@@ -247,42 +227,8 @@ void InventatoryScanApp::loop() {
   delay(2);
 }
 
-bool InventatoryScanApp::beginNormalRuntime(const ProvisionedSettings& settings) {
-  provisionedSettings_ = settings;
-  otaRequested_ = false;
-  otaActive_ = false;
-  clientConfig_.token = settings.deviceToken;
-  clientConfig_.transportCounterStore = &setupStore_;
-
-  if (networkTask_.load() == nullptr) {
-    networkInitializationComplete_ = false;
-    networkInitializationSucceeded_ = false;
-    networkStarted_ = false;
-    wifiStarted_ = false;
-    networkPauseAcknowledged_ = false;
-    networkPowerOffRequested_ = false;
-    networkPaused_ = false;
-    if (!startNetworkWorker()) return false;
-  }
-
-  const auto taskGone = [this]() { return networkTask_.load() == nullptr; };
-  waitFor([&]() { return taskGone() || networkInitializationComplete_.load(); });
-  if (!networkInitializationComplete_ || !networkInitializationSucceeded_ || taskGone()) return false;
-
-  waitFor([&]() { return taskGone() || networkStarted_.load(); });
-  if (!networkStarted_ || taskGone()) return false;
-
-  if (networkPaused_) {
-    waitFor([&]() { return taskGone() || networkPauseAcknowledged_.load(); });
-    if (!taskGone() && !networkPauseAcknowledged_) return false;
-
-    networkPowerOffRequested_ = false;
-    networkPaused_ = false;
-    waitFor([&]() { return taskGone() || !networkPauseAcknowledged_.load(); });
-    if (taskGone() || networkPauseAcknowledged_) return false;
-  }
-
-  sendDebugMessage("boot");
+bool InventatoryScanApp::beginNormalRuntime() {
+  if (!link_.start()) return false;
   logState("boot");
   updateConnectivityDisplay();
   display_.showReady();
@@ -292,7 +238,7 @@ bool InventatoryScanApp::beginNormalRuntime(const ProvisionedSettings& settings)
 
 bool InventatoryScanApp::enterSetupAfterRuntimeFailure() {
   setupMode_ = true;
-  if (!pauseNetworkForSetupTransition()) {
+  if (!link_.pauseAndWait()) {
     setupRestartPending_ = true;
     display_.showBoot("Network busy");
     display_.tick();
@@ -300,7 +246,7 @@ bool InventatoryScanApp::enterSetupAfterRuntimeFailure() {
   }
 
   setupRestartPending_ = false;
-  if (!provisioning_.begin(clientConfig_.deviceId)) {
+  if (!provisioning_.begin(link_.deviceId())) {
     deviceLog.println("BLE provisioning could not restart after runtime failure");
     display_.showBoot("Bluetooth error", kBluetoothStartFailedCode);
     display_.tick();
@@ -326,19 +272,17 @@ void InventatoryScanApp::serviceProvisioning() {
 
   ProvisionedSettings request;
   if (provisioning_.takeRequest(request)) {
-    provisionedSettings_ = request;
     setupWifiConnecting_ = true;
     setupWifiStartedAt_ = millis();
-    WiFi.mode(WIFI_STA);
-    WiFi.begin(request.wifiSsid.c_str(), request.wifiPassword.c_str());
+    link_.tryPairing(request);
     display_.showSetup(provisioning_.pairingCode(), "CONNECTING WIFI");
   }
   if (!setupWifiConnecting_) return;
-  if (WiFi.status() == WL_CONNECTED) {
+  if (link_.wifiConnected()) {
     setupWifiConnecting_ = false;
     // Keep the record incomplete until the runtime starts, so a reset during BLE teardown
     // returns to setup rather than booting into an unreachable runtime.
-    if (!setupStore_.savePending(provisionedSettings_)) {
+    if (!setupStore_.savePending(link_.pairing())) {
       provisioning_.setResult(false, "SAVE FAILED");
       display_.showSetup(provisioning_.pairingCode(), "SAVE FAILED");
       display_.tick();
@@ -352,7 +296,7 @@ void InventatoryScanApp::serviceProvisioning() {
     provisioning_.end();
     setupMode_ = false;
     scanner_.flushInput();
-    if (!beginNormalRuntime(provisionedSettings_) || !setupStore_.commit()) {
+    if (!beginNormalRuntime() || !setupStore_.commit()) {
       // Bluetooth was released and cannot restart this boot. The setup record is still incomplete,
       // so the restart opens pairing again.
       deviceLog.println("Provisioning: normal runtime did not become ready; restarting into BLE setup");
@@ -367,7 +311,7 @@ void InventatoryScanApp::serviceProvisioning() {
   }
   if (millis() - setupWifiStartedAt_ > 20000UL) {
     setupWifiConnecting_ = false;
-    WiFi.disconnect(false);
+    link_.leaveWifi();
     provisioning_.setResult(false, "WIFI FAILED");
     display_.showSetup(provisioning_.pairingCode(), "WIFI FAILED");
   }
