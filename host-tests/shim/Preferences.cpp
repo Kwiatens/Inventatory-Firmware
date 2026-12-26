@@ -48,6 +48,11 @@ void inject(const Faults& faults) {
 long long reads() { return readCount; }
 long long writes() { return writeCount; }
 
+std::FILE*& writeLog() {
+  static std::FILE* log = nullptr;
+  return log;
+}
+
 void reset() {
   storage().clear();
   lateWrites.clear();
@@ -150,6 +155,7 @@ bool allowWrite(const std::string& name) {
   countWriteWhileLost(name);
   if (isTheOne(currentFaults.stopChipAfterWrites)) host_tasks::stopChip(host_tasks::ChipStop::PowerCut);
   ++writeCount;
+  if (writeLog() != nullptr) std::fprintf(writeLog(), "%s\n", name.c_str());
   if (isTheOne(currentFaults.losePageAtWrite)) lostToWrites.insert(partitionOf(name));
   if (lostToWrites.count(partitionOf(name)) > 0) return false;
   if (currentFaults.failWrites) return false;
