@@ -24,6 +24,7 @@ It runs on Linux. On Windows, use WSL.
 | Host-only suites | `tests/*.cpp` | Tests of one class that need the NVS or network stand-in, and tests of the stand-ins. |
 | Flash tests | `nvs/test_*.cpp` | The queue and the pairing on the NVS library that is in the firmware, on a chip whose flash fails. |
 | App tests | `app/test_*.cpp` | The whole firmware, `src/main.cpp` included. A test scans labels, presses keys, reads the screen, cuts the power, and checks what the PC booked. |
+| Network tests | `app/test_network.cpp` | `PcLink` without the rest: requests, answers and pauses. They are in the app tests because those run both cores. |
 
 `main.cpp` runs the first two in one program, `host_tests`. The flash tests are a second
 program, `nvs_tests`, and the app tests a third, `app_tests`.
@@ -57,6 +58,21 @@ APP_TEST(test_app_a_lost_answer_does_not_count_a_scan_twice) {
 
 `build/app_tests lost_answer --trace` runs the tests with that text in their name and
 prints every screen and log line.
+
+## Comparing two versions
+
+`build/app_tests --record <folder>` writes down every drawing command, every request to the
+PC and every write to flash, in three files per test and without times. A change that should
+change nothing gives the same files as the version before it:
+
+```sh
+build/app_tests --record before          # on the old version
+build/app_tests --record after           # on the new one, with the same tests
+diff -r before after
+```
+
+Do it with `--core0-first` too. `test_app_a_whole_day_through_every_screen` takes one scanner
+through every mode and every screen, so a new screen belongs in it as well.
 
 ## Flash that fails
 

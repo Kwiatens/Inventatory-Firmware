@@ -13,7 +13,7 @@
 #include "display/display_controller.h"
 #include "gm65/gm65_scanner.h"
 #include "keypad/keypad.h"
-#include "net/inventatory_client.h"
+#include "net/pc_link.h"
 #include "power/battery_monitor.h"
 #include "InventatoryScanOutbox.h"
 #include "storage/outbox_store.h"
@@ -21,12 +21,6 @@
 #include "storage/device_settings_store.h"
 #include "setup/ble_provisioning.h"
 #include "setup/setup_state_store.h"
-
-#include <freertos/FreeRTOS.h>
-#include <freertos/semphr.h>
-#include <freertos/task.h>
-
-#include <atomic>
 
 namespace inventatory_scan {
 
@@ -91,11 +85,6 @@ class InventatoryScanApp {
   void requestOtaUpdate();
   // The desktop's sync response says whether it offers an update; the Ready screen shows it.
   void noteFirmwareOffer(bool offered);
-  void sendDebugMessage(const String& message, const String& level = "info");
-  bool startNetworkWorker();
-  static void networkTaskEntry(void* context);
-  void networkTaskLoop();
-  bool queueSyncJob(const String& requestId, const String& payload);
   void processNetworkResult();
   bool serviceOta();
   void fetchOtaOffer();
@@ -105,7 +94,6 @@ class InventatoryScanApp {
   void sendOtaStatus(const char* state, const char* error, const char* reason);
   void failOtaUpdate(FirmwareCheck check);
   void finishOtaQuietly();
-  bool ensureWiFiForOta();
   void recoverFromOtaFailure();
   void abandonOtaWait(const char* reason, bool showFailure);
   void enterStandby();
@@ -152,7 +140,6 @@ class InventatoryScanApp {
   bool scannerFaulted() const;
   DisplayConnectivityState connectivityState() const;
   String syncMode() const;
-  void reconnectWiFiWorker();
   void logState(const char* reason) const;
   void setAwaitingQuantity(const String& label);
   void resetPending();
@@ -184,18 +171,14 @@ class InventatoryScanApp {
   void refreshQuickLabels();
   void persistContrast();
   void serviceProvisioning();
-  bool beginNormalRuntime(const ProvisionedSettings& settings);
+  bool beginNormalRuntime();
   bool enterSetupAfterRuntimeFailure();
-  // False when the network worker did not stop in time, and then it goes on.
-  bool pauseNetworkForSetupTransition(unsigned long timeoutMs = 1000UL);
-  void resumeNetworkAfterSetupTransition();
 
   Gm65Scanner scanner_;
   OutboxStore outbox_;
   DeviceSettingsStore deviceSettings_;
   SetupStateStore setupStore_;
   BleProvisioning provisioning_;
-  ProvisionedSettings provisionedSettings_;
   DisplayController display_;
   BatteryMonitor battery_;
   BatteryTracker batteryTracker_;
@@ -247,8 +230,7 @@ class InventatoryScanApp {
   bool powerOffWarning_ = false;
   // Any key or scan keeps the backlight lit in the Auto modes.
   unsigned long lastUserActivityAt_ = 0;
-  InventatoryClient client_;
-  InventatoryClientConfig clientConfig_;
+  PcLink link_{setupStore_};
   QuantityComposer quantity_;
   // The whole text of the label whose amount is open, and when the module last read it.
   String openLabel_;
@@ -263,9 +245,7 @@ class InventatoryScanApp {
   // The screen the fault details were opened from, so C returns to it.
   State faultDetailReturn_ = State::Idle;
   PendingScanType pendingScanType_ = PendingScanType::None;
-  std::atomic<PowerMode> powerMode_{PowerMode::Normal};
-  std::atomic_bool wifiStarted_{false};
-  std::atomic_bool wifiConnectedReported_{false};
+  PowerMode powerMode_ = PowerMode::Normal;
   // Re-pair confirmation opened by holding #; C returns to Ready.
   bool reprovisionFromHold_ = false;
   // An update runs Connecting (Wi-Fi and the desktop's offer), AwaitConsent (A installs, C declines),
@@ -285,41 +265,18 @@ class InventatoryScanApp {
   FirmwarePackageHeader otaHeader_;
   // Last percent drawn; redraw only when it changes.
   int otaDisplayedPercent_ = -1;
-  std::atomic_bool pcOnline_{false};
-  bool syncInFlight_ = false;
-  std::atomic_bool networkStarted_{false};
-  std::atomic_bool networkInitializationComplete_{false};
-  std::atomic_bool networkInitializationSucceeded_{false};
+  bool pcOnline_ = false;
   bool setupMode_ = false;
   bool setupRestartPending_ = false;
   bool setupWifiConnecting_ = false;
   unsigned long setupWifiStartedAt_ = 0;
-  std::atomic_bool networkPaused_{false};
-  std::atomic_bool networkPauseAcknowledged_{false};
-  std::atomic_bool networkPowerOffRequested_{false};
-  std::atomic<TaskHandle_t> networkTask_{nullptr};
-  std::atomic_bool networkTaskStartReleased_{false};
-  // Read by Core 1 at any time, so atomic. Never freed while the app runs.
-  std::atomic<SemaphoreHandle_t> networkMutex_{nullptr};
-  bool syncJobPending_ = false;
-  String syncJobRequestId_;
-  String syncJobPayload_;
-  bool syncResultPending_ = false;
-  String syncResultRequestId_;
-  bool syncResultSent_ = false;
-  int syncResultStatus_ = 0;
-  String syncResultBody_;
-  bool debugJobPending_ = false;
-  String debugJobMessage_;
-  String debugJobLevel_;
   String pendingResultAck_;
   // Scans numbered below this were made without the PC; the queue screen reports them together.
   uint32_t localModeSequenceEnd_ = 0;
   String activeLookupId_;
   String activeLookupCode_;
-  std::atomic_ulong lastReconnectAttempt_{0};
-  // Written by Core 0 (reconnect) and Core 1 (sync and result handling).
-  std::atomic_ulong lastSyncAttempt_{0};
+  // 0 syncs at once.
+  unsigned long lastSyncAttempt_ = 0;
   // Set on the first loop() pass. A deliberate power off or restart after it confirms a pending OTA image;
   // a refusal during begin(), such as the low-battery notice, proves nothing and leaves it pending.
   bool loopStarted_ = false;

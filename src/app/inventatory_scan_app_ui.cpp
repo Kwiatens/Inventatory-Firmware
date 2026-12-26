@@ -31,20 +31,14 @@ void InventatoryScanApp::enterStandby() {
   resetPending();
   otaRequested_ = false;
   otaActive_ = false;
-  lastReconnectAttempt_ = 0;
   lastSyncAttempt_ = 0;
-  wifiConnectedReported_ = false;
 
-  networkPowerOffRequested_ = true;
-  // An acknowledgement left from an update that just ended would leave Wi-Fi on.
-  networkPauseAcknowledged_ = false;
-  networkPaused_ = true;
+  link_.requestPause(PcLink::WifiInPause::Off);
   scanner_.suspend();
   powerMode_ = PowerMode::Standby;
   pcOnline_ = false;
   display_.setStandby(true);
   deviceLog.println("Standby mode active. Hold D again to wake.");
-  sendDebugMessage("standby entered", "warn");
 }
 
 void InventatoryScanApp::exitStandby() {
@@ -56,10 +50,7 @@ void InventatoryScanApp::exitStandby() {
   // Waking from an energy-saving sleep restarts the sequence.
   if (energyPhase_ == EnergyPhase::Asleep) energyPhase_ = EnergyPhase::Awake;
   const bool scannerReady = scanner_.resume();
-  networkPowerOffRequested_ = false;
-  networkPaused_ = false;
-  wifiConnectedReported_ = false;
-  lastReconnectAttempt_ = 0;
+  link_.resume();
   lastSyncAttempt_ = 0;
   powerMode_ = PowerMode::Normal;
   display_.setStandby(false);
@@ -68,11 +59,6 @@ void InventatoryScanApp::exitStandby() {
     deviceLog.println("Scanner resume failed; verify the GM65 connection and profile.");
     display_.showLocalFailure(localFailure("local-scanner", kScannerFaultCode, "Check scanner cable"));
   }
-
-  if (provisionedSettings_.wifiSsid.length() == 0) {
-    deviceLog.println("Standby exit complete; Wi-Fi remains offline.");
-  }
-  sendDebugMessage("standby exited", "warn");
 }
 
 void InventatoryScanApp::logState(const char* reason) const {
@@ -267,14 +253,14 @@ void InventatoryScanApp::requestQuickLabelPrint(uint8_t presetIndex) {
     state_ = State::Idle;
     return;
   }
-  if (!WiFi.isConnected()) {
+  if (!link_.wifiConnected()) {
     display_.showQuickLabelPrintResult(false, "PC OFFLINE", kPrintPcOfflineCode);
     state_ = State::Idle;
     return;
   }
   // Wi-Fi is connected here, so the radio feeds the random number generator. Zero means not drawn yet.
   while (bootNonce_ == 0) bootNonce_ = esp_random() & 0xFFFFFFUL;
-  pendingQuickLabelPrintId_ = clientConfig_.deviceId + String("-label-") + String(bootNonce_, HEX) + String("-") +
+  pendingQuickLabelPrintId_ = link_.deviceId() + String("-label-") + String(bootNonce_, HEX) + String("-") +
                                 String(syncSequence_++);
   quickLabelPrintHeardAt_ = millis();
   pendingQuickLabelPresetIndex_ = presetIndex;
@@ -289,11 +275,9 @@ void InventatoryScanApp::persistContrast() {
 }
 
 DisplayConnectivityState InventatoryScanApp::connectivityState() const {
-  if (!WiFi.isConnected()) {
-    if (provisionedSettings_.wifiSsid.length() > 0 && powerMode_ == PowerMode::Normal) {
-      return DisplayConnectivityState::WifiConnecting;
-    }
-    return DisplayConnectivityState::Offline;
+  if (!link_.wifiConnected()) {
+    return powerMode_ == PowerMode::Normal ? DisplayConnectivityState::WifiConnecting
+                                           : DisplayConnectivityState::Offline;
   }
   if (!pcOnline_) return DisplayConnectivityState::PcSearching;
   if (!outbox_.empty() || outbox_.desktopPending() || pendingResultAck_.length() > 0 || activeLookupId_.length() > 0 ||
@@ -311,7 +295,7 @@ bool InventatoryScanApp::scannerFaulted() const {
 
 void InventatoryScanApp::updateConnectivityDisplay() {
   display_.setQueueUnreadable(outbox_.unreadable());
-  const bool wifiOnline = WiFi.isConnected();
+  const bool wifiOnline = link_.wifiConnected();
   if (!wifiOnline || !pcOnline_) localModeSequenceEnd_ = outbox_.nextSequence();
   display_.setConnectivity(connectivityState(), outbox_.size(), outbox_.desktopPending());
   if (state_ == State::AwaitQuantity && activeLookupId_.length() > 0) {

@@ -187,7 +187,7 @@ agents must distinguish between immutable invariants and mutable implementation 
 │   ├── app/                    # Central application state machine & workers
 │   │   ├── inventatory_scan_app.h/.cpp       # State machine, power modes, orchestration
 │   │   ├── inventatory_scan_app_input.cpp   # Keypad dispatch, quantity composition
-│   │   ├── inventatory_scan_app_network.cpp # FreeRTOS network task & HTTP client
+│   │   ├── inventatory_scan_app_network.cpp # What the scanner asks the PC, and what it does with the answer
 │   │   ├── inventatory_scan_app_ota.cpp     # Signed update: offer, consent, download, recovery
 │   │   └── inventatory_scan_app_ui.cpp      # View-model mapping and LCD updates
 │   ├── config/                 # Pinned pins, versioning, and configuration
@@ -209,7 +209,8 @@ agents must distinguish between immutable invariants and mutable implementation 
 │   ├── ota/                    # OTA image confirmation and rollback report
 │   │   └── firmware_validity.h/.cpp  # Confirms a pending image after a healthy start or before a deliberate power off;
 │   │                                 # stores the minimum security counter once an update is confirmed
-│   ├── net/                    # HTTP client and transport
+│   ├── net/                    # Everything that uses Wi-Fi
+│   │   ├── pc_link.h/.cpp            # Owns Wi-Fi, the client and the task on core 0; core 1 uses it through this class
 │   │   └── inventatory_client.h/.cpp # Endpoint discovery, HMAC signing, HTTP transport
 │   ├── setup/                  # BLE provisioning
 │   │   ├── ble_provisioning.h/.cpp   # Arduino BLE (Bluedroid) service, passkey pairing
@@ -244,34 +245,30 @@ The firmware utilizes both ESP32-S3 cores using FreeRTOS:
 - Drives U8g2 display rendering and contrast updates.
 - Runs the signed firmware update (`serviceOta()`, `src/app/inventatory_scan_app_ota.cpp`):
   the offer request, then, after the user presses A, the chunk download into the inactive
-  partition. This is the only blocking network exception on Core 1. It uses `client_`
-  only when an update was requested with setup complete and saved Wi-Fi,
-  `networkPauseAcknowledged_` is true (the worker has stopped using `client_`), and Wi-Fi
-  is connected. Progress is drawn between chunks.
+  partition. This is the only blocking network exception on Core 1. It calls
+  `PcLink::postFirmware()` only while `PcLink::paused()` is true, so the task on Core 0
+  has stopped using the client, and only with Wi-Fi connected. Progress is drawn between
+  chunks.
 
 ### Core 0: Background network worker task
-- Runs `networkTaskEntry` pinned to Core 0 with dedicated stack (8,192 bytes).
+- Runs `PcLink::run()` (`src/net/pc_link.cpp`) pinned to Core 0 with dedicated stack (8,192 bytes).
+- It knows `PcLink` and nothing else of the app.
 - Manages background Wi-Fi connection and reconnect backoff.
 - Resolves mDNS service endpoints (`_inventatory._tcp`).
 - Executes blocking HTTP sync requests (`client_.postSync`).
-- Dispatches offline outbox events.
 
 ### Cross-core synchronization rules
 1. **Display isolation**: Core 0 (Network worker) must **never** call `display_`,
    U8g2 methods, or keypad polling. All visual updates and hardware input remain
    on Core 1.
 2. **Non-blocking UI**: Core 1 must **never** initiate blocking network calls,
-   except the signed firmware update under Core 1 above. Jobs are passed to Core 0 via
-   `queueSyncJob()`.
-3. **Shared state protection**: Multi-field structures between Core 0 and Core 1
-   are protected by `networkMutex_`. Lock contention must be minimal; do not hold
-   `networkMutex_` during network I/O or display rendering.
-4. **Atomic flags**: Single-variable state (`networkStarted_`, `networkPaused_`,
-   `networkPauseAcknowledged_`, `powerMode_`, `wifiStarted_`, `lastSyncAttempt_`,
-   `networkMutex_`) uses `std::atomic<T>`.
-5. **Task lifecycle handshake**: When entering BLE provisioning or a firmware update,
-   Core 1 signals `networkPaused_ = true` and must await `networkPauseAcknowledged_`
-   before touching shared NVS namespaces or modifying radio states.
+   except the signed firmware update under Core 1 above. Requests are passed to Core 0
+   via `PcLink::send()`, and their answers come back with `PcLink::takeAnswer()`.
+3. **One owner**: Wi-Fi, the client and everything the two cores share about the network
+   belong to `PcLink`. `src/app/` never includes `WiFi.h`.
+4. **Pause**: Core 1 changes the scanner's name or the pairing, erases the pairing, or
+   uses the client itself only while the task rests: `pauseAndWait()`, or
+   `requestPause()` and then `paused()`.
 
 ---
 
@@ -575,7 +572,7 @@ pio run -d examples/gmg12864_spi_test -e waveshare_esp32s3_nano
 
 ### CI security audit checks
 Verify the zero sensitive logging policy. The check reads each source file whole, so a logging call split
-over several lines is covered, and it fails on any `deviceLog`, `Serial` or `sendDebugMessage` call that
+over several lines is covered, and it fails on any `deviceLog` or `Serial` call that
 names a barcode, Wi-Fi credential, token, OTA password or pairing passkey:
 ```bash
 python3 tools/check_logging.py
@@ -615,8 +612,7 @@ Rules that came out of the firmware audit. Keep them:
 - Drop a pinned mDNS answer after three unsigned exchanges.
 - Cut UTF-8 only at character boundaries. Refuse `\u0000` and repeated member names in
   sync responses, and a NUL in any BLE field.
-- Clear `networkPauseAcknowledged_` before requesting a new pause. BLE status is written
-  only from Core 1.
+- BLE status is written only from Core 1.
 - Refuse a label QTY above 99999: the amount field has five digits.
 - A 5xx, or a signed but unreadable 200, counts toward "Sync blocked".
 - Confirm a pending OTA image before a deliberate power-off or re-pair restart. A

@@ -78,7 +78,7 @@ void InventatoryScanApp::enterPowerOff() {
   display_.clearOverlay();
   // A worker still in a blocking HTTP or mDNS call does not stop power off: deep sleep ends it, and
   // queued events are already durable, so a cut-short sync is like a power cut.
-  if (!fromStandby && !pauseNetworkForSetupTransition()) {
+  if (!fromStandby && !link_.pauseAndWait()) {
     deviceLog.println("Network worker is busy; powering off without waiting for it.");
   }
 
@@ -91,7 +91,7 @@ void InventatoryScanApp::enterPowerOff() {
       display_.setStandby(true);
       return;
     }
-    resumeNetworkAfterSetupTransition();
+    link_.resume();
     // Setup has no Ready screen; the pairing screen comes back instead.
     if (setupMode_) {
       display_.showSetup(provisioning_.pairingCode());
@@ -172,7 +172,7 @@ uint32_t InventatoryScanApp::batteryLoadMilliamps() const {
   if (powerMode_ == PowerMode::Standby) return kBatteryLoadStandbyMa;
   uint32_t milliamps = kBatteryLoadBaseMa + kBatteryLoadScannerMa;
   if (backlight_.lit()) milliamps += kBatteryLoadBacklightMa;
-  if (wifiStarted_) milliamps += kBatteryLoadWifiMa;
+  if (link_.wifiOn()) milliamps += kBatteryLoadWifiMa;
   return milliamps;
 }
 

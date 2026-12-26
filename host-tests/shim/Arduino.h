@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <type_traits>
 
 // Templates instead of Arduino's min()/max() macros, to avoid macro side effects.
 template <typename A, typename B>
@@ -86,6 +87,11 @@ class String {
     String result(left);
     result += right;
     return result;
+  }
+  // A number is added as text, as in the real library. Without this it would turn into a char.
+  template <typename Number, typename = std::enable_if_t<std::is_integral_v<Number> && !std::is_same_v<Number, char>>>
+  friend String operator+(const String& left, Number right) {
+    return left + String(right);
   }
 
   friend bool operator==(const String& left, const String& right) { return left.data_ == right.data_; }
