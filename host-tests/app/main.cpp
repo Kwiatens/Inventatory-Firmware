@@ -13,6 +13,8 @@
 #include "host_board.h"
 #include "host_tasks.h"
 
+#include <sched.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -29,6 +31,14 @@ std::vector<const AppTest*>& allTests() {
 }
 
 const AppTest* current = nullptr;
+
+// The cores take turns 200 times in a virtual second. Handing over on one CPU takes half as long as between two.
+void stayOnThisCpu() {
+  cpu_set_t cpus;
+  CPU_ZERO(&cpus);
+  CPU_SET(static_cast<std::size_t>(std::max(sched_getcpu(), 0)), &cpus);
+  sched_setaffinity(0, sizeof(cpus), &cpus);
+}
 
 void runCurrent() {
   try {
@@ -76,6 +86,8 @@ int main(int argc, char** argv) {
       wanted = argument;
     }
   }
+
+  if (!host_tasks::parallel()) stayOnThisCpu();
 
   std::vector<const AppTest*> chosen;
   for (const AppTest* test : allTests()) {

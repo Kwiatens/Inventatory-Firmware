@@ -32,6 +32,71 @@ APP_TEST(test_app_installs_a_signed_update_and_confirms_it_after_30_seconds) {
   TEST_ASSERT_TRUE(slots.slots[1].state == State::Valid);
 }
 
+// One failure must not undo a version that works.
+APP_TEST(test_app_an_update_stays_although_its_confirmation_failed_at_first) {
+  // "w.e": the record is gone, making it again works, and confirming that one fails. "eee": the first try fails for
+  // good, and the scanner tries again later.
+  for (const std::string changes : {"", "e", "w", "ww", "w.e", "eee"}) {
+    for (const bool powerOff : {false, true}) {
+      if (powerOff && changes == "eee") continue;
+      Bench bench;
+      bench.offerUpdate();
+      bench.powerOnAndConnect();
+      bench.openUpdate();
+      bench.press('A');
+      TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.boots() == 2; }));
+      hostFirmwareSlots().failRecordReads = changes.empty() ? 1 : 0;
+      hostFirmwareSlots().recordChanges = changes;
+      if (powerOff) {
+        // This confirms too, and there is no later.
+        bench.run(5000);
+        bench.hold("*", 5000);
+        bench.run(3000);
+        TEST_ASSERT_TRUE(bench.lastStop() == ChipStop::DeepSleep);
+      } else {
+        bench.run(70000);
+        bench.cutPower();
+      }
+      TEST_ASSERT_TRUE(hostFirmwareSlots().slots[1].state == State::Valid);
+      bench.powerOn();
+      TEST_ASSERT_EQUAL_INT(1, hostFirmwareSlots().running);
+    }
+  }
+}
+
+// The bootloader starts a new version also when it cannot write that down. Then nothing says that it runs.
+APP_TEST(test_app_an_update_stays_although_its_first_start_was_not_recorded) {
+  Bench bench;
+  bench.offerUpdate();
+  bench.powerOnAndConnect();
+  bench.openUpdate();
+  hostFirmwareSlots().recordChanges = "w";
+  bench.press('A');
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.boots() == 2; }));
+  TEST_ASSERT_TRUE(hostFirmwareSlots().slots[1].state == State::Empty);
+  bench.run(70000);
+  bench.cutPower();
+  bench.powerOn();
+  TEST_ASSERT_EQUAL_INT(1, hostFirmwareSlots().running);
+}
+
+// Every try erases a flash sector, so a scanner that cannot confirm must not try on every pass of the loop.
+APP_TEST(test_app_an_update_that_cannot_be_confirmed_does_not_wear_out_flash) {
+  Bench bench;
+  bench.offerUpdate();
+  bench.powerOnAndConnect();
+  bench.openUpdate();
+  bench.press('A');
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.boots() == 2; }));
+  hostFirmwareSlots().recordChanges = std::string(1000, 'e');
+  bench.run(600000);
+  // Three every 30 seconds, and one by the bootloader.
+  TEST_ASSERT_LESS_OR_EQUAL_INT(61, hostFirmwareSlots().recordErases);
+  bench.cutPower();
+  bench.powerOn();
+  TEST_ASSERT_EQUAL_INT(0, hostFirmwareSlots().running);
+}
+
 APP_TEST(test_app_an_update_needs_a_yes) {
   Bench bench;
   bench.offerUpdate();
@@ -79,6 +144,22 @@ APP_TEST(test_app_pairing_right_after_an_update_keeps_it) {
   TEST_ASSERT_EQUAL_INT(1, hostFirmwareSlots().running);
 }
 
+APP_TEST(test_app_a_pairing_that_cannot_be_erased_right_after_an_update_keeps_it) {
+  Bench bench;
+  bench.offerUpdate();
+  bench.powerOnAndConnect();
+  bench.openUpdate();
+  bench.press('A');
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.boots() == 2; }));
+  bench.run(5000);
+  bench.hold("#", 2500);
+  host_nvs::losePage("nvs", true);
+  bench.press('A');
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.boots() == 3; }, 10000));
+  TEST_ASSERT_TRUE(bench.everShowed(kPairingClearFailedCode));
+  TEST_ASSERT_EQUAL_INT(1, hostFirmwareSlots().running);
+}
+
 APP_TEST(test_app_an_update_that_restarts_early_goes_back) {
   Bench bench;
   bench.offerUpdate();
@@ -111,6 +192,7 @@ APP_TEST(test_app_an_update_goes_back_when_the_place_of_the_queue_does_not_open)
   bench.offerUpdate();
   bench.powerOnAndConnect();
   host_nvs::faults().failNamedPartitions = true;
+  hostFirmwareSlots().failRecordReads = 1;
   bench.openUpdate();
   bench.press('A');
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.lastStop() == ChipStop::Rollback; }));
@@ -251,7 +333,7 @@ APP_TEST(test_app_a_low_battery_refuses_an_update) {
   TEST_ASSERT_TRUE(bench.everShowed("Charge to update"));
 }
 
-// Versions up to 0.2.9 keep the queue in another place. Until the new version is confirmed it may still go back,
+// Versions before 0.2.5 keep the queue in another place. Until the new version is confirmed it may still go back,
 // and the old one must find its scans.
 APP_TEST(test_app_the_old_queue_stays_until_the_update_is_confirmed) {
   Bench bench;
@@ -274,9 +356,13 @@ APP_TEST(test_app_the_old_queue_stays_until_the_update_is_confirmed) {
     const std::lock_guard<std::recursive_mutex> guard(host_nvs::lock());
     return host_nvs::storage()["inv_outbox"].count("hdr") == 1;
   };
+  // The first try to confirm it, after 30 seconds, fails.
+  hostFirmwareSlots().recordChanges = ".eee";
   bench.powerOnAndConnect();
-  bench.run(15000);
+  bench.run(45000);
+  TEST_ASSERT_TRUE(hostFirmwareSlots().slots[0].state == State::PendingVerify);
   TEST_ASSERT_TRUE(isThere());
   bench.run(30000);
   TEST_ASSERT_TRUE(hostFirmwareSlots().slots[0].state == State::Valid);
+  TEST_ASSERT_FALSE(isThere());
 }

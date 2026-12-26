@@ -7,6 +7,7 @@ them. It needs no hardware, and CI runs it on every change to the firmware.
 make -C host-tests test                              # build and run
 make -C host-tests SANITIZE=address,undefined test   # the same, with sanitizers
 make -C host-tests CXX=clang++ CC=clang BUILD=build/race SANITIZE=thread race-test   # both cores at once
+make -C host-tests OLD=/path/to/old update-test       # an update from an older version, and back
 make -C host-tests clean
 ```
 
@@ -21,10 +22,11 @@ It runs on Linux. On Windows, use WSL.
 | --- | --- | --- |
 | Shared suite | `../test/*.cpp` | The Unity suite the device also runs. The same files compile for both targets. |
 | Host-only suites | `tests/*.cpp` | Tests of one class that need the NVS or network stand-in, and tests of the stand-ins. |
+| Flash tests | `nvs/test_*.cpp` | The queue and the pairing on the NVS library that is in the firmware, on a chip whose flash fails. |
 | App tests | `app/test_*.cpp` | The whole firmware, `src/main.cpp` included. A test scans labels, presses keys, reads the screen, cuts the power, and checks what the PC booked. |
 
-`main.cpp` runs the first two in one program, `host_tests`. The app tests are a second
-program, `app_tests`.
+`main.cpp` runs the first two in one program, `host_tests`. The flash tests are a second
+program, `nvs_tests`, and the app tests a third, `app_tests`.
 
 ## App tests
 
@@ -56,6 +58,33 @@ APP_TEST(test_app_a_lost_answer_does_not_count_a_scan_twice) {
 `build/app_tests lost_answer --trace` runs the tests with that text in their name and
 prints every screen and log line.
 
+## Flash that fails
+
+NVS answers a failed flash access in ways that nobody would guess, such as an old value that
+comes back at a later restart. So `nvs_tests` uses the original library (`vendor/esp-nvs/`,
+from ESP-IDF 4.4.7) on a fake chip (`nvs/flash_chip.h`). Each test repeats its story with a
+failure at the first access, then at the second, and so on to the last: one read, one write,
+everything from there on, or the power. After a restart no stored scan may be missing or
+booked twice, the pairing must be the old one, the new one, or none, and no request number
+may come back.
+
+A change to how the queue or the pairing is stored needs a story here. The simple stand-in
+in `shim/Preferences.h` is too kind for that.
+
+## An update and back
+
+`update-test` builds two versions of the firmware, this one and a checkout of an older one,
+and installs one over the other on the same fake flash, with scans waiting. Run it before a
+release, against the version that is out there:
+
+```sh
+git worktree add ../old <commit of the older version>
+make -C host-tests OLD=$(realpath ../old) update-test
+```
+
+CI does not run it. The older version must have the queue in its own
+partition (0.2.5 or later).
+
 ## Stand-ins (`shim/`)
 
 The firmware includes Arduino, ESP-IDF, FreeRTOS and mbedtls headers. The shims provide
@@ -65,8 +94,10 @@ only what it calls. `tools/dev-harness/lcd` uses them too. The ones with behavio
   `indexOf`, `substring`, `remove`, `toInt`, `getBytes`, and so on), plus `min`/`max`.
 - `Preferences.h`: an in-memory NVS. It enforces the 15-character namespace and key
   limits, and `host_nvs::faults()` fails one read or write, all of them, or cuts the
-  power at a chosen write. `host_nvs::reboot()` clears the faults and keeps the stored
-  data.
+  power at a chosen write. `losePageAtRead` and `losePageAtWrite` do what the real NVS
+  does after a flash error: its keys look missing until the partition is opened again.
+  `host_nvs::reboot()` clears the faults and keeps the stored data. `nvs.h` and
+  `nvs_flash.h` are the few calls below Preferences that the firmware uses.
 - `host_tasks.h`: the clock, the two cores, and how the chip stops.
 - `host_board.h`: keypad contacts, pins, battery voltage and the GM65 module.
 - `hostnet.h`: access point, mDNS and TCP.
@@ -97,8 +128,8 @@ defect is fixed. Do not weaken an assertion to make a defect pass.
 
 ## Limits
 
-- The shims are stand-ins, not the real libraries. They do not reproduce NVS
-  partition layout, flash wear, or the ESP32's 32-bit `unsigned long`. Timing helpers
-  therefore use fixed-width types, so they behave the same on both targets.
+- The shims are stand-ins, not the real libraries. They do not reproduce flash wear or
+  the ESP32's 32-bit `unsigned long`. Timing helpers therefore use fixed-width types, so
+  they behave the same on both targets.
 - The suite does not replace the on-board run (`pio test -e waveshare_esp32s3_nano_usb`),
   which is still required before a hardware release.

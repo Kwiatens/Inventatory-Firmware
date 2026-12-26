@@ -7,6 +7,8 @@
 #include <cstdint>
 
 #include "Preferences.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 
 namespace {
 
@@ -111,4 +113,37 @@ void test_nvs_shim_free_entries_track_writes() {
   TEST_ASSERT_EQUAL_UINT32(before - 2, prefs.freeEntries());
   TEST_ASSERT_TRUE(prefs.remove("one"));
   TEST_ASSERT_EQUAL_UINT32(before - 1, prefs.freeEntries());
+}
+
+// As ESP-IDF 4.4 does it: Page::findItem() marks the page invalid, and Storage::findItem() reports "not found".
+void test_nvs_shim_a_lost_page_looks_empty_until_the_partition_is_opened_again() {
+  Preferences prefs;
+  TEST_ASSERT_TRUE(prefs.begin("inv_outbox", false, "outbox"));
+  TEST_ASSERT_EQUAL_UINT32(sizeof(kPayload), prefs.putBytes("hdr", kPayload, sizeof(kPayload)));
+  nvs_stats_t stats;
+  TEST_ASSERT_EQUAL(ESP_OK, nvs_get_stats("outbox", &stats));
+  TEST_ASSERT_EQUAL_UINT32(2, stats.used_entries);
+  TEST_ASSERT_EQUAL_UINT32(1, stats.namespace_count);
+
+  host_nvs::faults().losePageAtRead = 0;
+  TEST_ASSERT_FALSE(prefs.isKey("hdr"));
+  TEST_ASSERT_FALSE(prefs.isKey("hdr"));
+  TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, nvs_get_stats("outbox", &stats));
+  TEST_ASSERT_EQUAL(ESP_OK, nvs_get_stats(nullptr, &stats));
+
+  prefs.end();
+  nvs_flash_deinit_partition("outbox");
+  TEST_ASSERT_TRUE(prefs.begin("inv_outbox", false, "outbox"));
+  TEST_ASSERT_TRUE(prefs.isKey("hdr"));
+}
+
+void test_nvs_shim_a_late_write_shows_up_after_a_restart() {
+  Preferences prefs;
+  TEST_ASSERT_TRUE(prefs.begin("inv_outbox"));
+  TEST_ASSERT_EQUAL_UINT32(1, prefs.putUChar("value", 1));
+  host_nvs::faults().lateWriteAfter = 0;
+  TEST_ASSERT_EQUAL_UINT32(0, prefs.putUChar("value", 2));
+  TEST_ASSERT_EQUAL_UINT8(1, prefs.getUChar("value"));
+  host_nvs::reboot();
+  TEST_ASSERT_EQUAL_UINT8(2, prefs.getUChar("value"));
 }

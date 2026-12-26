@@ -5,6 +5,8 @@
 
 #include "storage/battery_state_store.h"
 
+#include "storage/nvs_retry.h"
+
 namespace inventatory_scan {
 
 namespace {
@@ -25,11 +27,12 @@ bool BatteryStateStore::begin() { return prefs_.begin(kBatteryNamespace, false);
 bool BatteryStateStore::load(BatteryGaugeState& state) const {
   BatteryGaugeState stored;
   if (prefs_.isKey(kChargeShareKey)) {
-    stored.chargePpm = prefs_.getUInt(kChargeShareKey, 0);
+    // A failed read is out of range too. As zero it would be an empty battery, and the scanner would not start.
+    stored.chargePpm = prefs_.getUInt(kChargeShareKey, UINT32_MAX);
     stored.loadScalePpm = prefs_.getUInt(kLoadScaleKey, 0);
     legacy_ = false;
   } else if (prefs_.isKey(kLegacyRemainingKey)) {
-    const uint32_t remainingUah = prefs_.getUInt(kLegacyRemainingKey, 0);
+    const uint32_t remainingUah = prefs_.getUInt(kLegacyRemainingKey, UINT32_MAX);
     if (remainingUah > kBatteryReferenceCapacityUah) return false;
     stored.chargePpm = static_cast<uint32_t>(
         scaleToCapacity(remainingUah, kBatteryReferenceCapacityUah, kBatteryChargePpmFull));
@@ -64,6 +67,7 @@ bool BatteryStateStore::load(BatteryGaugeState& state) const {
 }
 
 bool BatteryStateStore::save(const BatteryGaugeState& state) {
+  if (!flashAnswers(NVS_DEFAULT_PART_NAME)) return false;
   if (!haveLast_ || state.chargePpm != last_.chargePpm) {
     if (prefs_.putUInt(kChargeShareKey, state.chargePpm) != sizeof(uint32_t)) return false;
     last_.chargePpm = state.chargePpm;

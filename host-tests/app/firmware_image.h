@@ -24,6 +24,7 @@ class FirmwareImage {
 
  private:
   void* library_ = nullptr;
+  std::string path_;
   void (*setup_)() = nullptr;
   void (*loop_)() = nullptr;
   std::string rtcMemory_;

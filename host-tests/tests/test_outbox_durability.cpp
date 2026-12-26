@@ -39,7 +39,8 @@ void test_host_outbox_write_error_during_pop_keeps_event_queued();
 void test_host_outbox_event_ids_are_not_reused_after_drain();
 void test_host_outbox_wrap_around_keeps_order_across_reboot();
 void test_host_outbox_lost_record_blocks_scans_until_repaired();
-void test_host_outbox_repair_after_a_passing_failure_writes_nothing();
+void test_host_outbox_repair_after_a_passing_failure_drops_nothing();
+void test_host_outbox_repair_without_the_old_place_gives_up_nothing();
 void test_host_outbox_sent_scans_leave_flash();
 void test_host_outbox_repair_of_healthy_queue_reports_nothing_to_repair();
 void test_host_outbox_namespace_too_long_refuses_scans();
@@ -519,7 +520,7 @@ void test_host_outbox_lost_record_blocks_scans_until_repaired() {
   expectQueueCodes(rebooted, persisted, 3);
 }
 
-void test_host_outbox_repair_after_a_passing_failure_writes_nothing() {
+void test_host_outbox_repair_after_a_passing_failure_drops_nothing() {
   OutboxStore before;
   TEST_ASSERT_TRUE(bootOutbox(before));
   expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(before, "A1", 2));
@@ -536,9 +537,34 @@ void test_host_outbox_repair_after_a_passing_failure_writes_nothing() {
   std::size_t dropped = 0;
   TEST_ASSERT_EQUAL_INT(static_cast<int>(OutboxStore::RepairResult::NothingToRepair),
                         static_cast<int>(outbox.repair(salvaged, dropped)));
-  TEST_ASSERT_EQUAL_INT(0, static_cast<int>(host_nvs::writes()));
+  // Only the header, see OutboxStore::reload().
+  TEST_ASSERT_EQUAL_INT(1, static_cast<int>(host_nvs::writes()));
   const char* const codes[] = {"A1"};
   expectQueueCodes(outbox, codes, 1);
+}
+
+// The old place shares its partition with the pairing. When it does not open, nothing may be given up.
+void test_host_outbox_repair_without_the_old_place_gives_up_nothing() {
+  OutboxStore before;
+  TEST_ASSERT_TRUE(bootOutbox(before));
+  expectEnqueue(OutboxStore::EnqueueResult::Queued, adjust(before, "A1", 2));
+  host_nvs::reboot();
+  OutboxStore outbox;
+  TEST_ASSERT_TRUE(outbox.begin(kNamespace, kDevice));
+  host_nvs::losePage("outbox", false);
+  host_nvs::faults().failDefaultPartition = true;
+  TEST_ASSERT_FALSE(outbox.load());
+  TEST_ASSERT_TRUE(outbox.unreadable());
+
+  std::size_t salvaged = 0;
+  std::size_t dropped = 0;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(OutboxStore::RepairResult::StorageFailed),
+                        static_cast<int>(outbox.repair(salvaged, dropped)));
+  host_nvs::reboot();
+  OutboxStore after;
+  TEST_ASSERT_TRUE(bootOutbox(after));
+  const char* const codes[] = {"A1"};
+  expectQueueCodes(after, codes, 1);
 }
 
 void test_host_outbox_sent_scans_leave_flash() {
@@ -590,15 +616,19 @@ void test_host_outbox_unrecognised_legacy_blob_is_never_destroyed() {
 }
 
 void test_host_outbox_truncated_header_is_never_overwritten() {
-  Preferences prefs;
-  TEST_ASSERT_TRUE(prefs.begin(kNamespace, false, kOutboxPartition));
   const std::uint8_t damaged[1] = {0x5A};
-  TEST_ASSERT_EQUAL_UINT32(sizeof(damaged), prefs.putBytes("hdr", damaged, sizeof(damaged)));
+  {
+    Preferences prefs;
+    TEST_ASSERT_TRUE(prefs.begin(kNamespace, false, kOutboxPartition));
+    TEST_ASSERT_EQUAL_UINT32(sizeof(damaged), prefs.putBytes("hdr", damaged, sizeof(damaged)));
+  }
 
   OutboxStore outbox;
   TEST_ASSERT_FALSE(bootOutbox(outbox));
   expectEnqueue(OutboxStore::EnqueueResult::StorageFailed, adjust(outbox, "A", 1));
   // Clearing or rewriting the namespace here would destroy whatever it still holds.
+  Preferences prefs;
+  TEST_ASSERT_TRUE(prefs.begin(kNamespace, true, kOutboxPartition));
   TEST_ASSERT_EQUAL_UINT32(sizeof(damaged), prefs.getBytesLength("hdr"));
 }
 
@@ -688,7 +718,8 @@ void runHostOutboxDurabilityTests() {
   RUN_TEST(test_host_outbox_event_ids_are_not_reused_after_drain);
   RUN_TEST(test_host_outbox_wrap_around_keeps_order_across_reboot);
   RUN_TEST(test_host_outbox_lost_record_blocks_scans_until_repaired);
-  RUN_TEST(test_host_outbox_repair_after_a_passing_failure_writes_nothing);
+  RUN_TEST(test_host_outbox_repair_after_a_passing_failure_drops_nothing);
+  RUN_TEST(test_host_outbox_repair_without_the_old_place_gives_up_nothing);
   RUN_TEST(test_host_outbox_sent_scans_leave_flash);
   RUN_TEST(test_host_outbox_repair_of_healthy_queue_reports_nothing_to_repair);
   RUN_TEST(test_host_outbox_namespace_too_long_refuses_scans);

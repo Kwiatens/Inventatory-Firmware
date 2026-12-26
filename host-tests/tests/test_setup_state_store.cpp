@@ -17,7 +17,8 @@ void runHostSetupStateTests();
 
 void test_host_setup_counter_is_strictly_increasing_across_blocks();
 void test_host_setup_counter_skips_but_never_reuses_after_reboot();
-void test_host_setup_counter_power_cut_hands_out_nothing();
+void test_host_setup_counter_that_is_not_saved_is_passed_at_the_next_start();
+void test_host_setup_counter_starts_anew_with_a_new_pairing();
 void test_host_setup_counter_missing_key_fails_closed();
 void test_host_setup_save_then_load_round_trips();
 void test_host_setup_incomplete_record_is_not_loaded();
@@ -66,14 +67,18 @@ void test_host_setup_counter_is_strictly_increasing_across_blocks() {
   SetupStateStore store;
   TEST_ASSERT_TRUE(store.begin());
 
-  // A hundred reservations cross several 32-counter blocks.
+  // A scanner that stays on for months uses up the million numbers that its start saved.
   uint64_t previous = 0;
-  for (int index = 0; index < 100; ++index) {
+  for (int index = 0; index < 1500000; ++index) {
     const uint64_t counter = reserveOne(store);
     TEST_ASSERT_TRUE(counter > previous);
     previous = counter;
   }
-  TEST_ASSERT_EQUAL_UINT64(100, previous);
+
+  host_nvs::reboot();
+  SetupStateStore rebooted;
+  TEST_ASSERT_TRUE(rebooted.begin());
+  TEST_ASSERT_TRUE(reserveOne(rebooted) > previous);
 }
 
 void test_host_setup_counter_skips_but_never_reuses_after_reboot() {
@@ -83,30 +88,44 @@ void test_host_setup_counter_skips_but_never_reuses_after_reboot() {
   uint64_t last = 0;
   for (int index = 0; index < 100; ++index) last = reserveOne(before);
 
-  // After reboot, counters resume past the persisted ceiling (128). Skipped values were never sent.
+  // Skipped numbers were never sent.
   host_nvs::reboot();
   SetupStateStore after;
   TEST_ASSERT_TRUE(after.begin());
   const uint64_t resumed = reserveOne(after);
-  TEST_ASSERT_TRUE(resumed > last);
-  TEST_ASSERT_EQUAL_UINT64(129, resumed);
+  TEST_ASSERT_TRUE(resumed > last + 1000000U);
 }
 
-void test_host_setup_counter_power_cut_hands_out_nothing() {
+// A start that could not save its numbers has one block. They must not come again, now or at the next start.
+void test_host_setup_counter_that_is_not_saved_is_passed_at_the_next_start() {
   storeProvisioned();
   SetupStateStore store;
   TEST_ASSERT_TRUE(store.begin());
-
-  // A power cut on the ceiling write must not hand out a counter: it would never be recorded.
-  host_nvs::faults().writesBeforePowerCut = 0;
-  uint64_t counter = 999;
-  TEST_ASSERT_FALSE(store.reserveTransportCounter(counter));
-  TEST_ASSERT_EQUAL_UINT64(999, counter);
+  host_nvs::faults().failWrites = true;
+  uint64_t last = 0;
+  for (uint64_t counter = 0; store.reserveTransportCounter(counter); last = counter) TEST_ASSERT_TRUE(counter > last);
+  TEST_ASSERT_TRUE(last > 1000000U);
 
   host_nvs::reboot();
   SetupStateStore rebooted;
   TEST_ASSERT_TRUE(rebooted.begin());
-  TEST_ASSERT_TRUE(reserveOne(rebooted) >= 1U);
+  TEST_ASSERT_TRUE(reserveOne(rebooted) > last);
+}
+
+// The new PC has seen no number yet. If the scanner went on with the old ones, the first number of its next start would be
+// lower, and the PC would refuse it.
+void test_host_setup_counter_starts_anew_with_a_new_pairing() {
+  storeProvisioned();
+  SetupStateStore store;
+  TEST_ASSERT_TRUE(store.begin());
+  (void)reserveOne(store);
+  TEST_ASSERT_TRUE(store.save(sampleSettings()));
+  const uint64_t last = reserveOne(store);
+
+  host_nvs::reboot();
+  SetupStateStore rebooted;
+  TEST_ASSERT_TRUE(rebooted.begin());
+  TEST_ASSERT_TRUE(reserveOne(rebooted) > last);
 }
 
 void test_host_setup_counter_missing_key_fails_closed() {
@@ -140,11 +159,15 @@ void test_host_setup_incomplete_record_is_not_loaded() {
   // Staged but not committed, as after Wi-Fi joins and before the runtime starts.
   SetupStateStore store;
   TEST_ASSERT_TRUE(store.begin());
+  // There is nothing to commit yet.
+  TEST_ASSERT_FALSE(store.commit());
   TEST_ASSERT_TRUE(store.savePending(sampleSettings()));
 
   SetupStateStore after;
   TEST_ASSERT_TRUE(after.begin());
   TEST_ASSERT_FALSE(after.complete());
+  uint64_t number = 0;
+  TEST_ASSERT_FALSE(after.reserveTransportCounter(number));
   ProvisionedSettings loaded;
   TEST_ASSERT_FALSE(after.load(loaded));
 }
@@ -294,7 +317,8 @@ void test_host_setup_clear_erases_the_wifi_driver_copy() {
 void runHostSetupStateTests() {
   RUN_TEST(test_host_setup_counter_is_strictly_increasing_across_blocks);
   RUN_TEST(test_host_setup_counter_skips_but_never_reuses_after_reboot);
-  RUN_TEST(test_host_setup_counter_power_cut_hands_out_nothing);
+  RUN_TEST(test_host_setup_counter_that_is_not_saved_is_passed_at_the_next_start);
+  RUN_TEST(test_host_setup_counter_starts_anew_with_a_new_pairing);
   RUN_TEST(test_host_setup_counter_missing_key_fails_closed);
   RUN_TEST(test_host_setup_save_then_load_round_trips);
   RUN_TEST(test_host_setup_incomplete_record_is_not_loaded);

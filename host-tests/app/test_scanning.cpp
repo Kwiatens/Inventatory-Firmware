@@ -245,21 +245,44 @@ APP_TEST(test_app_a_result_does_not_cover_an_error) {
   EXPECT_TEXT("0001:+1", bench.pc.stock());
 }
 
-// Flashed with another device name while a scan waits. The PC knows that scan, and this scanner, by the old one.
-APP_TEST(test_app_waiting_scans_go_out_under_the_name_they_were_made_with) {
-  Bench bench;
+// Flashed with another device name while two scans wait. The PC knows them, and this scanner, by the old one.
+void queueUnderOldName(Bench& bench) {
   bench.pcRunning(false);
   bench.powerOnAndConnect();
-  bench.scanAndPress("1234", "A");
+  bench.scanAndPress("0001", "A");
+  bench.scanAndPress("0002", "A");
   bench.cutPower();
   const std::string oldName = "Inventatory-SCANNER-OLD";
   auto& stored = host_nvs::storage().at("outbox/inv_outbox").at("device");
   stored.assign(oldName.c_str(), oldName.c_str() + oldName.size() + 1);
-
   bench.pcRunning(true);
+}
+
+bool lastRequestUsedOldName(const Bench& bench) {
+  return bench.pc.lastBody().find("\"deviceId\":\"Inventatory-SCANNER-OLD\"") != std::string::npos;
+}
+
+APP_TEST(test_app_waiting_scans_go_out_under_the_name_they_were_made_with) {
+  Bench bench;
+  queueUnderOldName(bench);
   bench.powerOnAndConnect();
-  const auto body = bench.pc.lastBody();
-  TEST_ASSERT_TRUE(body.find("\"deviceId\":\"" + oldName + "\"") != std::string::npos);
+  TEST_ASSERT_TRUE(lastRequestUsedOldName(bench));
+}
+
+// The queue cannot be read at the start, so the scanner learns the name only from the repair.
+APP_TEST(test_app_repaired_scans_go_out_under_the_name_they_were_made_with) {
+  Bench bench;
+  queueUnderOldName(bench);
+  host_nvs::storage()["outbox/inv_outbox"]["e0"].resize(10);
+  bench.powerOnAndConnect();
+  TEST_ASSERT_FALSE(lastRequestUsedOldName(bench));
+  for (const char key : {'C', '3', 'A'}) bench.press(key);
+  bench.run(20000);
+  TEST_ASSERT_TRUE(lastRequestUsedOldName(bench));
+  EXPECT_TEXT("0002:+1", bench.pc.stock());
+  for (const auto& booking : bench.pc.bookings()) {
+    TEST_ASSERT_EQUAL_UINT32(0, booking.eventId.find("Inventatory-SCANNER-OLD-"));
+  }
 }
 
 // Successes of scans made without the PC need no screen of their own. Failures do.

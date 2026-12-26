@@ -16,13 +16,15 @@ static bool appReady = false;
 static constexpr unsigned long kHealthyUptimeMs = 30000UL;
 
 static void confirmFirmwareWhenHealthy() {
-  if (millis() < kHealthyUptimeMs) return;
+  static bool done = false;
+  static unsigned long lastTryAt = 0;
+  // A failed try is repeated after the same time, not on every pass: each one erases a flash sector.
+  if (done || millis() - lastTryAt < kHealthyUptimeMs) return;
+  lastTryAt = millis();
   confirmRunningFirmware("healthy start");
-  static bool told = false;
-  if (!told && runningFirmwareConfirmed()) {
-    told = true;
-    app.firmwareConfirmed();
-  }
+  if (!runningFirmwareConfirmed()) return;
+  done = true;
+  app.firmwareConfirmed();
 }
 
 void setup() {

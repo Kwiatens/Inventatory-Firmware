@@ -116,6 +116,16 @@ void test_host_battery_state_migrates_the_first_layout() {
   TEST_ASSERT_EQUAL_UINT32(61000U, loaded.chargeMsPerPercent);
   TEST_ASSERT_EQUAL_UINT32(0U, loaded.loadScalePpm);
 
+  // As zero, a charge that cannot be read would be an empty battery.
+  for (int good = 0; good < 8; ++good) {
+    BatteryStateStore unlucky;
+    TEST_ASSERT_TRUE(unlucky.begin());
+    host_nvs::faults().failOneReadAfter = good;
+    BatteryGaugeState read;
+    if (unlucky.load(read)) TEST_ASSERT_EQUAL_UINT32(500000U, read.chargePpm);
+    host_nvs::reboot();
+  }
+
   // The first save writes the new keys and removes the old ones, even with nothing changed.
   TEST_ASSERT_TRUE(store.save(loaded));
   TEST_ASSERT_TRUE(raw.begin("inv_battery", false));

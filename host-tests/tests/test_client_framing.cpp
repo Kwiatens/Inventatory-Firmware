@@ -278,7 +278,8 @@ void test_client_refuses_a_header_block_over_the_limit() {
 // Response whose header block (up to the blank line) is exactly headerBytes long.
 // Counter 1 is the first counter of a fresh store.
 ResponseSpec headerBlockSpec(std::size_t headerBytes) {
-  const std::string probe = makeResponse("X-Inventatory-Counter: 1\r\n", ResponseSpec());
+  // The first number of a new pairing.
+  const std::string probe = makeResponse("X-Inventatory-Counter: 1048577\r\n", ResponseSpec());
   const std::size_t baseHeader = probe.find("\r\n\r\n");
   const std::string padName = "X-Pad: ";
   const std::size_t fixed = padName.size() + 2U;  // CRLF

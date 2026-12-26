@@ -79,6 +79,20 @@ APP_TEST(test_app_one_failed_write_while_pairing_is_no_surprise_later) {
   }
 }
 
+// Flash that failed once stays partly unread until the scanner starts again, so it does that itself.
+APP_TEST(test_app_pairing_can_be_repeated_after_flash_failed) {
+  Bench bench;
+  bench.unpair();
+  bench.powerOn();
+  bench.run(1000);
+  host_nvs::reboot();
+  host_nvs::faults().losePageAtWrite = 0;
+  TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.boots() == 2 && bench.shows("Pair this scanner"); }));
+  TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.requests() > 0; }));
+}
+
 APP_TEST(test_app_pairing_again_keeps_the_waiting_scans) {
   Bench bench;
   bench.pcRunning(false);

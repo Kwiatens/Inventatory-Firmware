@@ -17,6 +17,7 @@ using namespace inventatory_scan;
 void runHostOutboxMoveTests();
 
 void test_host_outbox_old_queue_moves_in_order_with_its_ids();
+void test_host_outbox_old_queue_that_moves_twice_gets_new_numbers();
 void test_host_outbox_repaired_old_queue_moves_too();
 void test_host_outbox_empty_old_queue_keeps_its_sequence();
 void test_host_outbox_power_cut_at_every_write_of_the_move_keeps_the_queue();
@@ -143,7 +144,27 @@ void test_host_outbox_old_queue_moves_in_order_with_its_ids() {
   TEST_ASSERT_EQUAL_UINT32(17, rebooted.size());
   DeviceEventRecord added;
   TEST_ASSERT_TRUE(rebooted.peek(16, added));
-  TEST_ASSERT_EQUAL_UINT32(kFirstSequence + 16 + kGap, added.sequence);
+  TEST_ASSERT_GREATER_OR_EQUAL_UINT32(kFirstSequence + 16 + kGap, added.sequence);
+}
+
+// All was sent, the header is gone, and the old queue is still there because the update was not confirmed yet.
+void test_host_outbox_old_queue_that_moves_twice_gets_new_numbers() {
+  storeOldQueue(3, 0);
+  uint32_t firstEnd = 0;
+  {
+    OutboxStore outbox;
+    TEST_ASSERT_TRUE(boot(outbox));
+    TEST_ASSERT_TRUE(outbox.enqueue(DeviceEventKind::InventoryAdjust, String("NEW"), 1) ==
+                     OutboxStore::EnqueueResult::Queued);
+    firstEnd = outbox.nextSequence();
+    TEST_ASSERT_TRUE(outbox.acceptPrefix(4, 0));
+  }
+  host_nvs::storage()["outbox/inv_outbox"].erase("hdr");
+  host_nvs::reboot();
+  OutboxStore outbox;
+  TEST_ASSERT_TRUE(outbox.begin(kNamespace, kDevice, kFreshStart + 5000U) && outbox.load());
+  expectOldScans(outbox, 3);
+  TEST_ASSERT_GREATER_OR_EQUAL_UINT32(firstEnd, outbox.nextSequence());
 }
 
 void test_host_outbox_repaired_old_queue_moves_too() {
@@ -158,7 +179,7 @@ void test_host_outbox_empty_old_queue_keeps_its_sequence() {
   OutboxStore outbox;
   TEST_ASSERT_TRUE(boot(outbox));
   TEST_ASSERT_TRUE(outbox.empty());
-  TEST_ASSERT_EQUAL_UINT32(kFirstSequence + kGap, outbox.nextSequence());
+  TEST_ASSERT_GREATER_OR_EQUAL_UINT32(kFirstSequence + kGap, outbox.nextSequence());
   // Nothing is queued under the old device id any more, so the new one applies.
   TEST_ASSERT_EQUAL_STRING(kDevice, outbox.deviceId().c_str());
 }
@@ -279,7 +300,7 @@ void test_host_outbox_scans_made_after_a_rollback_join_the_queue() {
       TEST_ASSERT_TRUE(second.peek(offset, event));
       TEST_ASSERT_EQUAL_UINT32(sequences[offset], event.sequence);
     }
-    TEST_ASSERT_EQUAL_UINT32(kFirstSequence + 3 + kGap, second.nextSequence());
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(kFirstSequence + 3 + kGap, second.nextSequence());
     second.eraseOldQueue();
     TEST_ASSERT_FALSE(oldPlaceHas("hdr"));
   }
@@ -432,6 +453,7 @@ void test_host_outbox_old_place_that_cannot_open_refuses_scans() {
 
 void runHostOutboxMoveTests() {
   RUN_TEST(test_host_outbox_old_queue_moves_in_order_with_its_ids);
+  RUN_TEST(test_host_outbox_old_queue_that_moves_twice_gets_new_numbers);
   RUN_TEST(test_host_outbox_repaired_old_queue_moves_too);
   RUN_TEST(test_host_outbox_empty_old_queue_keeps_its_sequence);
   RUN_TEST(test_host_outbox_power_cut_at_every_write_of_the_move_keeps_the_queue);

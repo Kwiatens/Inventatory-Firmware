@@ -9,6 +9,7 @@
 #include "WiFi.h"
 
 #include <algorithm>
+#include <string>
 
 using namespace inventatory_scan;
 using host_tasks::ChipStop;
@@ -99,6 +100,32 @@ APP_TEST(test_app_an_empty_battery_powers_off_and_keeps_the_scans) {
 }
 
 // An amount on the screen is not in flash yet, and nothing would say that it is gone.
+// The number on the screen, which takes turns with the time that is left.
+int batteryPercent(Bench& bench) {
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("%\n"); }, 30000));
+  const std::string screen = bench.screen();
+  return std::stoi(screen.substr(screen.rfind('\n', screen.find("%\n")) + 1));
+}
+
+// The cell recovers when nothing uses it, and then its voltage looks like more charge than there is. After a short time
+// off the scanner still knows better.
+APP_TEST(test_app_the_charge_is_still_known_after_a_short_power_off) {
+  Bench bench;
+  bench.batteryMillivolts(4100);
+  bench.powerOnAndConnect();
+  bench.batteryMillivolts(3750);
+  bench.run(20UL * 60000UL);
+  bench.batteryMillivolts(3900);
+  bench.run(30000);
+  const int before = batteryPercent(bench);
+  bench.hold("*", 5000);
+  bench.run(5UL * 60000UL);
+  TEST_ASSERT_FALSE(bench.isOn());
+  bench.hold("*", 100);
+  bench.run(12000);
+  TEST_ASSERT_INT_WITHIN(5, before, batteryPercent(bench));
+}
+
 APP_TEST(test_app_no_key_switches_off_while_an_amount_is_open) {
   Bench bench;
   bench.powerOnAndConnect();

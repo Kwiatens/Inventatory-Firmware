@@ -135,7 +135,8 @@ agents must distinguish between immutable invariants and mutable implementation 
    key. Every response must verify the MAC using the derived `server-to-client`
    key.
 3. **Replay resistance & monotonic counters**: Request counters must increment
-   monotonically and be reserved in NVS before transmission.
+   monotonically and be reserved in NVS before transmission. A gap at every start keeps
+   them from repeating when NVS fails.
 4. **Strict response bounds**: Response bodies must not exceed 8,192 bytes
    (`kMaxHttpBodyBytes`). Exact decimal `Content-Length` is mandatory; chunked
    transfer encoding is rejected. Headers must not exceed 1,024 bytes.
@@ -294,13 +295,33 @@ Offline durability is managed by `OutboxStore` in its own ESP32 Non-Volatile Sto
 - **Failed reads**: `Preferences` answers a failed read with the default value, as if the key were missing. Never
   overwrite, erase or ask for something because of one such read: repeat it with `readSucceeds()`
   (`src/storage/nvs_retry.h`), and let a value that must not be lost read as invalid, not as zero.
+- **Failed lookups**: after one failed flash access NVS (ESP-IDF 4.4) gives up the page. Its keys look missing, however
+  often they are asked for, until the partition is opened again. Before a missing key in `outbox` counts as missing,
+  `OutboxStore::lookUp()` asks `nvs_get_stats()`, which fails while a page is given up. `OutboxStore::reload()` opens
+  the partition again. `nvs` is shared with the Wi-Fi driver, so only a restart opens that one again. After a failed
+  write there, a new pairing shows `SAVE FAILED`, an erased one shows `PAI-04`, and the scanner restarts. Before that
+  nothing of ours writes to `nvs`, and opening a new namespace writes too: it could take the last free page, and the
+  Arduino core erases a partition without one.
+- **Hidden pages**: one failed read while NVS opens a partition can hide its newest page, and `nvs_get_stats()` still
+  reports no error. So a queue or a pairing that seems to be missing at the start is looked for again after another
+  opening (`OutboxStore::load()`, `SetupStateStore::open()`).
+- **Old values that come back**: a value written while a page is given up leaves its old copy on that page, and the
+  copy can win at a later restart. So a write counts only when flash still answers after it
+  (`OutboxStore::written()`), and after one that does not count, `ready()` opens the partition again before the next
+  write. `reload()` gets rid of a copy: it writes the header once more and opens the partition again. For the same
+  reason the request number in `inv_setup` jumps by about a million at every start, and is written again until the number
+  that is found is the saved one (`SetupStateStore::startCounter()`): the PC refuses a number that it has seen. Test
+  every change here with `host-tests/nvs/`, which runs the original NVS library.
+- **A header that is gone**: one failed write of `hdr` can erase the old value too (`Storage::writeMultiPageBlob`), and
+  so can one failed read while the partition opens (`Storage::eraseOrphanDataBlobs`). The scans are still there, so
+  `findStoredQueue()` goes on with the last header of this start, or finds the queue by the numbers of its scans.
 - **15-character namespace limit**: NVS namespace strings must not exceed 15
   characters plus null terminator. Longer strings fail silently with `KEY_TOO_LONG`.
 - **Per-record keys**: Each event is stored under its own key (`e0` through `e127`),
   coordinated by a small header (`hdr`). `peek()` reads it from flash, so a long queue
   takes no RAM. A repair writes into the other set, `f0` through `f127`, and the header version says which set is live (5 for `e`, 6 for `f`).
 - **Event ids**: `<device id>-<sequence>`. The desktop deduplicates on this id, so a
-  sequence must never restart at a value already used. A new outbox (no `hdr`) starts
+  sequence must never restart at a value already used. A new outbox (no `hdr` and no scans) starts
   at `freshOutboxSequenceStart(esp_random())`, which is a random odd value below 2^31.
 - **Header validation**: A header is trusted only when its size, magic, version and
   every field are in range (`outboxHeaderFieldsValid`). Out-of-range values are never
@@ -383,9 +404,9 @@ preserved:
 
 ### Replay protection & request counters
 - Request counters are unsigned 64-bit integers (`uint64_t`).
-- The device reserves counters in NVS (`SetupStateStore::reserveTransportCounter`)
-  before transmission, in blocks of 32: the persisted value is a ceiling at or above
-  every counter handed out, so a reset skips counters but never reuses one. Failed
+- The device saves a number ahead of every counter that it uses (`SetupStateStore::startCounter`). Each start skips a block
+  of about a million and uses the next one, so a reset or a failed write skips counters but does not reuse one. The
+  saved number counts only after it was read back, because a failed write can leave an older one next to it. Failed
   requests are retried with newly incremented counters.
 - The desktop rejects any request with a counter less than or equal to the highest
   accepted counter.
@@ -526,14 +547,15 @@ pio test -e waveshare_esp32s3_nano_usb
 ### Host unit tests (no device required)
 Builds the same Unity suite for the desktop, with stand-ins for the Arduino, ESP-IDF, NVS and
 mbedtls APIs (`host-tests/shim/`), and runs it. It also runs the whole firmware, `src/main.cpp`
-included, against a fake keypad, scanner module, PC and flash (`host-tests/app/`):
+included, against a fake keypad, scanner module, PC and flash (`host-tests/app/`), and the queue and the
+pairing on the original NVS library with failing flash (`host-tests/nvs/`):
 ```bash
 make -C host-tests test
 make -C host-tests SANITIZE=address,undefined test   # what CI runs
 make -C host-tests CXX=clang++ CC=clang BUILD=build/race SANITIZE=thread race-test   # data races
 ```
 This executes assertions on a 64-bit host. It does not exercise the ESP32 toolchain,
-real NVS partitions or hardware timing.
+real flash or hardware timing.
 
 ### Error-code catalogue check
 Run after any change to `include/InventatoryScanErrorCodes.h`, to a code's use in `src/`,

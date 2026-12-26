@@ -82,6 +82,7 @@ bool InventatoryScanApp::begin() {
   // Before any WiFi.mode(): the driver picks flash or RAM storage once, at its first start, and in flash
   // it keeps its own copy of the SSID, password and PMK. A copy left by an earlier build is erased too.
   WiFi.persistent(false);
+  const bool paired = setupStore_.open(provisionedSettings_);
   if (!SetupStateStore::clearWifiDriverCopy()) deviceLog.println("Could not erase the Wi-Fi driver's stored settings.");
   display_.begin();
   // Lit for the splash; the configured mode takes over in loop().
@@ -169,7 +170,7 @@ bool InventatoryScanApp::begin() {
     deviceLog.println("Outbox storage unavailable; scans cannot be queued until NVS recovers.");
   } else {
     if (!outbox_.load()) {
-      deviceLog.println("Outbox storage was reset; queued events could not be restored.");
+      deviceLog.println("The stored scans cannot be read.");
     }
     if (outbox_.deviceId() != clientConfig_.deviceId) {
       deviceLog.println("Queued scans belong to the previous device id; keeping it until they are sent.");
@@ -178,7 +179,7 @@ bool InventatoryScanApp::begin() {
     deviceLog.printf("Outbox ready: %u queued, %u free NVS entries.\r\n", static_cast<unsigned>(outbox_.size()),
                   static_cast<unsigned>(outbox_.freeStorageEntries()));
   }
-  if (!setupStore_.begin() || !setupStore_.load(provisionedSettings_)) {
+  if (!paired) {
     setupMode_ = true;
     if (!provisioning_.begin(clientConfig_.deviceId)) {
       deviceLog.println("BLE provisioning could not start");
@@ -340,8 +341,9 @@ void InventatoryScanApp::serviceProvisioning() {
     if (!setupStore_.savePending(provisionedSettings_)) {
       provisioning_.setResult(false, "SAVE FAILED");
       display_.showSetup(provisioning_.pairingCode(), "SAVE FAILED");
-      WiFi.disconnect(false);
-      return;
+      display_.tick();
+      delay(2000);
+      ESP.restart();
     }
     deviceLog.println("Provisioning: credentials staged");
     provisioning_.setResult(true, "WIFI OK");

@@ -12,6 +12,8 @@ void test_nvs_shim_power_cut_fails_every_later_write();
 void test_nvs_shim_reboot_keeps_stored_values();
 void test_nvs_shim_namespaces_are_isolated();
 void test_nvs_shim_free_entries_track_writes();
+void test_nvs_shim_a_lost_page_looks_empty_until_the_partition_is_opened_again();
+void test_nvs_shim_a_late_write_shows_up_after_a_restart();
 void runHostOutboxDurabilityTests();
 void runHostOutboxRecoveryTests();
 void runHostOutboxMigrationTests();
@@ -30,6 +32,8 @@ void runHostSuite() {
   RUN_TEST(test_nvs_shim_reboot_keeps_stored_values);
   RUN_TEST(test_nvs_shim_namespaces_are_isolated);
   RUN_TEST(test_nvs_shim_free_entries_track_writes);
+  RUN_TEST(test_nvs_shim_a_lost_page_looks_empty_until_the_partition_is_opened_again);
+  RUN_TEST(test_nvs_shim_a_late_write_shows_up_after_a_restart);
   runHostOutboxDurabilityTests();
   runHostOutboxRecoveryTests();
   runHostOutboxMigrationTests();

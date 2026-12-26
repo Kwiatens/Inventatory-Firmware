@@ -17,6 +17,18 @@ HostFirmwareSlots::Slot& slotOf(const esp_partition_t* partition) {
   return current.slots[partition == &kPartitions[1] ? 1 : 0];
 }
 
+// Without a record of its own, the bootloader does not know this slot.
+esp_err_t changeRecord(int slot, HostFirmwareSlots::State state) {
+  ++current.recordErases;
+  const char outcome = current.recordChanges.empty() ? '.' : current.recordChanges.front();
+  if (!current.recordChanges.empty()) current.recordChanges.erase(0, 1);
+  if (outcome == 'e') return ESP_FAIL;
+  const bool written = outcome == '.';
+  current.slots[slot].state = written ? state : HostFirmwareSlots::State::Empty;
+  current.next = written ? slot : 1 - slot;
+  return written ? ESP_OK : ESP_FAIL;
+}
+
 }  // namespace
 
 UpdateClass Update;
@@ -30,13 +42,15 @@ void HostFirmwareSlots::boot() {
     slots[next].state = State::Invalid;
     next = 1 - next;
   }
-  if (slots[next].state == State::New) slots[next].state = State::PendingVerify;
   running = next;
+  // The bootloader starts the slot also when it cannot write this down (bootloader_utility.c).
+  if (slots[running].state == State::New) changeRecord(running, State::PendingVerify);
 }
 
 bool UpdateClass::begin(std::size_t size, int) {
   if (current.failBegin || size == 0 || size > HostFirmwareSlots::kSlotBytes) return false;
   current.slots[current.other()] = {};
+  current.slots[current.other()].library = current.offeredLibrary;
   current.expectedBytes = size;
   current.writing = true;
   return true;
@@ -73,14 +87,25 @@ const esp_partition_t* esp_ota_get_last_invalid_partition() {
 }
 
 esp_err_t esp_ota_get_state_partition(const esp_partition_t* partition, esp_ota_img_states_t* state) {
-  *state = slotOf(partition).state == HostFirmwareSlots::State::PendingVerify ? ESP_OTA_IMG_PENDING_VERIFY
-                                                                             : ESP_OTA_IMG_VALID;
+  if (current.failRecordReads > 0) {
+    --current.failRecordReads;
+    return ESP_ERR_NOT_FOUND;
+  }
+  if (slotOf(partition).state == HostFirmwareSlots::State::Empty) return ESP_ERR_NOT_FOUND;
+  const auto stored = slotOf(partition).state;
+  *state = stored == HostFirmwareSlots::State::PendingVerify ? ESP_OTA_IMG_PENDING_VERIFY
+           : stored == HostFirmwareSlots::State::New         ? ESP_OTA_IMG_NEW
+                                                             : ESP_OTA_IMG_VALID;
   return ESP_OK;
 }
 
 esp_err_t esp_ota_mark_app_valid_cancel_rollback() {
-  current.slots[current.running].state = HostFirmwareSlots::State::Valid;
-  return ESP_OK;
+  // The bootloader's choice counts, which may be the other slot by now.
+  return changeRecord(current.next, HostFirmwareSlots::State::Valid);
+}
+
+esp_err_t esp_ota_set_boot_partition(const esp_partition_t* partition) {
+  return changeRecord(partition == &kPartitions[1] ? 1 : 0, HostFirmwareSlots::State::New);
 }
 
 esp_err_t esp_ota_mark_app_invalid_rollback_and_reboot() {
