@@ -89,7 +89,8 @@ jobs:
   host-tests:
     name: Run the Unity suite on the host with sanitizers
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 17 to 31 minutes, some of GitHub's machines are much slower than others.
+    timeout-minutes: 45
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
