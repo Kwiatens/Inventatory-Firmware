@@ -146,7 +146,7 @@ std::string FakePc::answerSync(const std::string& body, int& status) {
   }
   out << "]";
   const std::string lookupId = member(body, "lookupId");
-  if (!lookupId.empty()) {
+  if (!lookupId.empty() && behaviour_.knowsLookups) {
     const auto name = names_.find(member(body.substr(body.find("\"lookup\":")), "code"));
     out << ",\"lookupResult\":{\"lookupId\":\"" << lookupId << "\",\"status\":\""
         << (name == names_.end() ? "not_found\"" : "found\",\"itemName\":\"" + name->second + "\"") << "}";

@@ -51,6 +51,8 @@ class FakePc {
     std::vector<std::string> quickLabels;
     // The printer needs this many polls before it is done.
     int pollsUntilPrinted = 1;
+    // False for a PC that says nothing when the scanner asks for the name of a part.
+    bool knowsLookups = true;
     // Extra JSON members for the answer, starting with a comma.
     std::string extraJson;
   };
