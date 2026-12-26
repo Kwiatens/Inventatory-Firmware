@@ -60,7 +60,8 @@ bool PcLink::createTask() {
   lastJoinAt_ = 0;
   // First the state, because the task may be faster than the next line.
   task_ = Task::Starting;
-  if (xTaskCreatePinnedToCore(taskEntry, "inventatory-net", kTaskStackBytes, this, 1, nullptr, 0) == pdPASS) return true;
+  const auto created = xTaskCreatePinnedToCore(taskEntry, "inventatory-net", kTaskStackBytes, this, 1, nullptr, 0);
+  if (created == pdPASS) return true;
   deviceLog.println("Network worker: task allocation failed");
   task_ = Task::None;
   return false;

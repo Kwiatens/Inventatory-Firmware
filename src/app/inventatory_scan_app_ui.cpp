@@ -29,12 +29,11 @@ void InventatoryScanApp::enterStandby() {
 
   deviceLog.println("Entering standby mode.");
   resetPending();
-  lastSyncAttempt_ = 0;
 
   link_.requestPause(PcLink::WifiInPause::Off);
   scanner_.suspend();
   powerMode_ = PowerMode::Standby;
-  pcOnline_ = false;
+  sync_.goOffline();
   display_.setStandby(true);
   deviceLog.println("Standby mode active. Hold D again to wake.");
 }
@@ -49,7 +48,6 @@ void InventatoryScanApp::exitStandby() {
   if (energyPhase_ == EnergyPhase::Asleep) energyPhase_ = EnergyPhase::Awake;
   const bool scannerReady = scanner_.resume();
   link_.resume();
-  lastSyncAttempt_ = 0;
   powerMode_ = PowerMode::Normal;
   display_.setStandby(false);
 
@@ -64,16 +62,6 @@ void InventatoryScanApp::logState(const char* reason) const {
   deviceLog.print(reason);
   deviceLog.print("]: ");
   deviceLog.println(state_ == State::Idle ? "idle" : state_ == State::AwaitQuantity ? "awaiting quantity" : "other");
-}
-
-void InventatoryScanApp::openQuickLabels() {
-  state_ = State::QuickLabels;
-  if (quickLabelPage_ * kQuickLabelsPerPage >= quickLabelPresetCount_) quickLabelPage_ = 0;
-  quickLabelSnapshotReceived_ = false;
-  pcSupportsQuickLabels_ = false;
-  display_.showQuickLabels(quickLabelPresets_, quickLabelPresetCount_, quickLabelPage_,
-                           quickLabelSnapshotReceived_, pcSupportsQuickLabels_);
-  refreshQuickLabels();
 }
 
 void InventatoryScanApp::openQuickSettings() {
@@ -240,67 +228,14 @@ void InventatoryScanApp::serviceBacklight() {
   backlight_.setLit(lit);
 }
 
-void InventatoryScanApp::refreshQuickLabels() {
-  lastSyncAttempt_ = 0;
-}
-
-void InventatoryScanApp::requestQuickLabelPrint(uint8_t presetIndex) {
-  if (!quickLabelSnapshotReceived_ || !pcSupportsQuickLabels_ || presetIndex < 1 ||
-      presetIndex > quickLabelPresetCount_ || quickLabelRevision_ == 0) {
-    display_.showQuickLabelPrintResult(false, "REFRESH PRESETS FIRST", kPresetsNotLoadedCode);
-    state_ = State::Idle;
-    return;
-  }
-  if (!link_.wifiConnected()) {
-    display_.showQuickLabelPrintResult(false, "PC OFFLINE", kPrintPcOfflineCode);
-    state_ = State::Idle;
-    return;
-  }
-  // Wi-Fi is connected here, so the radio feeds the random number generator. Zero means not drawn yet.
-  while (bootNonce_ == 0) bootNonce_ = esp_random() & 0xFFFFFFUL;
-  pendingQuickLabelPrintId_ = link_.deviceId() + String("-label-") + String(bootNonce_, HEX) + String("-") +
-                                String(syncSequence_++);
-  quickLabelPrintHeardAt_ = millis();
-  pendingQuickLabelPresetIndex_ = presetIndex;
-  pendingQuickLabelRevision_ = quickLabelRevision_;
-  state_ = State::PrintingLabel;
-  display_.showPrinting(quickLabelPresets_[presetIndex - 1]);
-  lastSyncAttempt_ = 0;
-}
-
 void InventatoryScanApp::persistContrast() {
   if (!deviceSettings_.saveContrast(lcdContrast_)) deviceLog.println("Could not save LCD contrast.");
-}
-
-DisplayConnectivityState InventatoryScanApp::connectivityState() const {
-  if (!link_.wifiConnected()) {
-    return powerMode_ == PowerMode::Normal ? DisplayConnectivityState::WifiConnecting
-                                           : DisplayConnectivityState::Offline;
-  }
-  if (!pcOnline_) return DisplayConnectivityState::PcSearching;
-  if (!outbox_.empty() || outbox_.desktopPending() || pendingResultAck_.length() > 0 || activeLookupId_.length() > 0 ||
-      pendingQuickLabelPrintId_.length() > 0) {
-    return DisplayConnectivityState::Syncing;
-  }
-  return DisplayConnectivityState::Online;
 }
 
 // Off on purpose in standby. Otherwise faulted if the boot profile was not acknowledged,
 // or if it did not wake.
 bool InventatoryScanApp::scannerFaulted() const {
   return scannerFaultShown(powerMode_ == PowerMode::Standby, scanner_.active());
-}
-
-void InventatoryScanApp::updateConnectivityDisplay() {
-  display_.setQueueUnreadable(outbox_.unreadable());
-  const bool wifiOnline = link_.wifiConnected();
-  if (!wifiOnline || !pcOnline_) localModeSequenceEnd_ = outbox_.nextSequence();
-  display_.setConnectivity(connectivityState(), outbox_.size(), outbox_.desktopPending());
-  if (state_ == State::AwaitQuantity && activeLookupId_.length() > 0) {
-    display_.updateQuantityLookup(wifiOnline ? String("Checking inventory") : String("Waiting for PC"),
-                                  wifiOnline ? QuantityLookupState::Pending
-                                             : QuantityLookupState::Unavailable);
-  }
 }
 
 }  // namespace inventatory_scan

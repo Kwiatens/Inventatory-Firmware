@@ -329,7 +329,6 @@ void InventatoryScanApp::recoverFromOtaFailure() {
   otaHeader_ = FirmwarePackageHeader{};
   link_.resume();
   link_.setWifiPowerSave(true);
-  lastSyncAttempt_ = 0;
   state_ = State::Idle;
 }
 

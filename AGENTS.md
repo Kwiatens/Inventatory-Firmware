@@ -187,8 +187,8 @@ agents must distinguish between immutable invariants and mutable implementation 
 │   ├── app/                    # Central application state machine & workers
 │   │   ├── inventatory_scan_app.h/.cpp       # State machine, power modes, orchestration
 │   │   ├── inventatory_scan_app_input.cpp   # Keypad dispatch, quantity composition
-│   │   ├── inventatory_scan_app_network.cpp # What the scanner asks the PC, and what it does with the answer
 │   │   ├── inventatory_scan_app_ota.cpp     # Signed update: offer, consent, download, recovery
+│   │   ├── inventatory_scan_app_sync.cpp    # What the screen shows of the talk with the PC, quick labels
 │   │   └── inventatory_scan_app_ui.cpp      # View-model mapping and LCD updates
 │   ├── config/                 # Pinned pins, versioning, and configuration
 │   │   ├── config.example.h    # Tracked template for private settings
@@ -211,6 +211,7 @@ agents must distinguish between immutable invariants and mutable implementation 
 │   │                                 # stores the minimum security counter once an update is confirmed
 │   ├── net/                    # Everything that uses Wi-Fi
 │   │   ├── pc_link.h/.cpp            # Owns Wi-Fi, the client and the task on core 0; core 1 uses it through this class
+│   │   ├── pc_sync.h/.cpp            # What the scanner asks the PC and does with the answer; core 1, no screens
 │   │   └── inventatory_client.h/.cpp # Endpoint discovery, HMAC signing, HTTP transport
 │   ├── setup/                  # BLE provisioning
 │   │   ├── ble_provisioning.h/.cpp   # Arduino BLE (Bluedroid) service, passkey pairing

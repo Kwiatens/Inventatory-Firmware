@@ -77,7 +77,7 @@ class Scanner {
     }
   }
 
-  // InventatoryScanApp::maybeSync() and handleSyncResponse().
+  // PcSync::sendWhenDue() and takeNews().
   void sync() {
     constexpr std::size_t kScansPerRequest = 4;
     DeviceEventRecord scans[kScansPerRequest];

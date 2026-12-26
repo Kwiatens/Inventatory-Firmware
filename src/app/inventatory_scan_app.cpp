@@ -136,12 +136,6 @@ bool InventatoryScanApp::begin() {
   display_.showBoot({});
   display_.tick();
   powerMode_ = PowerMode::Normal;
-  lastSyncAttempt_ = 0;
-  // Drawn at the first label print, once Wi-Fi runs: before the radio starts esp_random() is only
-  // pseudo-random, and a nonce repeated across boots could match a print result the desktop cached.
-  bootNonce_ = 0;
-  syncSequence_ = 1;
-  lookupSequence_ = 1;
 
   display_.setQueueCapacity(OutboxStore::kCapacity);
   // A new or erased outbox starts at a random sequence point, so event ids cannot repeat.
@@ -218,8 +212,8 @@ void InventatoryScanApp::loop() {
     return;
   }
 
-  processNetworkResult();
-  maybeSync();
+  showNews();
+  sync_.sendWhenDue(syncMode(), state_ == State::QuickLabels);
   // Drain bytes received during the HTTP call.
   pollScanner();
   updateConnectivityDisplay();

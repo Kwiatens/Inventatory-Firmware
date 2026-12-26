@@ -33,7 +33,7 @@ LOG_CALL = (
 )
 SENSITIVE = (
     r"scannedCode_|scannedEventCode_|scannedManufacturer_|scannedManufacturerPartNumber_|scannedPartName_|"
-    r"activeLookupCode_|forwardedCode|wifiPassword|wifiSsid|deviceToken|clientConfig_\.token|config_\.token|"
+    r"lookupCode_|forwardedCode|wifiPassword|wifiSsid|deviceToken|config_\.token|"
     r"settings\.deviceToken|OTA_PASSWORD|pairingCode|token|password|passkey"
 )
 # The payload rule matches log message text, so it reads the file as written.

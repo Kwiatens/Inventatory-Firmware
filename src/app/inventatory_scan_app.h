@@ -4,16 +4,15 @@
 #pragma once
 
 #include "InventatoryScanBattery.h"
-#include "InventatoryScanBlockedHead.h"
 #include "InventatoryScanCore.h"
 #include "InventatoryScanFirmwarePackage.h"
-#include "InventatoryScanSync.h"
 #include "InventatoryScanUiPolicy.h"
 #include "display/backlight.h"
 #include "display/display_controller.h"
 #include "gm65/gm65_scanner.h"
 #include "keypad/keypad.h"
 #include "net/pc_link.h"
+#include "net/pc_sync.h"
 #include "power/battery_monitor.h"
 #include "InventatoryScanOutbox.h"
 #include "storage/outbox_store.h"
@@ -85,7 +84,10 @@ class InventatoryScanApp {
   void requestOtaUpdate();
   // The desktop's sync response says whether it offers an update; the Ready screen shows it.
   void noteFirmwareOffer(bool offered);
-  void processNetworkResult();
+  // What the last answer of the PC changed.
+  void showNews();
+  void showPrintNews(const PcSync::News& news);
+  void showScanResult(const SyncResult& result);
   // From the request until the update ended or failed. Most keys, warnings and sleep wait for it.
   bool updating() const { return otaPhase_ != OtaPhase::Idle; }
   bool serviceOta();
@@ -134,18 +136,15 @@ class InventatoryScanApp {
   String batteryEstimateText() const;
   bool canShowBatteryCard() const;
   void submitCurrent(char action);
-  void maybeSync();
-  void useDeviceIdOfQueue();
-  void handleSyncResponse(const SyncResponse& response);
-  void finishQuickLabelPrint(const SyncResponse& response);
   void updateConnectivityDisplay();
   bool scannerFaulted() const;
   DisplayConnectivityState connectivityState() const;
-  String syncMode() const;
+  const char* syncMode() const;
   void logState(const char* reason) const;
   void setAwaitingQuantity(const String& label);
   void resetPending();
   void openQuickLabels();
+  void showQuickLabels();
   void openQuickSettings();
   void openDisplaySettings();
   void openBacklightSettings();
@@ -169,8 +168,7 @@ class InventatoryScanApp {
   void deleteBatteryCapacityDigit();
   void confirmBatteryCapacity();
   void persistBatteryCapacity();
-  void requestQuickLabelPrint(uint8_t presetIndex);
-  void refreshQuickLabels();
+  void requestQuickLabelPrint(uint8_t label);
   void persistContrast();
   void serviceProvisioning();
   bool beginNormalRuntime();
@@ -233,6 +231,7 @@ class InventatoryScanApp {
   // Any key or scan keeps the backlight lit in the Auto modes.
   unsigned long lastUserActivityAt_ = 0;
   PcLink link_{setupStore_};
+  PcSync sync_{link_, outbox_};
   QuantityComposer quantity_;
   // The whole text of the label whose amount is open, and when the module last read it.
   String openLabel_;
@@ -265,43 +264,17 @@ class InventatoryScanApp {
   FirmwarePackageHeader otaHeader_;
   // Last percent drawn; redraw only when it changes.
   int otaDisplayedPercent_ = -1;
-  bool pcOnline_ = false;
   bool setupMode_ = false;
   bool setupRestartPending_ = false;
   bool setupWifiConnecting_ = false;
   unsigned long setupWifiStartedAt_ = 0;
-  String pendingResultAck_;
-  // Scans numbered below this were made without the PC; the queue screen reports them together.
-  uint32_t localModeSequenceEnd_ = 0;
-  String activeLookupId_;
-  String activeLookupCode_;
-  // 0 syncs at once.
-  unsigned long lastSyncAttempt_ = 0;
   // Set on the first loop() pass. A deliberate power off or restart after it confirms a pending OTA image;
   // a refusal during begin(), such as the low-battery notice, proves nothing and leaves it pending.
   bool loopStarted_ = false;
-  // Random per boot, so request ids that embed a sequence (quick-label prints) do not repeat.
-  uint32_t bootNonce_ = 0;
-  // When the current quick-label print was asked for, or last answered. Transient failures retry the same
-  // request id, which the desktop answers from its cache, until a window from here passes.
-  unsigned long quickLabelPrintHeardAt_ = 0;
-  uint32_t syncSequence_ = 1;
-  uint32_t lookupSequence_ = 1;
-  uint8_t lookupMissCount_ = 0;
   uint8_t lcdContrast_ = 45;
   uint8_t quickLabelPage_ = 0;
-  bool quickLabelSnapshotReceived_ = false;
-  bool pcSupportsQuickLabels_ = false;
-  String quickLabelPresets_[kQuickLabelPresetLimit];
-  std::size_t quickLabelPresetCount_ = 0;
-  uint32_t quickLabelRevision_ = 0;
-  String pendingQuickLabelPrintId_;
-  uint8_t pendingQuickLabelPresetIndex_ = 0;
-  uint32_t pendingQuickLabelRevision_ = 0;
-  String lastSyncHeadEventId_;
   // The scan the discard question is about.
   String discardEventId_;
-  BlockedHeadTracker outboxBlockedHead_;
 };
 
 }  // namespace inventatory_scan
