@@ -8,6 +8,8 @@
 
 #include <WiFi.h>
 
+#include <utility>
+
 namespace inventatory_scan {
 
 namespace {
@@ -56,15 +58,6 @@ bool PcLink::createTask() {
   wifiOffInPause_ = false;
   pauseRequested_ = false;
   lastJoinAt_ = 0;
-  // Kept from then on, because core 1 may use it at any time.
-  if (mutex_.load() == nullptr) {
-    mutex_ = xSemaphoreCreateMutex();
-    if (mutex_.load() == nullptr) {
-      deviceLog.println("Network worker: mutex allocation failed");
-      return false;
-    }
-  }
-
   // First the state, because the task may be faster than the next line.
   task_ = Task::Starting;
   if (xTaskCreatePinnedToCore(taskEntry, "inventatory-net", kTaskStackBytes, this, 1, nullptr, 0) == pdPASS) return true;
@@ -74,29 +67,19 @@ bool PcLink::createTask() {
 }
 
 bool PcLink::send(const String& requestId, const String& payload) {
-  if (task_ != Task::Running || xSemaphoreTake(mutex_, pdMS_TO_TICKS(5)) != pdTRUE) return false;
-  const bool available = !requestWaiting_ && !answerWaiting_;
-  if (available) {
-    requestId_ = requestId;
-    requestPayload_ = payload;
-    requestWaiting_ = true;
-    requestOpen_ = true;
-  }
-  xSemaphoreGive(mutex_);
-  return available;
+  if (task_ != Task::Running || requestOpen()) return false;
+  answer_ = Answer{};
+  answer_.requestId = requestId;
+  payload_ = payload;
+  exchange_ = Exchange::Waiting;
+  return true;
 }
 
 bool PcLink::takeAnswer(Answer& answer) {
-  if (mutex_ == nullptr || xSemaphoreTake(mutex_, 0) != pdTRUE) return false;
-  const bool there = answerWaiting_;
-  if (there) {
-    answer = answer_;
-    answerWaiting_ = false;
-    answer_.body.clear();
-    requestOpen_ = false;
-  }
-  xSemaphoreGive(mutex_);
-  return there;
+  if (exchange_ != Exchange::Answered) return false;
+  answer = std::move(answer_);
+  exchange_ = Exchange::Free;
+  return true;
 }
 
 void PcLink::requestPause(WifiInPause wifi) {
@@ -217,35 +200,14 @@ void PcLink::keepWifiJoined() {
 }
 
 void PcLink::serveRequest() {
-  String requestId;
-  String payload;
-  if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(10)) != pdTRUE) return;
-  const bool waiting = requestWaiting_;
-  if (waiting) {
-    requestId = requestId_;
-    payload = requestPayload_;
-    requestWaiting_ = false;
-    requestId_.clear();
-    requestPayload_.clear();
-  }
-  xSemaphoreGive(mutex_);
-  if (!waiting) return;
-
-  int status = 0;
-  String body;
-  const bool received = WiFi.isConnected() && client_.postSync(payload, status, body);
-  if (!received) {
+  if (exchange_ != Exchange::Waiting) return;
+  answer_.received = WiFi.isConnected() && client_.postSync(payload_, answer_.status, answer_.body);
+  if (!answer_.received) {
     // Logged here because only the client knows why the exchange failed.
     deviceLog.print("Sync: no authenticated answer, ");
     deviceLog.println(WiFi.isConnected() ? client_.lastFailure() : "Wi-Fi down");
   }
-  if (xSemaphoreTake(mutex_, portMAX_DELAY) != pdTRUE) return;
-  answer_.requestId = requestId;
-  answer_.received = received;
-  answer_.status = status;
-  answer_.body = body;
-  answerWaiting_ = true;
-  xSemaphoreGive(mutex_);
+  exchange_ = Exchange::Answered;
 }
 
 }  // namespace inventatory_scan

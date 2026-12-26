@@ -10,7 +10,6 @@
 
 #include <Arduino.h>
 #include <freertos/FreeRTOS.h>
-#include <freertos/semphr.h>
 #include <freertos/task.h>
 
 #include <atomic>
@@ -47,7 +46,7 @@ class PcLink {
 
   // One request at a time: false while the last one is open. It is open until its answer was taken.
   bool send(const String& requestId, const String& payload);
-  bool requestOpen() const { return requestOpen_; }
+  bool requestOpen() const { return exchange_ != Exchange::Free; }
   bool takeAnswer(Answer& answer);
 
   // The task ends what it does and rests until resume(). paused() says when. A search for the PC takes 3 s.
@@ -107,15 +106,10 @@ class PcLink {
   // Only the task uses it: what it saw last.
   bool wifiWasConnected_ = false;
 
-  // Only core 1 uses it.
-  bool requestOpen_ = false;
-  // Read by core 1 at any time, so atomic. Never freed while the app runs.
-  std::atomic<SemaphoreHandle_t> mutex_{nullptr};
-  // The mutex guards everything below.
-  bool requestWaiting_ = false;
-  String requestId_;
-  String requestPayload_;
-  bool answerWaiting_ = false;
+  // Says who may touch the two below: the task while a request is waiting, otherwise core 1.
+  enum class Exchange : uint8_t { Free, Waiting, Answered };
+  std::atomic<Exchange> exchange_{Exchange::Free};
+  String payload_;
   Answer answer_;
 };
 

@@ -75,9 +75,11 @@ APP_TEST(test_link_sends_one_request_at_a_time) {
   TEST_ASSERT_FALSE(it.link.takeAnswer(answer));
   TEST_ASSERT_TRUE(it.send("one"));
   TEST_ASSERT_TRUE(it.link.requestOpen());
-  TEST_ASSERT_FALSE(it.send("two"));
-  host_tasks::sleep(3 * kAnswerMs);
-  TEST_ASSERT_FALSE(it.send("two"));
+  // Not sent yet, on its way, and answered but not taken.
+  for (int step = 0; step < 3; ++step) {
+    TEST_ASSERT_FALSE(it.send("two"));
+    host_tasks::sleep(kAnswerMs);
+  }
   TEST_ASSERT_TRUE(it.link.takeAnswer(answer));
   TEST_ASSERT_EQUAL_STRING("one", answer.requestId.c_str());
   TEST_ASSERT_TRUE(answer.received);

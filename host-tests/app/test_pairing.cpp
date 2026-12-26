@@ -191,18 +191,16 @@ APP_TEST(test_app_pairing_can_be_repeated_after_wifi_failed) {
 
 // Too little memory for the network task. The scanner says so and asks for a pairing, which starts the network again.
 APP_TEST(test_app_pairing_again_helps_when_the_network_could_not_start) {
-  for (const bool noTask : {false, true}) {
-    Bench bench;
-    (noTask ? hostRtosFaults().failNextTask : hostRtosFaults().failNextMutex) = true;
-    bench.powerOn();
-    TEST_ASSERT_TRUE(bench.shows(kNetworkStartFailedCode));
-    // The code is not on this screen. A first try of the PC brings a new one.
-    hostBluetooth().server.disconnect(0);
-    bench.run(1000);
-    TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
-    TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.requests() > 0; }));
-    bench.scanAndPress("1234", "A");
-    bench.run(3000);
-    EXPECT_TEXT("1234:+1", bench.pc.stock());
-  }
+  Bench bench;
+  hostRtosFaults().failNextTask = true;
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.shows(kNetworkStartFailedCode));
+  // The code is not on this screen. A first try of the PC brings a new one.
+  hostBluetooth().server.disconnect(0);
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.requests() > 0; }));
+  bench.scanAndPress("1234", "A");
+  bench.run(3000);
+  EXPECT_TEXT("1234:+1", bench.pc.stock());
 }
