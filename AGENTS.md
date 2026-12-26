@@ -575,7 +575,7 @@ pio run -d examples/gmg12864_spi_test -e waveshare_esp32s3_nano
 
 ### CI security audit checks
 Verify the zero sensitive logging policy. The check reads each source file whole, so a logging call split
-over several lines is covered, and it fails on any `deviceLog`, `Serial` or `sendDebugMessage` call that
+over several lines is covered, and it fails on any `deviceLog` or `Serial` call that
 names a barcode, Wi-Fi credential, token, OTA password or pairing passkey:
 ```bash
 python3 tools/check_logging.py

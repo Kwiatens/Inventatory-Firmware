@@ -91,7 +91,6 @@ class InventatoryScanApp {
   void requestOtaUpdate();
   // The desktop's sync response says whether it offers an update; the Ready screen shows it.
   void noteFirmwareOffer(bool offered);
-  void sendDebugMessage(const String& message, const String& level = "info");
   bool startNetworkWorker();
   static void networkTaskEntry(void* context);
   void networkTaskLoop();
@@ -309,9 +308,6 @@ class InventatoryScanApp {
   bool syncResultSent_ = false;
   int syncResultStatus_ = 0;
   String syncResultBody_;
-  bool debugJobPending_ = false;
-  String debugJobMessage_;
-  String debugJobLevel_;
   String pendingResultAck_;
   // Scans numbered below this were made without the PC; the queue screen reports them together.
   uint32_t localModeSequenceEnd_ = 0;

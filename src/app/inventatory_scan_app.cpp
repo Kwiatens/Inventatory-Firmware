@@ -282,7 +282,6 @@ bool InventatoryScanApp::beginNormalRuntime(const ProvisionedSettings& settings)
     if (taskGone() || networkPauseAcknowledged_) return false;
   }
 
-  sendDebugMessage("boot");
   logState("boot");
   updateConnectivityDisplay();
   display_.showReady();

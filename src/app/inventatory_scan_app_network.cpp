@@ -45,19 +45,6 @@ void InventatoryScanApp::resumeNetworkAfterSetupTransition() {
   networkPaused_ = false;
 }
 
-void InventatoryScanApp::sendDebugMessage(const String& message, const String& level) {
-  if (networkPaused_ || !WiFi.isConnected() || trimCopy(message).length() == 0) {
-    return;
-  }
-  if (networkMutex_ == nullptr || xSemaphoreTake(networkMutex_, pdMS_TO_TICKS(5)) != pdTRUE) return;
-  if (!debugJobPending_) {
-    debugJobMessage_ = message;
-    debugJobLevel_ = level;
-    debugJobPending_ = true;
-  }
-  xSemaphoreGive(networkMutex_);
-}
-
 bool InventatoryScanApp::startNetworkWorker() {
   if (networkTask_.load() != nullptr) return true;
   // Core 1 may read the handle at any time, so it is kept once a worker exists.
@@ -134,10 +121,7 @@ void InventatoryScanApp::networkTaskLoop() {
 
     String requestId;
     String payload;
-    String debugMessage;
-    String debugLevel;
     bool hasSync = false;
-    bool hasDebug = false;
     if (xSemaphoreTake(networkMutex_, pdMS_TO_TICKS(10)) == pdTRUE) {
       if (syncJobPending_) {
         requestId = syncJobRequestId_;
@@ -146,13 +130,6 @@ void InventatoryScanApp::networkTaskLoop() {
         syncJobRequestId_.clear();
         syncJobPayload_.clear();
         hasSync = true;
-      } else if (debugJobPending_) {
-        debugMessage = debugJobMessage_;
-        debugLevel = debugJobLevel_;
-        debugJobPending_ = false;
-        debugJobMessage_.clear();
-        debugJobLevel_.clear();
-        hasDebug = true;
       }
       xSemaphoreGive(networkMutex_);
     }
@@ -174,11 +151,6 @@ void InventatoryScanApp::networkTaskLoop() {
         syncResultPending_ = true;
         xSemaphoreGive(networkMutex_);
       }
-    } else if (hasDebug && WiFi.isConnected()) {
-      deviceLog.print("Scanner diagnostic [");
-      deviceLog.print(debugLevel.c_str());
-      deviceLog.print("]: ");
-      deviceLog.println(debugMessage.c_str());
     }
 
     vTaskDelay(pdMS_TO_TICKS(10));

@@ -44,7 +44,6 @@ void InventatoryScanApp::enterStandby() {
   pcOnline_ = false;
   display_.setStandby(true);
   deviceLog.println("Standby mode active. Hold D again to wake.");
-  sendDebugMessage("standby entered", "warn");
 }
 
 void InventatoryScanApp::exitStandby() {
@@ -72,7 +71,6 @@ void InventatoryScanApp::exitStandby() {
   if (provisionedSettings_.wifiSsid.length() == 0) {
     deviceLog.println("Standby exit complete; Wi-Fi remains offline.");
   }
-  sendDebugMessage("standby exited", "warn");
 }
 
 void InventatoryScanApp::logState(const char* reason) const {

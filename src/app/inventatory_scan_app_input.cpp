@@ -150,7 +150,6 @@ void InventatoryScanApp::handleScan(const String& code) {
     deviceLog.print("Decoded default quantity: ");
     deviceLog.println(quantity_.displayText().c_str());
     deviceLog.println("Enter quantity, then press A to add. C cancels.");
-    sendDebugMessage("data matrix scan pending", "scan");
     return;
   }
 
@@ -179,7 +178,6 @@ void InventatoryScanApp::handleScan(const String& code) {
     deviceLog.print("Decoded default quantity: ");
     deviceLog.println(quantity_.displayText().c_str());
     deviceLog.println("Enter quantity, then press A to add. C cancels.");
-    sendDebugMessage("tme label scan pending", "scan");
     return;
   }
 
@@ -201,7 +199,6 @@ void InventatoryScanApp::handleScan(const String& code) {
                           QuantityLookupState::Pending);
     lastSyncAttempt_ = 0;
     deviceLog.println("Enter quantity, then press A to add or B to subtract. C cancels.");
-    sendDebugMessage("inventory scan pending", "scan");
     return;
   }
 
