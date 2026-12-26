@@ -11,7 +11,6 @@
 using namespace inventatory_scan;
 
 static InventatoryScanApp app;
-static bool appReady = false;
 
 static constexpr unsigned long kHealthyUptimeMs = 30000UL;
 
@@ -39,14 +38,10 @@ void setup() {
 #endif
   deviceLog.printf("Reset reason: %d\r\n", static_cast<int>(esp_reset_reason()));
   reportFirmwareRollback();
-  appReady = app.begin();
+  app.begin();
 }
 
 void loop() {
-  if (appReady) {
-    app.loop();
-    confirmFirmwareWhenHealthy();
-  } else {
-    delay(1000);
-  }
+  app.loop();
+  if (app.working()) confirmFirmwareWhenHealthy();
 }

@@ -7,6 +7,8 @@
 struct HostRtosFaults {
   bool failNextTask = false;
   bool failNextMutex = false;
+  // The next task starts this much later.
+  unsigned long delayNextTaskMs = 0;
 };
 HostRtosFaults& hostRtosFaults();
 void freeHostSemaphores();

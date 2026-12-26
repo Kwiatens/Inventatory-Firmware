@@ -64,7 +64,7 @@ void readQueue(Read read) {
 
 }  // namespace
 
-long long benchClockUs() { return static_cast<long long>(clockAtBootMs + host_tasks::now()) * 1000LL; }
+long long benchClockUs() { return static_cast<long long>(clockAtBootMs + host_tasks::uptime()) * 1000LL; }
 
 // The firmware library calls this instead of gettimeofday(); see the Makefile.
 extern "C" int host_gettimeofday(timeval* time, void*) noexcept {
@@ -127,7 +127,7 @@ void Bench::cutPower() {
 }
 
 void Bench::stop() {
-  clockAtBootMs += host_tasks::now();
+  clockAtBootMs += host_tasks::uptime();
   host_tasks::reset();
   later_.clear();
   image_.unload();
@@ -219,7 +219,7 @@ void Bench::hold(const std::string& keys, unsigned long ms) {
     boot(true);
     return;
   }
-  for (const char key : keys) contacts[contactOf(key)] = host_tasks::now() + ms;
+  for (const char key : keys) contacts[contactOf(key)] = host_tasks::uptime() + ms;
   run(ms + kShortPressMs);
   contacts.clear();
 }

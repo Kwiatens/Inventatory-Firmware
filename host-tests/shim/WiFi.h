@@ -28,7 +28,7 @@ class WiFiClass {
     ++joinAttempts_;
     const HostNetwork& net = hostNetwork();
     const bool accepted = net.accessPointUp && net.ssid == ssid && net.password == password;
-    joinedAt_ = accepted ? millis() + net.joinMs : kNotJoined;
+    joinedAt_ = accepted ? host_tasks::uptime() + net.joinMs : kNotJoined;
   }
   void disconnect(bool radioOff = false) {
     joinedAt_ = kNotJoined;
@@ -37,7 +37,7 @@ class WiFiClass {
   wl_status_t status() const {
     const HostNetwork& net = hostNetwork();
     if (!net.accessPointUp) joinedAt_ = kNotJoined;
-    return joinedAt_ <= millis() ? WL_CONNECTED : WL_DISCONNECTED;
+    return joinedAt_ <= host_tasks::uptime() ? WL_CONNECTED : WL_DISCONNECTED;
   }
   bool isConnected() const { return status() == WL_CONNECTED; }
   int RSSI() const { return -50; }
@@ -50,11 +50,11 @@ class WiFiClass {
   int joinAttempts() const { return joinAttempts_; }
 
  private:
-  static constexpr unsigned long kNotJoined = ~0UL;
+  static constexpr unsigned long long kNotJoined = ~0ULL;
 
   // Both cores ask.
   std::atomic<wifi_mode_t> mode_{WIFI_OFF};
-  mutable std::atomic<unsigned long> joinedAt_{kNotJoined};
+  mutable std::atomic<unsigned long long> joinedAt_{kNotJoined};
   std::atomic<int> joinAttempts_{0};
 };
 
