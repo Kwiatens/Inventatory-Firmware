@@ -709,3 +709,50 @@ APP_TEST(test_app_a_repair_that_cannot_be_written_is_reported) {
   bench.press('A');
   TEST_ASSERT_TRUE(bench.shows(kRepairFailedCode));
 }
+
+// Switched on with a label in view, the module can send the end of it first.
+APP_TEST(test_app_the_end_of_a_label_after_power_on_opens_nothing) {
+  for (const unsigned long ms : {0UL, 50UL, 100UL, 200UL}) {
+    Bench bench;
+    bench.powerOn();
+    bench.run(ms);
+    bench.sendFromModule("0234\r\n");
+    bench.run(1000);
+    TEST_ASSERT_FALSE_MESSAGE(bench.everShowed("0234"), std::to_string(ms).c_str());
+    bench.scan("1234");
+    bench.run(1000);
+    TEST_ASSERT_TRUE(bench.shows("1234"));
+  }
+}
+
+APP_TEST(test_app_the_end_of_a_label_after_a_wake_opens_nothing) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.hold("D", 2500);
+  bench.run(2000);
+  // The scanner wakes after 1.8 s of holding.
+  bench.hold("D", 1850);
+  bench.sendFromModule("0234\r\n");
+  bench.run(1000);
+  TEST_ASSERT_FALSE(bench.everShowed("0234"));
+  bench.scan("1234");
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.shows("1234"));
+}
+
+// millis() has 32 bits on the chip: past half of them a moment looks as if it were still to come, and after all of
+// them it starts again. Only a 32-bit build shows it (README, "As long as on the chip").
+APP_TEST(test_app_scans_after_weeks_without_a_restart) {
+  constexpr unsigned long kDayMs = 24UL * 60UL * 60UL * 1000UL;
+  Bench bench;
+  bench.powerOnAndConnect();
+  std::string stock;
+  for (const unsigned long days : {20UL, 10UL, 25UL}) {
+    host_tasks::skip(days * kDayMs);
+    bench.run(10000);
+    bench.scanAndPress("1234", "A");
+    bench.run(3000);
+    stock += stock.empty() ? "1234:+1" : " 1234:+1";
+    EXPECT_TEXT(stock, bench.pc.stock());
+  }
+}

@@ -59,6 +59,17 @@ APP_TEST(test_app_a_lost_answer_does_not_count_a_scan_twice) {
 `build/app_tests lost_answer --trace` runs the tests with that text in their name and
 prints every screen and log line.
 
+## As long as on the chip
+
+`long` has 64 bits on a PC and 32 bits on the chip, and `millis()` with it. After 49.7 days it
+starts again at 0. Only a 32-bit build of the tests shows what happens then. On Ubuntu it needs
+`g++-multilib` and `libssl-dev:i386`:
+
+```sh
+make -C host-tests CXX="g++ -m32" CC="gcc -m32" BUILD=build/32 build/32/app_tests
+host-tests/build/32/app_tests
+```
+
 ## Comparing two versions
 
 `build/app_tests --record <folder>` writes down every drawing command, every request to the
