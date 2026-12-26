@@ -92,11 +92,9 @@ class PcLink {
   // Belongs to the task, and to core 1 in a pause.
   InventatoryClient client_;
 
-  std::atomic<TaskHandle_t> task_{nullptr};
-  std::atomic_bool taskReleased_{false};
-  std::atomic_bool clientTried_{false};
-  std::atomic_bool clientReady_{false};
-  std::atomic_bool running_{false};
+  // None again when the client could not start.
+  enum class Task : uint8_t { None, Starting, Running };
+  std::atomic<Task> task_{Task::None};
 
   std::atomic_bool pauseRequested_{false};
   std::atomic_bool wifiOffInPause_{false};

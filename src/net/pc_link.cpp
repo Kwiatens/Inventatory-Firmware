@@ -39,36 +39,24 @@ bool PcLink::start() {
   config_.transportCounterStore = &requestNumbers_;
   config_.fallbackHost = FALLBACK_HOST;
   config_.fallbackPort = FALLBACK_PORT;
-  if (task_.load() == nullptr && !createTask()) return false;
+  if (task_ == Task::None && !createTask()) return false;
+  waitFor([this] { return task_ != Task::Starting; });
+  if (task_ != Task::Running) return false;
 
-  const auto taskGone = [this]() { return task_.load() == nullptr; };
-  waitFor([&]() { return taskGone() || clientTried_.load(); });
-  if (!clientTried_ || !clientReady_ || taskGone()) return false;
-
-  waitFor([&]() { return taskGone() || running_.load(); });
-  if (!running_ || taskGone()) return false;
-
-  if (pauseRequested_) {
-    waitFor([&]() { return taskGone() || paused_.load(); });
-    if (!taskGone() && !paused_) return false;
-
-    resume();
-    waitFor([&]() { return taskGone() || !paused_.load(); });
-    if (taskGone() || paused_) return false;
-  }
-  return true;
+  if (!pauseRequested_) return true;
+  if (!waitFor([this] { return paused_.load(); })) return false;
+  resume();
+  // Then it has read the new pairing.
+  return waitFor([this] { return !paused_; });
 }
 
 bool PcLink::createTask() {
-  clientTried_ = false;
-  clientReady_ = false;
-  running_ = false;
   wifiOn_ = false;
   paused_ = false;
   wifiOffInPause_ = false;
   pauseRequested_ = false;
   lastJoinAt_ = 0;
-  // Core 1 may read the handle at any time, so it is kept once a task exists.
+  // Kept from then on, because core 1 may use it at any time.
   if (mutex_.load() == nullptr) {
     mutex_ = xSemaphoreCreateMutex();
     if (mutex_.load() == nullptr) {
@@ -77,24 +65,16 @@ bool PcLink::createTask() {
     }
   }
 
-  taskReleased_ = false;
-  TaskHandle_t created = nullptr;
-  if (xTaskCreatePinnedToCore(taskEntry, "inventatory-net", kTaskStackBytes, this, 1, &created, 0) != pdPASS) {
-    // Core 1 creates the task and none is running, so this is safe here.
-    deviceLog.println("Network worker: task allocation failed");
-    vSemaphoreDelete(mutex_.load());
-    mutex_ = nullptr;
-    return false;
-  }
-
-  // The task waits on this flag so an early failure cannot race handle publication.
-  task_ = created;
-  taskReleased_ = true;
-  return true;
+  // First the state, because the task may be faster than the next line.
+  task_ = Task::Starting;
+  if (xTaskCreatePinnedToCore(taskEntry, "inventatory-net", kTaskStackBytes, this, 1, nullptr, 0) == pdPASS) return true;
+  deviceLog.println("Network worker: task allocation failed");
+  task_ = Task::None;
+  return false;
 }
 
 bool PcLink::send(const String& requestId, const String& payload) {
-  if (!running_ || mutex_ == nullptr || xSemaphoreTake(mutex_, pdMS_TO_TICKS(5)) != pdTRUE) return false;
+  if (task_ != Task::Running || xSemaphoreTake(mutex_, pdMS_TO_TICKS(5)) != pdTRUE) return false;
   const bool available = !requestWaiting_ && !answerWaiting_;
   if (available) {
     requestId_ = requestId;
@@ -132,8 +112,8 @@ bool PcLink::pauseAndWait(unsigned long timeoutMs) {
   requestPause(WifiInPause::Off);
 
   const auto deadline = millis() + timeoutMs;
-  while (task_.load() != nullptr && !paused_ && static_cast<long>(deadline - millis()) > 0) delay(1);
-  if (task_.load() != nullptr && !paused_) {
+  while (task_ != Task::None && !paused_ && static_cast<long>(deadline - millis()) > 0) delay(1);
+  if (task_ != Task::None && !paused_) {
     wifiOffInPause_ = wasWifiOff;
     pauseRequested_ = wasRequested;
     return false;
@@ -185,20 +165,14 @@ void PcLink::joinWifi() {
 void PcLink::taskEntry(void* context) { static_cast<PcLink*>(context)->run(); }
 
 void PcLink::run() {
-  while (!taskReleased_.load()) vTaskDelay(pdMS_TO_TICKS(1));
-
-  const bool ready = client_.begin(config_);
-  clientReady_ = ready;
-  clientTried_ = true;
-  if (!ready) {
+  if (!client_.begin(config_)) {
     deviceLog.println("Network worker: client initialization failed");
-    running_ = false;
-    task_ = nullptr;
+    task_ = Task::None;
     vTaskDelete(nullptr);
     return;
   }
   wifiOn_ = true;
-  running_ = true;
+  task_ = Task::Running;
   for (;;) {
     if (pauseRequested_) {
       if (!paused_) rest();
