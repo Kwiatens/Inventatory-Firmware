@@ -91,13 +91,13 @@ void InventatoryScanApp::enterPowerOff() {
       display_.setStandby(true);
       return;
     }
-    link_.resume();
-    // Setup has no Ready screen; the pairing screen comes back instead.
+    // While pairing the network stays quiet, and the pairing screen comes back.
     if (setupMode_) {
       showPairing("BLE READY");
-    } else {
-      display_.showReady();
+      return;
     }
+    link_.resume();
+    display_.showReady();
   };
 
   const unsigned long deadline = millis() + kPowerOffReleaseTimeoutMs;

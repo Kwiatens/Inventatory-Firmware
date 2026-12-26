@@ -173,6 +173,22 @@ APP_TEST(test_app_powers_off_although_bluetooth_could_not_start) {
   }
 }
 
+// The network came too late, so the scanner pairs again. The task is there now and must not go on with the old pairing.
+APP_TEST(test_app_a_power_off_taken_back_does_not_disturb_the_pairing) {
+  Bench bench;
+  hostRtosFaults().delayNextTaskMs = 5000;
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kNetworkStartFailedCode); }, 20000));
+  bench.hold("*", 20000);
+  bench.run(2000);
+  TEST_ASSERT_TRUE(bench.isOn());
+  TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+  bench.run(5000);
+  bench.scanAndPress("1234", "A");
+  bench.run(5000);
+  EXPECT_TEXT("1234:+1", bench.pc.stock());
+}
+
 APP_TEST(test_app_pairing_opens_again_after_the_five_minutes) {
   Bench bench;
   bench.unpair();

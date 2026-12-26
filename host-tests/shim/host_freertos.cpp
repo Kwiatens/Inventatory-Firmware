@@ -39,6 +39,13 @@ BaseType_t xTaskCreatePinnedToCore(void (*entry)(void*), const char*, uint32_t, 
                                    TaskHandle_t* created, int) {
   if (std::exchange(hostRtosFaults().failNextTask, false)) return pdFALSE;
   if (created != nullptr) *created = context;
-  host_tasks::start(entry, context);
+  static void (*taskEntry)(void*);
+  static unsigned long delayMs;
+  taskEntry = entry;
+  delayMs = std::exchange(hostRtosFaults().delayNextTaskMs, 0UL);
+  host_tasks::start([](void* taskContext) {
+    if (delayMs > 0) host_tasks::sleep(delayMs);
+    taskEntry(taskContext);
+  }, context);
   return pdPASS;
 }
