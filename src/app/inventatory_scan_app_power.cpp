@@ -94,7 +94,7 @@ void InventatoryScanApp::enterPowerOff() {
     link_.resume();
     // Setup has no Ready screen; the pairing screen comes back instead.
     if (setupMode_) {
-      display_.showSetup(provisioning_.pairingCode());
+      showPairing("BLE READY");
     } else {
       display_.showReady();
     }
@@ -125,7 +125,7 @@ void InventatoryScanApp::enterPowerOff() {
   // The time tells the next start that the saved charge is the one of now.
   if (saveBatteryState()) markPowerOffTime();
   // Waking from deep sleep is a reset: an update still pending would be rolled back.
-  if (loopStarted_) confirmRunningFirmware("powered off after a healthy start");
+  if (loopStarted_ && working()) confirmRunningFirmware("powered off after a healthy start");
   holdPinsForDeepSleep();
   esp_deep_sleep_start();
 }

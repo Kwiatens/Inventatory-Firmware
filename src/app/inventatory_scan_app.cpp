@@ -62,7 +62,7 @@ constexpr unsigned long kBootSplashHoldMs = 1200UL;
 
 }  // namespace
 
-bool InventatoryScanApp::begin() {
+void InventatoryScanApp::begin() {
   deviceLog.println("Inventatory Scanner R1 booting");
   // A wake from power off leaves the scanner, LCD and backlight pins held; nothing reaches them until released.
   releaseDeepSleepPins();
@@ -156,20 +156,12 @@ bool InventatoryScanApp::begin() {
                   static_cast<unsigned>(outbox_.freeStorageEntries()));
   }
   if (!paired) {
-    setupMode_ = true;
-    if (!provisioning_.begin(link_.deviceId())) {
-      deviceLog.println("BLE provisioning could not start");
-      display_.showBoot("Bluetooth error", kBluetoothStartFailedCode);
-      display_.tick();
-      return false;
-    }
-    display_.showSetup(provisioning_.pairingCode());
-    display_.tick();
-    return true;
+    openPairing("BLE READY");
+    return;
   }
-  if (beginNormalRuntime()) return true;
+  if (beginNormalRuntime()) return;
   deviceLog.println("Normal runtime initialization failed; returning to BLE setup");
-  return enterSetupAfterRuntimeFailure();
+  enterSetupAfterRuntimeFailure();
 }
 
 void InventatoryScanApp::loop() {
@@ -230,25 +222,33 @@ bool InventatoryScanApp::beginNormalRuntime() {
   return true;
 }
 
-bool InventatoryScanApp::enterSetupAfterRuntimeFailure() {
+void InventatoryScanApp::enterSetupAfterRuntimeFailure() {
   setupMode_ = true;
   if (!link_.pauseAndWait()) {
     setupRestartPending_ = true;
     display_.showBoot("Network busy");
     display_.tick();
-    return true;
+    return;
   }
 
   setupRestartPending_ = false;
-  if (!provisioning_.begin(link_.deviceId())) {
-    deviceLog.println("BLE provisioning could not restart after runtime failure");
-    display_.showBoot("Bluetooth error", kBluetoothStartFailedCode);
-    display_.tick();
-    return false;
-  }
-  display_.showSetup(provisioning_.pairingCode(), "NETWORK ERROR");
+  openPairing("NETWORK ERROR");
+}
+
+void InventatoryScanApp::openPairing(const char* status) {
+  setupMode_ = true;
+  if (!provisioning_.begin(link_.deviceId())) deviceLog.println("BLE provisioning could not start");
+  showPairing(status);
   display_.tick();
-  return true;
+}
+
+// The code, or why there is none.
+void InventatoryScanApp::showPairing(const char* status) {
+  if (provisioning_.active()) {
+    display_.showSetup(provisioning_.pairingCode(), status);
+  } else {
+    display_.showBoot("Bluetooth error", kBluetoothStartFailedCode);
+  }
 }
 
 void InventatoryScanApp::serviceProvisioning() {

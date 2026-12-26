@@ -7,6 +7,7 @@
 
 #include "BLEDevice.h"
 #include "InventatoryScanErrorCodes.h"
+#include "host_firmware_slots.h"
 #include "host_freertos.h"
 
 using namespace inventatory_scan;
@@ -144,6 +145,32 @@ APP_TEST(test_app_wrong_pairing_codes_lock_until_a_key_is_pressed) {
   bench.press('A');
   TEST_ASSERT_TRUE(bench.shows("Pair this scanner"));
   TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+}
+
+// Nothing works then but a restart, and that is how the user gets there.
+APP_TEST(test_app_powers_off_although_bluetooth_could_not_start) {
+  using Fails = HostBluetooth::Fails;
+  for (const auto fails : {Fails::Controller, Fails::Stack, Fails::Nothing}) {
+    Bench bench;
+    bench.unpair();
+    // Bluetooth that does not start can be the fault of a new version. Only a working one may stay.
+    hostFirmwareSlots().slots[0].state = HostFirmwareSlots::State::New;
+    hostBluetooth().fails = fails;
+    hostRtosFaults().failNextMutex = fails == Fails::Nothing;
+    bench.powerOn();
+    TEST_ASSERT_TRUE(bench.shows(kBluetoothStartFailedCode));
+    bench.run(40000);
+    TEST_ASSERT_TRUE(bench.shows(kBluetoothStartFailedCode));
+    // Held for too long, the power off is taken back.
+    bench.hold("*", 20000);
+    bench.run(1000);
+    TEST_ASSERT_TRUE(bench.isOn());
+    TEST_ASSERT_TRUE(bench.shows(kBluetoothStartFailedCode));
+    bench.hold("*", 5000);
+    bench.run(3000);
+    TEST_ASSERT_TRUE(bench.lastStop() == host_tasks::ChipStop::DeepSleep);
+    TEST_ASSERT_TRUE(hostFirmwareSlots().slots[0].state == HostFirmwareSlots::State::PendingVerify);
+  }
 }
 
 APP_TEST(test_app_pairing_opens_again_after_the_five_minutes) {

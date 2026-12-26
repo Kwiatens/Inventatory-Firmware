@@ -25,8 +25,10 @@ namespace inventatory_scan {
 
 class InventatoryScanApp {
  public:
-  bool begin();
+  void begin();
   void loop();
+  // False when neither the network nor pairing could start. Only the keys work then, and a new version does not stay.
+  bool working() const { return !setupMode_ || provisioning_.active(); }
   // No rollback can follow any more, so what older firmware left behind can go.
   void firmwareConfirmed() { outbox_.eraseOldQueue(); }
 
@@ -172,7 +174,9 @@ class InventatoryScanApp {
   void persistContrast();
   void serviceProvisioning();
   bool beginNormalRuntime();
-  bool enterSetupAfterRuntimeFailure();
+  void enterSetupAfterRuntimeFailure();
+  void openPairing(const char* status);
+  void showPairing(const char* status);
 
   Gm65Scanner scanner_;
   OutboxStore outbox_;
