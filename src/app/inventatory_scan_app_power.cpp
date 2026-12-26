@@ -78,7 +78,7 @@ void InventatoryScanApp::enterPowerOff() {
   display_.clearOverlay();
   // A worker still in a blocking HTTP or mDNS call does not stop power off: deep sleep ends it, and
   // queued events are already durable, so a cut-short sync is like a power cut.
-  if (!fromStandby && !pauseNetworkForSetupTransition()) {
+  if (!fromStandby && !link_.pauseAndWait()) {
     deviceLog.println("Network worker is busy; powering off without waiting for it.");
   }
 
@@ -91,7 +91,7 @@ void InventatoryScanApp::enterPowerOff() {
       display_.setStandby(true);
       return;
     }
-    resumeNetworkAfterSetupTransition();
+    link_.resume();
     // Setup has no Ready screen; the pairing screen comes back instead.
     if (setupMode_) {
       display_.showSetup(provisioning_.pairingCode());
@@ -163,8 +163,8 @@ String InventatoryScanApp::batteryEstimateText() const {
 
 // Ready screen only: the card must not cover a quantity, menu or warning.
 bool InventatoryScanApp::canShowBatteryCard() const {
-  return !setupMode_ && powerMode_ == PowerMode::Normal && state_ == State::Idle && !otaRequested_ &&
-         !otaActive_ && !lowBatteryWarning_ && !powerOffWarning_;
+  return !setupMode_ && powerMode_ == PowerMode::Normal && state_ == State::Idle && !updating() &&
+         !lowBatteryWarning_ && !powerOffWarning_;
 }
 
 // Estimated mA by firmware state. Placeholder until bench measurements (battery plan, phase 0).
@@ -172,7 +172,7 @@ uint32_t InventatoryScanApp::batteryLoadMilliamps() const {
   if (powerMode_ == PowerMode::Standby) return kBatteryLoadStandbyMa;
   uint32_t milliamps = kBatteryLoadBaseMa + kBatteryLoadScannerMa;
   if (backlight_.lit()) milliamps += kBatteryLoadBacklightMa;
-  if (wifiStarted_) milliamps += kBatteryLoadWifiMa;
+  if (link_.wifiOn()) milliamps += kBatteryLoadWifiMa;
   return milliamps;
 }
 
@@ -250,7 +250,7 @@ void InventatoryScanApp::serviceBattery() {
       return;
     case BatteryLevel::Low:
       // An update in progress is not interrupted by a warning; a critical cell still powers off.
-      if (!otaRequested_ && !otaActive_) startLowBatteryWarning();
+      if (!updating()) startLowBatteryWarning();
       return;
     case BatteryLevel::Ok:
       return;
@@ -371,7 +371,7 @@ void InventatoryScanApp::serviceEnergySaving() {
   // On the charger energy saving never sleeps the device; dock mode puts it in standby instead.
   in.idleReady = powerMode_ == PowerMode::Normal && state_ == State::Idle && !setupMode_ &&
                  !lowBatteryWarning_ && !powerOffWarning_ && !display_.errorVisible() && !chargerPlugged_;
-  in.updating = otaRequested_ || otaActive_;
+  in.updating = updating();
   in.onCharger = chargerPlugged_;
   in.sleepRemainingMs = energyRemainingMs(now, lastUserActivityAt_, sleepDelayMs(sleepDelay_));
   in.offRemainingMs = energyRemainingMs(now, sleepStartedAt_, powerOffDelayMs(powerOffDelay_));

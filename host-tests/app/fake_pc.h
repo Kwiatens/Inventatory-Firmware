@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -50,11 +51,16 @@ class FakePc {
     std::vector<std::string> quickLabels;
     // The printer needs this many polls before it is done.
     int pollsUntilPrinted = 1;
+    // False for a PC that says nothing when the scanner asks for the name of a part.
+    bool knowsLookups = true;
     // Extra JSON members for the answer, starting with a comma.
     std::string extraJson;
   };
 
   explicit FakePc(std::string token) : token_(std::move(token)) {}
+
+  // Path and body of every request with a good signature go here when set.
+  static std::FILE* requestLog;
 
   // The raw HTTP answer to a raw HTTP request. Empty: no answer.
   std::string answer(const std::string& request);

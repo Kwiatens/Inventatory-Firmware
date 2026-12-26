@@ -60,6 +60,30 @@ APP_TEST(test_app_a_lost_answer_does_not_print_a_label_twice) {
   EXPECT_TEXT("Resistors", bench.pc.printed());
 }
 
+// The PC may have another list by now, so the old one is not offered.
+APP_TEST(test_app_opening_the_labels_again_asks_the_pc_again) {
+  Bench bench;
+  openQuickLabels(bench);
+  bench.press('C');
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.silent = true; });
+  bench.press('C');
+  bench.press('1');
+  TEST_ASSERT_TRUE(bench.shows("Getting labels"));
+  TEST_ASSERT_FALSE(bench.shows("Resistors"));
+}
+
+// The PC remembers every request it printed. One that looks the same after a restart would get "Label sent" and no label.
+APP_TEST(test_app_the_same_label_prints_again_after_a_restart) {
+  Bench bench;
+  for (int start = 0; start < 2; ++start) {
+    openQuickLabels(bench);
+    bench.press('1');
+    TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.everShowed("Label sent"); }, 10000));
+    bench.cutPower();
+  }
+  EXPECT_TEXT("Resistors Resistors", bench.pc.printed());
+}
+
 // The wait counts from the last answer. A slow printer must not use up the time for a lost one.
 APP_TEST(test_app_a_print_gives_up_ten_seconds_after_the_last_answer) {
   Bench bench;

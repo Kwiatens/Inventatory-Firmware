@@ -85,7 +85,7 @@ void InventatoryScanApp::handleScan(const String& code) {
   // A scan dismisses a countdown warning, then is handled as usual.
   dismissEnergyWarning();
   if (!scanMayInterruptUi(setupMode_, powerMode_ == PowerMode::Standby,
-                          otaRequested_ || otaActive_,
+                          updating(),
                           state_ == State::ConfirmReprovision || state_ == State::ConfirmDiscard || state_ == State::ConfirmRepair,
                           state_ == State::PrintingLabel)) {
     deviceLog.println("Scan ignored while the current operation blocks scanning.");
@@ -139,18 +139,14 @@ void InventatoryScanApp::handleScan(const String& code) {
     pendingScanType_ = PendingScanType::ComponentDataMatrix;
     // Look up by DigiKey part number, or a Mouser bag's P field, which the desktop matches as the part's SKU;
     // manufacturer number is display only.
-    activeLookupCode_ = trimCopy(decoded.auxiliaryPartNumber);
-    activeLookupId_ = clientConfig_.deviceId + String("-lookup-") + String(lookupSequence_++);
-    lookupMissCount_ = 0;
+    sync_.startLookup(trimCopy(decoded.auxiliaryPartNumber));
     setAwaitingQuantity(trimmed);
     display_.showQuantity("Checking inventory", String("Part ") + scannedCode_,
                           quantity_.displayText(), quantity_.cursor(), true,
                           QuantityLookupState::Pending);
-    lastSyncAttempt_ = 0;
     deviceLog.print("Decoded default quantity: ");
     deviceLog.println(quantity_.displayText().c_str());
     deviceLog.println("Enter quantity, then press A to add. C cancels.");
-    sendDebugMessage("data matrix scan pending", "scan");
     return;
   }
 
@@ -168,18 +164,14 @@ void InventatoryScanApp::handleScan(const String& code) {
     pendingScanType_ = PendingScanType::ComponentDataMatrix;
     // The desktop matches lookups on SKU, which a TME label fills with its TME symbol. The
     // manufacturer part number is not searched, so it would never find the part.
-    activeLookupCode_ = tmeLabel.symbol;
-    activeLookupId_ = clientConfig_.deviceId + String("-lookup-") + String(lookupSequence_++);
-    lookupMissCount_ = 0;
+    sync_.startLookup(tmeLabel.symbol);
     setAwaitingQuantity(trimmed);
     display_.showQuantity("Checking inventory", String("Part ") + scannedCode_,
                           quantity_.displayText(), quantity_.cursor(), true,
                           QuantityLookupState::Pending);
-    lastSyncAttempt_ = 0;
     deviceLog.print("Decoded default quantity: ");
     deviceLog.println(quantity_.displayText().c_str());
     deviceLog.println("Enter quantity, then press A to add. C cancels.");
-    sendDebugMessage("tme label scan pending", "scan");
     return;
   }
 
@@ -192,16 +184,12 @@ void InventatoryScanApp::handleScan(const String& code) {
     scannedCode_ = trimmed;
     quantity_.setDefaultValue(1);
     pendingScanType_ = PendingScanType::InventatoryQuantity;
-    activeLookupCode_ = trimmed;
-    activeLookupId_ = clientConfig_.deviceId + String("-lookup-") + String(lookupSequence_++);
-    lookupMissCount_ = 0;
+    sync_.startLookup(trimmed);
     setAwaitingQuantity(trimmed);
     display_.showQuantity("Checking inventory", String("Code ") + trimmed,
                           quantity_.displayText(), quantity_.cursor(), false,
                           QuantityLookupState::Pending);
-    lastSyncAttempt_ = 0;
     deviceLog.println("Enter quantity, then press A to add or B to subtract. C cancels.");
-    sendDebugMessage("inventory scan pending", "scan");
     return;
   }
 
@@ -230,7 +218,7 @@ SyncResult InventatoryScanApp::localFailure(const char* id, const char* code, co
 
 void InventatoryScanApp::openMenu() {
   state_ = State::Menu;
-  display_.showMenu(outboxBlockedHead_.blocked(), outbox_.unreadable());
+  display_.showMenu(sync_.oldestRefused(), outbox_.unreadable());
 }
 
 void InventatoryScanApp::returnToReady() {
@@ -256,11 +244,10 @@ void InventatoryScanApp::handleKey(const InventatoryKeyEvent& event) {
     exitStandby();
     return;
   }
-  const bool updating = otaRequested_ || otaActive_;
   switch (event.type) {
     case InventatoryKeyEventType::ProvisioningReset:
       // Holding # only opens the confirmation screen; the wipe itself needs A.
-      if (setupMode_ || state_ != State::Idle || powerMode_ == PowerMode::Standby || updating) return;
+      if (setupMode_ || state_ != State::Idle || powerMode_ == PowerMode::Standby || updating()) return;
       state_ = State::ConfirmReprovision;
       reprovisionFromHold_ = true;
       display_.showResetConfirm();
@@ -268,13 +255,13 @@ void InventatoryScanApp::handleKey(const InventatoryKeyEvent& event) {
     // The power-off hold also works in setup (AGENTS.md section 9): deep sleep ends BLE pairing.
     // One second opens the countdown; release, D or # cancels it; four seconds powers off.
     case InventatoryKeyEventType::PowerOffWarning:
-      if (state_ == State::Idle && !updating) startPowerOffWarning();
+      if (state_ == State::Idle && !updating()) startPowerOffWarning();
       return;
     case InventatoryKeyEventType::PowerOffCancel:
       cancelPowerOffWarning();
       return;
     case InventatoryKeyEventType::PowerOff:
-      if (state_ == State::Idle && !updating) enterPowerOff();
+      if (state_ == State::Idle && !updating()) enterPowerOff();
       return;
     default:
       break;
@@ -284,7 +271,7 @@ void InventatoryScanApp::handleKey(const InventatoryKeyEvent& event) {
     if (provisioning_.locked() && event.type == InventatoryKeyEventType::Add) provisioning_.rearm();
     return;
   }
-  if (otaRequested_ && otaPhase_ == OtaPhase::AwaitConsent) {
+  if (otaPhase_ == OtaPhase::AwaitConsent) {
     if (event.type == InventatoryKeyEventType::Add) {
       acceptOtaUpdate();
     } else if (event.type == InventatoryKeyEventType::Cancel) {
@@ -292,7 +279,7 @@ void InventatoryScanApp::handleKey(const InventatoryKeyEvent& event) {
     }
     return;
   }
-  if (otaRequested_ && event.type == InventatoryKeyEventType::Cancel) {
+  if (updating() && event.type == InventatoryKeyEventType::Cancel) {
     abandonOtaWait("OTA wait cancelled.", false);
     return;
   }
@@ -304,7 +291,7 @@ void InventatoryScanApp::handleKey(const InventatoryKeyEvent& event) {
     if (state_ != State::Idle) return;
     if (powerMode_ == PowerMode::Standby) {
       exitStandby();
-    } else if (!updating) {
+    } else if (!updating()) {
       // Standby during an update would drop the request but leave the OTA listener open; C cancels it first.
       enterStandby();
     }
@@ -316,12 +303,9 @@ void InventatoryScanApp::handleKey(const InventatoryKeyEvent& event) {
       handleDigit(event.value);
       break;
     case InventatoryKeyEventType::CycleCursor:
-      if (state_ == State::QuickLabels && quickLabelPresetCount_ > kQuickLabelsPerPage) {
-        const uint8_t pages =
-            static_cast<uint8_t>((quickLabelPresetCount_ + kQuickLabelsPerPage - 1U) / kQuickLabelsPerPage);
-        quickLabelPage_ = static_cast<uint8_t>((quickLabelPage_ + 1U) % pages);
-        display_.showQuickLabels(quickLabelPresets_, quickLabelPresetCount_, quickLabelPage_,
-                                 quickLabelSnapshotReceived_, pcSupportsQuickLabels_);
+      if (state_ == State::QuickLabels && sync_.quickLabels().count > kQuickLabelsPerPage) {
+        ++quickLabelPage_;
+        showQuickLabels();
       } else if (state_ == State::EnergySaving) {
         cycleEnergyPage();
       } else if (state_ == State::AwaitQuantity) {
@@ -370,7 +354,7 @@ void InventatoryScanApp::handleDigit(char digit) {
       } else if (digit == '3' && outbox_.unreadable()) {
         state_ = State::ConfirmRepair;
         display_.showRepairConfirm(outbox_.incompatible());
-      } else if (digit == '3' && outboxBlockedHead_.blocked()) {
+      } else if (digit == '3' && sync_.oldestRefused()) {
         openDiscardQuestion();
       }
       return;
@@ -465,8 +449,7 @@ void InventatoryScanApp::handleCancel() {
     case State::QuickLabels:
     case State::QuickSettings:
     case State::PrintingLabel:
-      pendingQuickLabelPrintId_.clear();
-      pendingQuickLabelPresetIndex_ = 0;
+      sync_.cancelPrint();
       returnToReady();
       return;
     case State::AdjustContrast:
@@ -547,7 +530,7 @@ void InventatoryScanApp::handleAddSubtract(bool add) {
 
 void InventatoryScanApp::confirmReprovision() {
   // The worker stops between two steps, and one search for the old PC alone takes 3 s.
-  const bool paused = pauseNetworkForSetupTransition(6000UL);
+  const bool paused = link_.pauseAndWait(6000UL);
   const bool erased = paused && setupStore_.clear();
   if (!erased) display_.showLocalFailure(localFailure("local-reset", kPairingClearFailedCode, "Could not clear pairing"));
   if (!paused) {
@@ -597,10 +580,8 @@ void InventatoryScanApp::confirmDiscard() {
   // and nobody agreed to delete that.
   if (outbox_.empty() || (readable && oldest.eventId != discardEventId_)) {
     returnToReady();
-  } else if (readable && outbox_.pop()) {
+  } else if (readable && sync_.discardOldest()) {
     display_.noteDiscarded();
-    outboxBlockedHead_.recordProgress();
-    display_.setSyncBlocked(false);
     deviceLog.println("Discarded the oldest queued scan at the operator request.");
     returnToReady();
   } else {
@@ -664,7 +645,7 @@ bool InventatoryScanApp::queueEvent(DeviceEventKind kind, const String& code, in
     return false;
   }
   deviceLog.println("Queued protocol v1 inventory event.");
-  lastSyncAttempt_ = 0;
+  sync_.sendSoon();
   return true;
 }
 
@@ -681,14 +662,10 @@ void InventatoryScanApp::resetPending() {
   scannedManufacturerPartNumber_.clear();
   scannedPartName_.clear();
   quantity_.clear();
-  activeLookupId_.clear();
-  activeLookupCode_.clear();
-  lookupMissCount_ = 0;
+  sync_.endLookup();
+  sync_.cancelPrint();
   state_ = State::Idle;
   pendingScanType_ = PendingScanType::None;
-  pendingQuickLabelPrintId_.clear();
-  pendingQuickLabelPresetIndex_ = 0;
-  pendingQuickLabelRevision_ = 0;
 }
 
 }  // namespace inventatory_scan
