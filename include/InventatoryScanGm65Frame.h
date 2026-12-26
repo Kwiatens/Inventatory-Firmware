@@ -17,6 +17,8 @@ constexpr uint32_t kGm65FrameIdleTimeoutMs = 30U;
 // A tail that never comes must not swallow the next label. After this long with the UART
 // empty, the next byte starts a new frame.
 constexpr uint32_t kGm65TailTimeoutMs = 1000U;
+// How long the bytes of a module that has just started or woken up are ignored.
+constexpr uint32_t kGm65SettleMs = 250U;
 
 // CRC-16/XMODEM (polynomial 0x1021, initial value 0, no reflection).
 inline uint16_t gm65Crc16(const uint8_t* bytes, std::size_t length) {
@@ -114,6 +116,10 @@ class Gm65FrameAssembler {
   // Feeds one byte at nowMs. After an idle gap the partial frame is dropped, and so is every
   // byte up to the next terminator.
   Event feed(uint8_t byte, uint32_t nowMs) {
+    if (settling(nowMs)) {
+      ignore(byte, nowMs);
+      return Event::None;
+    }
     Event result = Event::None;
     if (frameReady_) {
       length_ = 0;
@@ -156,25 +162,27 @@ class Gm65FrameAssembler {
   // Drops a partial frame idle for kGm65FrameIdleTimeoutMs. Call from the polling loop, only
   // once the UART is empty: a tail still waiting there must not be taken for a new label.
   Event expire(uint32_t nowMs) {
+    // Ends it in time, also when the module says nothing for weeks.
+    settling(nowMs);
     if (skippingTail_ && nowMs - lastByteAt_ >= kGm65TailTimeoutMs) skippingTail_ = false;
     if (!partialPending() || nowMs - lastByteAt_ < kGm65FrameIdleTimeoutMs) return Event::None;
     dropWithTail();
     return Event::Dropped;
   }
 
-  // Ignores one byte that arrives while scans are not accepted yet, and with it the rest of its
-  // barcode, which may arrive after the scanner accepts scans again.
-  void ignore(uint8_t byte, uint32_t nowMs) {
+  // The module has just started or woken up, and may send the rest of something old. Its bytes are ignored for
+  // kGm65SettleMs, and with them the rest of a barcode that ends later.
+  void settle(uint32_t nowMs) {
     reset();
-    lastByteAt_ = nowMs;
-    skippingTail_ = !gm65IsFrameTerminator(byte);
+    settling_ = true;
+    settlingSince_ = nowMs;
   }
 
   // Bytes of the last Event::Frame. Valid until the next feed().
   const char* frame() const { return buffer_; }
   std::size_t frameLength() const { return frameReady_ ? length_ : 0U; }
 
-  // Discards all held state, e.g. on scanner reset.
+  // Discards everything held, for example when the UART is emptied. settle() goes on.
   void reset() {
     length_ = 0;
     corrupt_ = false;
@@ -184,6 +192,16 @@ class Gm65FrameAssembler {
   }
 
  private:
+  bool settling(uint32_t nowMs) {
+    if (settling_ && nowMs - settlingSince_ >= kGm65SettleMs) settling_ = false;
+    return settling_;
+  }
+
+  void ignore(uint8_t byte, uint32_t nowMs) {
+    lastByteAt_ = nowMs;
+    skippingTail_ = !gm65IsFrameTerminator(byte);
+  }
+
   void dropWithTail() {
     reset();
     skippingTail_ = true;
@@ -208,6 +226,8 @@ class Gm65FrameAssembler {
   bool discarding_ = false;
   bool frameReady_ = false;
   bool skippingTail_ = false;
+  bool settling_ = false;
+  uint32_t settlingSince_ = 0;
 };
 
 }  // namespace inventatory_scan

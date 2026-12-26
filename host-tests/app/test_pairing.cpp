@@ -7,6 +7,8 @@
 
 #include "BLEDevice.h"
 #include "InventatoryScanErrorCodes.h"
+#include "host_firmware_slots.h"
+#include "host_freertos.h"
 
 using namespace inventatory_scan;
 
@@ -145,6 +147,48 @@ APP_TEST(test_app_wrong_pairing_codes_lock_until_a_key_is_pressed) {
   TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
 }
 
+// Nothing works then but a restart, and that is how the user gets there.
+APP_TEST(test_app_powers_off_although_bluetooth_could_not_start) {
+  using Fails = HostBluetooth::Fails;
+  for (const auto fails : {Fails::Controller, Fails::Stack, Fails::Nothing}) {
+    Bench bench;
+    bench.unpair();
+    // Bluetooth that does not start can be the fault of a new version. Only a working one may stay.
+    hostFirmwareSlots().slots[0].state = HostFirmwareSlots::State::New;
+    hostBluetooth().fails = fails;
+    hostRtosFaults().failNextMutex = fails == Fails::Nothing;
+    bench.powerOn();
+    TEST_ASSERT_TRUE(bench.shows(kBluetoothStartFailedCode));
+    bench.run(40000);
+    TEST_ASSERT_TRUE(bench.shows(kBluetoothStartFailedCode));
+    // Held for too long, the power off is taken back.
+    bench.hold("*", 20000);
+    bench.run(1000);
+    TEST_ASSERT_TRUE(bench.isOn());
+    TEST_ASSERT_TRUE(bench.shows(kBluetoothStartFailedCode));
+    bench.hold("*", 5000);
+    bench.run(3000);
+    TEST_ASSERT_TRUE(bench.lastStop() == host_tasks::ChipStop::DeepSleep);
+    TEST_ASSERT_TRUE(hostFirmwareSlots().slots[0].state == HostFirmwareSlots::State::PendingVerify);
+  }
+}
+
+// The network came too late, so the scanner pairs again. The task is there now and must not go on with the old pairing.
+APP_TEST(test_app_a_power_off_taken_back_does_not_disturb_the_pairing) {
+  Bench bench;
+  hostRtosFaults().delayNextTaskMs = 5000;
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kNetworkStartFailedCode); }, 20000));
+  bench.hold("*", 20000);
+  bench.run(2000);
+  TEST_ASSERT_TRUE(bench.isOn());
+  TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+  bench.run(5000);
+  bench.scanAndPress("1234", "A");
+  bench.run(5000);
+  EXPECT_TEXT("1234:+1", bench.pc.stock());
+}
+
 APP_TEST(test_app_pairing_opens_again_after_the_five_minutes) {
   Bench bench;
   bench.unpair();
@@ -186,4 +230,20 @@ APP_TEST(test_app_pairing_can_be_repeated_after_wifi_failed) {
   bench.run(1000);
   TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.requests() > 0; }));
+}
+
+// Too little memory for the network task. The scanner says so and asks for a pairing, which starts the network again.
+APP_TEST(test_app_pairing_again_helps_when_the_network_could_not_start) {
+  Bench bench;
+  hostRtosFaults().failNextTask = true;
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.shows(kNetworkStartFailedCode));
+  // The code is not on this screen. A first try of the PC brings a new one.
+  hostBluetooth().server.disconnect(0);
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.requests() > 0; }));
+  bench.scanAndPress("1234", "A");
+  bench.run(3000);
+  EXPECT_TEXT("1234:+1", bench.pc.stock());
 }

@@ -29,22 +29,13 @@ void InventatoryScanApp::enterStandby() {
 
   deviceLog.println("Entering standby mode.");
   resetPending();
-  otaRequested_ = false;
-  otaActive_ = false;
-  lastReconnectAttempt_ = 0;
-  lastSyncAttempt_ = 0;
-  wifiConnectedReported_ = false;
 
-  networkPowerOffRequested_ = true;
-  // An acknowledgement left from an update that just ended would leave Wi-Fi on.
-  networkPauseAcknowledged_ = false;
-  networkPaused_ = true;
+  link_.requestPause(PcLink::WifiInPause::Off);
   scanner_.suspend();
   powerMode_ = PowerMode::Standby;
-  pcOnline_ = false;
+  sync_.goOffline();
   display_.setStandby(true);
   deviceLog.println("Standby mode active. Hold D again to wake.");
-  sendDebugMessage("standby entered", "warn");
 }
 
 void InventatoryScanApp::exitStandby() {
@@ -56,11 +47,7 @@ void InventatoryScanApp::exitStandby() {
   // Waking from an energy-saving sleep restarts the sequence.
   if (energyPhase_ == EnergyPhase::Asleep) energyPhase_ = EnergyPhase::Awake;
   const bool scannerReady = scanner_.resume();
-  networkPowerOffRequested_ = false;
-  networkPaused_ = false;
-  wifiConnectedReported_ = false;
-  lastReconnectAttempt_ = 0;
-  lastSyncAttempt_ = 0;
+  link_.resume();
   powerMode_ = PowerMode::Normal;
   display_.setStandby(false);
 
@@ -68,11 +55,6 @@ void InventatoryScanApp::exitStandby() {
     deviceLog.println("Scanner resume failed; verify the GM65 connection and profile.");
     display_.showLocalFailure(localFailure("local-scanner", kScannerFaultCode, "Check scanner cable"));
   }
-
-  if (provisionedSettings_.wifiSsid.length() == 0) {
-    deviceLog.println("Standby exit complete; Wi-Fi remains offline.");
-  }
-  sendDebugMessage("standby exited", "warn");
 }
 
 void InventatoryScanApp::logState(const char* reason) const {
@@ -80,16 +62,6 @@ void InventatoryScanApp::logState(const char* reason) const {
   deviceLog.print(reason);
   deviceLog.print("]: ");
   deviceLog.println(state_ == State::Idle ? "idle" : state_ == State::AwaitQuantity ? "awaiting quantity" : "other");
-}
-
-void InventatoryScanApp::openQuickLabels() {
-  state_ = State::QuickLabels;
-  if (quickLabelPage_ * kQuickLabelsPerPage >= quickLabelPresetCount_) quickLabelPage_ = 0;
-  quickLabelSnapshotReceived_ = false;
-  pcSupportsQuickLabels_ = false;
-  display_.showQuickLabels(quickLabelPresets_, quickLabelPresetCount_, quickLabelPage_,
-                           quickLabelSnapshotReceived_, pcSupportsQuickLabels_);
-  refreshQuickLabels();
 }
 
 void InventatoryScanApp::openQuickSettings() {
@@ -250,75 +222,20 @@ void InventatoryScanApp::persistPowerOffDelay() {
 
 // Pairing and warnings keep the backlight lit whatever the setting; standby keeps it dark.
 void InventatoryScanApp::serviceBacklight() {
-  const bool forced = lowBatteryWarning_ || setupMode_ || otaRequested_ || otaActive_ || energyWarningShown();
+  const bool forced = lowBatteryWarning_ || setupMode_ || updating() || energyWarningShown();
   const bool lit = powerMode_ != PowerMode::Standby &&
                    backlightLit(backlightMode_, forced, millis(), lastUserActivityAt_);
   backlight_.setLit(lit);
-}
-
-void InventatoryScanApp::refreshQuickLabels() {
-  lastSyncAttempt_ = 0;
-}
-
-void InventatoryScanApp::requestQuickLabelPrint(uint8_t presetIndex) {
-  if (!quickLabelSnapshotReceived_ || !pcSupportsQuickLabels_ || presetIndex < 1 ||
-      presetIndex > quickLabelPresetCount_ || quickLabelRevision_ == 0) {
-    display_.showQuickLabelPrintResult(false, "REFRESH PRESETS FIRST", kPresetsNotLoadedCode);
-    state_ = State::Idle;
-    return;
-  }
-  if (!WiFi.isConnected()) {
-    display_.showQuickLabelPrintResult(false, "PC OFFLINE", kPrintPcOfflineCode);
-    state_ = State::Idle;
-    return;
-  }
-  // Wi-Fi is connected here, so the radio feeds the random number generator. Zero means not drawn yet.
-  while (bootNonce_ == 0) bootNonce_ = esp_random() & 0xFFFFFFUL;
-  pendingQuickLabelPrintId_ = clientConfig_.deviceId + String("-label-") + String(bootNonce_, HEX) + String("-") +
-                                String(syncSequence_++);
-  quickLabelPrintHeardAt_ = millis();
-  pendingQuickLabelPresetIndex_ = presetIndex;
-  pendingQuickLabelRevision_ = quickLabelRevision_;
-  state_ = State::PrintingLabel;
-  display_.showPrinting(quickLabelPresets_[presetIndex - 1]);
-  lastSyncAttempt_ = 0;
 }
 
 void InventatoryScanApp::persistContrast() {
   if (!deviceSettings_.saveContrast(lcdContrast_)) deviceLog.println("Could not save LCD contrast.");
 }
 
-DisplayConnectivityState InventatoryScanApp::connectivityState() const {
-  if (!WiFi.isConnected()) {
-    if (provisionedSettings_.wifiSsid.length() > 0 && powerMode_ == PowerMode::Normal) {
-      return DisplayConnectivityState::WifiConnecting;
-    }
-    return DisplayConnectivityState::Offline;
-  }
-  if (!pcOnline_) return DisplayConnectivityState::PcSearching;
-  if (!outbox_.empty() || outbox_.desktopPending() || pendingResultAck_.length() > 0 || activeLookupId_.length() > 0 ||
-      pendingQuickLabelPrintId_.length() > 0) {
-    return DisplayConnectivityState::Syncing;
-  }
-  return DisplayConnectivityState::Online;
-}
-
 // Off on purpose in standby. Otherwise faulted if the boot profile was not acknowledged,
 // or if it did not wake.
 bool InventatoryScanApp::scannerFaulted() const {
   return scannerFaultShown(powerMode_ == PowerMode::Standby, scanner_.active());
-}
-
-void InventatoryScanApp::updateConnectivityDisplay() {
-  display_.setQueueUnreadable(outbox_.unreadable());
-  const bool wifiOnline = WiFi.isConnected();
-  if (!wifiOnline || !pcOnline_) localModeSequenceEnd_ = outbox_.nextSequence();
-  display_.setConnectivity(connectivityState(), outbox_.size(), outbox_.desktopPending());
-  if (state_ == State::AwaitQuantity && activeLookupId_.length() > 0) {
-    display_.updateQuantityLookup(wifiOnline ? String("Checking inventory") : String("Waiting for PC"),
-                                  wifiOnline ? QuantityLookupState::Pending
-                                             : QuantityLookupState::Unavailable);
-  }
 }
 
 }  // namespace inventatory_scan

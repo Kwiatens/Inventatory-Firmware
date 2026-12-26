@@ -71,7 +71,7 @@ void HostBoard::releasePins() {
 
 bool HostBoard::isClosed(const std::pair<int, int>& contact) const {
   const auto pressed = contacts.find(contact);
-  return pressed != contacts.end() && host_tasks::now() < pressed->second;
+  return pressed != contacts.end() && host_tasks::uptime() < pressed->second;
 }
 
 bool HostBoard::rowIsLow(int rowPin) const {
