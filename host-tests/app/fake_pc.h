@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -55,6 +56,9 @@ class FakePc {
   };
 
   explicit FakePc(std::string token) : token_(std::move(token)) {}
+
+  // Path and body of every request with a good signature go here when set.
+  static std::FILE* requestLog;
 
   // The raw HTTP answer to a raw HTTP request. Empty: no answer.
   std::string answer(const std::string& request);
