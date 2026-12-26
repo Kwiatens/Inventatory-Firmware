@@ -56,6 +56,7 @@ FIRMWARE_FLAGS := -fPIC -DCONFIG_APP_ROLLBACK_ENABLE -DARDUINO_USB_CDC_ON_BOOT=1
 APP_FLAGS := -Iapp -DUNITY_INCLUDE_CONFIG_H
 APP_OBJS  := $(patsubst %.cpp,$(BUILD)/app-tests/%.o,$(filter-out app/rtc_memory.cpp,$(wildcard app/*.cpp))) \
              $(BUILD)/src/storage/outbox_store.o $(BUILD)/src/setup/setup_state_store.o \
+             $(BUILD)/src/net/pc_link.o $(BUILD)/src/net/inventatory_client.o $(BUILD)/src/log/device_log.o \
              $(BUILD)/app-tests/unity.o $(SHIM_OBJS)
 
 # The queue and the pairing on the NVS library that is in the firmware. The headers of the library win over the

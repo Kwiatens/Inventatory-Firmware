@@ -7,6 +7,7 @@
 
 #include "InventatoryScanErrorCodes.h"
 #include "esp_partition.h"
+#include "hostnet.h"
 
 using namespace inventatory_scan;
 
@@ -474,6 +475,66 @@ APP_TEST(test_app_a_bouncing_key_is_no_key) {
   EXPECT_TEXT("1234:+2", bench.pc.stock());
 }
 
+// The PC books a scan late, and its result is on the way when Wi-Fi goes. Nobody waits for it any more, so it counts
+// like one of a scan made without the PC: no screen of its own.
+APP_TEST(test_app_a_result_that_wifi_held_up_gets_no_screen) {
+  const auto scanThatWaits = [](Bench& bench) {
+    bench.pc.nameItem("1234", "Resistor");
+    bench.powerOnAndConnect();
+    bench.pc.set([](FakePc::Behaviour& pc) { pc.delayBooking = true; });
+    bench.scanAndPress("1234", "A");
+  };
+  const auto bookNow = [](FakePc::Behaviour& pc) { pc.delayBooking = false; };
+
+  // A power off that was held for too long and taken back.
+  for (unsigned long wait = 0; wait < 1200; wait += 50) {
+    Bench bench;
+    scanThatWaits(bench);
+    hostNetwork().answerAfterMs = 400;
+    bench.run(wait);
+    bench.later(3850, [&bench, bookNow] { bench.pc.set(bookNow); });
+    bench.forgetScreens();
+    bench.hold("*", 20000);
+    bench.run(12000);
+    TEST_ASSERT_TRUE(bench.isOn());
+    EXPECT_TEXT("1234:+1", bench.pc.stock());
+    TEST_ASSERT_FALSE_MESSAGE(bench.everShowedAmount(1, "Resistor"), std::to_string(wait).c_str());
+  }
+  // An update that was asked for and then declined. It starts after 1.8 s of holding, and Wi-Fi goes in that moment.
+  for (unsigned long drop = 1780; drop < 1880; drop += 4) {
+    Bench bench;
+    bench.offerUpdate();
+    scanThatWaits(bench);
+    bench.run(3000);
+    hostNetwork().answerAfterMs = 100;
+    bench.later(drop, [&bench] { bench.wifi(false); });
+    bench.later(drop + 1500, [&bench] { bench.wifi(true); });
+    bench.hold("*D", 2000);
+    TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("Install update?"); }, 20000));
+    bench.pc.set(bookNow);
+    bench.press('C');
+    bench.forgetScreens();
+    bench.run(30000);
+    EXPECT_TEXT("1234:+1", bench.pc.stock());
+    TEST_ASSERT_FALSE_MESSAGE(bench.everShowedAmount(1, "Resistor"), std::to_string(drop).c_str());
+  }
+}
+
+APP_TEST(test_app_stops_asking_a_pc_that_does_not_name_parts) {
+  Bench bench;
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.knowsLookups = false; });
+  bench.powerOnAndConnect();
+  bench.scan("1234");
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.shows("Checking inventory"));
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("Lookup unavailable"); }, 20000));
+  bench.run(10000);
+  TEST_ASSERT_TRUE(bench.pc.lastBody().find("lookup") == std::string::npos);
+  bench.press('A');
+  bench.run(3000);
+  EXPECT_TEXT("1234:+1", bench.pc.stock());
+}
+
 APP_TEST(test_app_a_label_read_in_standby_does_not_wait_for_the_wake) {
   Bench bench;
   bench.powerOnAndConnect();
@@ -647,4 +708,51 @@ APP_TEST(test_app_a_repair_that_cannot_be_written_is_reported) {
   host_nvs::faults().failWrites = true;
   bench.press('A');
   TEST_ASSERT_TRUE(bench.shows(kRepairFailedCode));
+}
+
+// Switched on with a label in view, the module can send the end of it first.
+APP_TEST(test_app_the_end_of_a_label_after_power_on_opens_nothing) {
+  for (const unsigned long ms : {0UL, 50UL, 100UL, 200UL}) {
+    Bench bench;
+    bench.powerOn();
+    bench.run(ms);
+    bench.sendFromModule("0234\r\n");
+    bench.run(1000);
+    TEST_ASSERT_FALSE_MESSAGE(bench.everShowed("0234"), std::to_string(ms).c_str());
+    bench.scan("1234");
+    bench.run(1000);
+    TEST_ASSERT_TRUE(bench.shows("1234"));
+  }
+}
+
+APP_TEST(test_app_the_end_of_a_label_after_a_wake_opens_nothing) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.hold("D", 2500);
+  bench.run(2000);
+  // The scanner wakes after 1.8 s of holding.
+  bench.hold("D", 1850);
+  bench.sendFromModule("0234\r\n");
+  bench.run(1000);
+  TEST_ASSERT_FALSE(bench.everShowed("0234"));
+  bench.scan("1234");
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.shows("1234"));
+}
+
+// millis() has 32 bits on the chip: past half of them a moment looks as if it were still to come, and after all of
+// them it starts again. Only a 32-bit build shows it (README, "As long as on the chip").
+APP_TEST(test_app_scans_after_weeks_without_a_restart) {
+  constexpr unsigned long kDayMs = 24UL * 60UL * 60UL * 1000UL;
+  Bench bench;
+  bench.powerOnAndConnect();
+  std::string stock;
+  for (const unsigned long days : {20UL, 10UL, 25UL}) {
+    host_tasks::skip(days * kDayMs);
+    bench.run(10000);
+    bench.scanAndPress("1234", "A");
+    bench.run(3000);
+    stock += stock.empty() ? "1234:+1" : " 1234:+1";
+    EXPECT_TEXT(stock, bench.pc.stock());
+  }
 }

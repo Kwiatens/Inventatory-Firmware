@@ -28,22 +28,18 @@ SOURCE_SUFFIXES = {".c", ".cpp", ".h", ".hpp"}
 
 # deviceLog is the firmware's log: it reaches the USB serial port and, when enabled, the network.
 LOG_CALL = (
-    r"(?:deviceLog\.(?:print|println|printf|write)|Serial\d?\.(?:print|println|printf|write)|sendDebugMessage"
+    r"(?:deviceLog\.(?:print|println|printf|write)|Serial\d?\.(?:print|println|printf|write)"
     r"|\blog_[ewidv]|\bESP_LOG[EWIDV]|(?<![\w.])printf)\("
 )
 SENSITIVE = (
     r"scannedCode_|scannedEventCode_|scannedManufacturer_|scannedManufacturerPartNumber_|scannedPartName_|"
-    r"activeLookupCode_|forwardedCode|wifiPassword|wifiSsid|deviceToken|clientConfig_\.token|config_\.token|"
+    r"lookupCode_|forwardedCode|wifiPassword|wifiSsid|deviceToken|config_\.token|"
     r"settings\.deviceToken|OTA_PASSWORD|pairingCode|token|password|passkey"
 )
 # The payload rule matches log message text, so it reads the file as written.
 RAW_RULES = (("a raw scanner payload log line", re.compile(r"GM65 rx|GM65 scan:")),)
 RULES = (
     ("a logging call that names a sensitive value", re.compile(LOG_CALL + r"[^;]*\b(?:" + SENSITIVE + r")")),
-    (
-        "a diagnostic message that names scanned data",
-        re.compile(r"sendDebugMessage\([^;]*\b(?:trimmed|manufacturerPartNumber)"),
-    ),
 )
 
 # The keys derived from the pairing token. No test can look at the stack after the function returned.

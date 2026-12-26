@@ -52,7 +52,7 @@ struct HostBoard {
   uint32_t pinMillivolts[kPins]{};
   // Pressed keypad contacts, as column pin and row pin, and when the finger lets go. The time matters: the
   // firmware can wait for the release without returning to its loop.
-  std::map<std::pair<int, int>, unsigned long> contacts;
+  std::map<std::pair<int, int>, unsigned long long> contacts;
   HostScannerModule scanner;
 
   bool isClosed(const std::pair<int, int>& contact) const;

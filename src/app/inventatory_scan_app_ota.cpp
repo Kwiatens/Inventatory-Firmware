@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 // Signed firmware update, pulled from the paired desktop (docs/ota-protocol.md). The network worker is
-// paused for the whole update, so this file uses client_ from Core 1.
+// paused for the whole update, and core 1 uses the connection itself.
 #include "app/inventatory_scan_app.h"
 
 #include "InventatoryScanCore.h"
@@ -15,7 +15,6 @@
 #include "ota/firmware_validity.h"
 
 #include <Update.h>
-#include <WiFi.h>
 #include <esp_ota_ops.h>
 
 namespace inventatory_scan {
@@ -38,7 +37,7 @@ constexpr char kChunkPath[] = "/api/v1/device/firmware/chunk";
 constexpr char kStatusPath[] = "/api/v1/device/firmware/status";
 
 // One line per failed try, so the log shows where the download stopped and how strong the Wi-Fi was.
-void logChunkFailure(uint32_t offset, int attempt, int status, unsigned long elapsedMs, const char* reason) {
+void logChunkFailure(const PcLink& link, uint32_t offset, int attempt, int status, unsigned long elapsedMs, const char* reason) {
   deviceLog.print("OTA: chunk at byte ");
   deviceLog.print(offset);
   deviceLog.print(", try ");
@@ -50,8 +49,8 @@ void logChunkFailure(uint32_t offset, int attempt, int status, unsigned long ela
   deviceLog.print(", ");
   deviceLog.print(elapsedMs);
   deviceLog.print(" ms, ");
-  if (WiFi.status() == WL_CONNECTED) {
-    deviceLog.print(WiFi.RSSI());
+  if (link.wifiConnected()) {
+    deviceLog.print(link.wifiSignal());
     deviceLog.println(" dBm");
   } else {
     deviceLog.println("Wi-Fi down");
@@ -85,11 +84,11 @@ void InventatoryScanApp::noteFirmwareOffer(bool offered) {
 }
 
 void InventatoryScanApp::requestOtaUpdate() {
-  if (otaRequested_) {
+  if (updating()) {
     deviceLog.println("OTA update already requested.");
     return;
   }
-  if (setupMode_ || provisionedSettings_.wifiSsid.length() == 0) {
+  if (setupMode_) {
     deviceLog.println("OTA update ignored because setup is incomplete.");
     return;
   }
@@ -104,33 +103,20 @@ void InventatoryScanApp::requestOtaUpdate() {
   // The scanner must be awake when the update ends, however it ends.
   exitStandby();
   resetPending();
-  otaRequested_ = true;
-  otaActive_ = false;
   otaPhase_ = OtaPhase::Connecting;
   otaWaitStartedAt_ = millis();
   otaLastOfferAttempt_ = 0;
   // A request asks again after an earlier decline.
   otaHintsMuted_ = false;
   display_.setUpdateAvailable(false);
-  networkPowerOffRequested_ = false;
-  // An acknowledgement left from an earlier pause must not satisfy this request, so clear it first.
-  networkPauseAcknowledged_ = false;
-  networkPaused_ = true;
+  link_.requestPause(PcLink::WifiInPause::Keep);
   scanner_.flushInput();
   deviceLog.println("OTA update requested.");
   display_.showOta("CONNECTING", 0);
 }
 
 bool InventatoryScanApp::serviceOta() {
-  if (!otaRequested_) {
-    return false;
-  }
-
-  if (provisionedSettings_.wifiSsid.length() == 0) {
-    deviceLog.println("OTA request ignored because setup is incomplete.");
-    recoverFromOtaFailure();
-    return false;
-  }
+  if (!updating()) return false;
 
   if (otaPhase_ != OtaPhase::AwaitConsent && millis() - otaWaitStartedAt_ > kOtaWaitTimeoutMs) {
     abandonOtaWait("OTA wait timed out; resuming normal operation.", true);
@@ -139,12 +125,12 @@ bool InventatoryScanApp::serviceOta() {
 
   if (otaPhase_ == OtaPhase::AwaitConsent) {
     if (millis() - otaConsentShownAt_ > kOtaConsentTimeoutMs) declineOtaUpdate("No answer; update not installed.");
-    return otaRequested_;
+    return updating();
   }
 
-  if (!networkPauseAcknowledged_) return true;
+  if (!link_.paused()) return true;
 
-  if (!ensureWiFiForOta()) {
+  if (!link_.keepWifiInPause()) {
     return true;
   }
 
@@ -152,11 +138,11 @@ bool InventatoryScanApp::serviceOta() {
     if (otaLastOfferAttempt_ != 0 && millis() - otaLastOfferAttempt_ < kOtaOfferRetryMs) return true;
     otaLastOfferAttempt_ = millis();
     fetchOtaOffer();
-    return otaRequested_;
+    return updating();
   }
 
   if (otaPhase_ == OtaPhase::Installing) installOtaUpdate();
-  return otaRequested_;
+  return updating();
 }
 
 void InventatoryScanApp::fetchOtaOffer() {
@@ -165,7 +151,7 @@ void InventatoryScanApp::fetchOtaOffer() {
                                                   kFirmwareTrustedKeySlots);
   int status = 0;
   String response;
-  if (!client_.postFirmware(kOfferPath, body, status, response)) {
+  if (!link_.postFirmware(kOfferPath, body, status, response)) {
     // No authenticated answer yet: the PC may still be starting. Retried until the wait times out.
     deviceLog.println("OTA offer: no answer from the PC yet.");
     return;
@@ -235,8 +221,7 @@ void InventatoryScanApp::declineOtaUpdate(const char* reason) {
 }
 
 void InventatoryScanApp::installOtaUpdate() {
-  otaActive_ = true;
-  WiFi.setSleep(false);
+  link_.setWifiPowerSave(false);
   sendOtaStatus("installing", "", "");
   deviceLog.println("OTA start: downloading and flashing the new firmware.");
 
@@ -256,11 +241,11 @@ void InventatoryScanApp::installOtaUpdate() {
     for (int attempt = 0; attempt < kOtaChunkAttempts && !received; ++attempt) {
       int status = 0;
       const auto attemptStarted = millis();
-      received = client_.postFirmware(kChunkPath, request, status, chunk) && status == 200 &&
+      received = link_.postFirmware(kChunkPath, request, status, chunk) && status == 200 &&
                  chunk.length() == length;
       if (!received) {
-        logChunkFailure(offset, attempt + 1, status, millis() - attemptStarted,
-                        status == 0 ? client_.lastFailure() : status == 200 ? "wrong length" : "refused");
+        logChunkFailure(link_, offset, attempt + 1, status, millis() - attemptStarted,
+                        status == 0 ? link_.lastFailure() : status == 200 ? "wrong length" : "refused");
       }
       if (!received && status != 0 && status != 200) break;  // the desktop refused; asking again will not help
     }
@@ -302,8 +287,6 @@ void InventatoryScanApp::installOtaUpdate() {
   }
   sendOtaStatus("installed", "", "");
   deviceLog.println("OTA complete; restarting device.");
-  otaRequested_ = false;
-  otaActive_ = false;
   display_.showOta("RESTARTING", 100);
   display_.tick();
   delay(250);
@@ -314,7 +297,7 @@ void InventatoryScanApp::sendOtaStatus(const char* state, const char* error, con
   // Best effort: the desktop only shows it, and a lost status changes nothing here.
   int status = 0;
   String response;
-  (void)client_.postFirmware(kStatusPath, buildFirmwareStatusJson(otaHeader_.imageSha256, state, error, reason),
+  (void)link_.postFirmware(kStatusPath, buildFirmwareStatusJson(otaHeader_.imageSha256, state, error, reason),
                              status, response);
 }
 
@@ -331,33 +314,6 @@ void InventatoryScanApp::finishOtaQuietly() {
   display_.showReady();
 }
 
-bool InventatoryScanApp::ensureWiFiForOta() {
-  if (WiFi.isConnected()) {
-    return true;
-  }
-
-  if (provisionedSettings_.wifiSsid.length() == 0) {
-    deviceLog.println("OTA request ignored because setup is incomplete.");
-    otaRequested_ = false;
-    otaActive_ = false;
-    return false;
-  }
-
-  if (WiFi.getMode() != WIFI_STA) {
-    WiFi.mode(WIFI_STA);
-    delay(50);
-  }
-
-  if (millis() - lastReconnectAttempt_ < 2000UL) {
-    return false;
-  }
-  lastReconnectAttempt_ = millis();
-
-  deviceLog.println("Connecting for OTA to saved local Wi-Fi.");
-  WiFi.begin(provisionedSettings_.wifiSsid.c_str(), provisionedSettings_.wifiPassword.c_str());
-  return false;
-}
-
 void InventatoryScanApp::abandonOtaWait(const char* reason, bool showFailure) {
   deviceLog.println(reason);
   recoverFromOtaFailure();
@@ -369,15 +325,10 @@ void InventatoryScanApp::abandonOtaWait(const char* reason, bool showFailure) {
 }
 
 void InventatoryScanApp::recoverFromOtaFailure() {
-  otaRequested_ = false;
-  otaActive_ = false;
   otaPhase_ = OtaPhase::Idle;
   otaHeader_ = FirmwarePackageHeader{};
-  networkPowerOffRequested_ = false;
-  networkPaused_ = false;
-  WiFi.setSleep(true);
-  lastReconnectAttempt_ = 0;
-  lastSyncAttempt_ = 0;
+  link_.resume();
+  link_.setWifiPowerSave(true);
   state_ = State::Idle;
 }
 

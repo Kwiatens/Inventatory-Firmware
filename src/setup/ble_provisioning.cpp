@@ -14,6 +14,8 @@
 #include <BLEServer.h>
 #include <BLESecurity.h>
 
+#include <esp_bt.h>
+#include <esp_bt_main.h>
 #include <esp_gap_ble_api.h>
 #include <esp_system.h>
 
@@ -99,7 +101,12 @@ bool BleProvisioning::begin(const String& deviceId) {
   clientDisconnected_ = false;
   const auto suffix = deviceId.length() > 4 ? deviceId.substring(deviceId.length() - 4) : deviceId;
   const String advertisedName = String("Inventatory Setup ") + suffix;
+  // When Bluetooth cannot start, the library does not say so but waits for ever: first in init() for the controller,
+  // then in createServer() for the stack.
+  esp_bt_controller_config_t controller = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+  if (esp_bt_controller_init(&controller) != ESP_OK) return false;
   BLEDevice::init(advertisedName.c_str());
+  if (esp_bluedroid_get_status() != ESP_BLUEDROID_STATUS_ENABLED) return false;
   // Drawn after init, so the Bluetooth radio feeds the hardware random number generator.
   pairingCode_ = newPasskey();
   // Drop earlier bonds: a bonded peer could reconnect without the passkey on screen.

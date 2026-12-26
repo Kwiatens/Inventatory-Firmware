@@ -59,6 +59,8 @@ std::vector<FakePc::Booking> eventsOf(const std::string& body) {
 
 }  // namespace
 
+std::FILE* FakePc::requestLog = nullptr;
+
 std::string FakePc::answer(const std::string& request) {
   const std::lock_guard<std::mutex> lock(mutex_);
   if (behaviour_.silent) return {};
@@ -74,6 +76,7 @@ std::string FakePc::answer(const std::string& request) {
   // The real one answers a wrong signature without a signature of its own, which the scanner ignores.
   if (header(request, "X-Inventatory-Mac") != mac.c_str()) return "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n";
 
+  if (requestLog != nullptr) std::fprintf(requestLog, "%s %s\n", path.c_str(), body.c_str());
   ++requests_;
   lastBody_ = body;
   int status = behaviour_.refuseWith;
@@ -143,7 +146,7 @@ std::string FakePc::answerSync(const std::string& body, int& status) {
   }
   out << "]";
   const std::string lookupId = member(body, "lookupId");
-  if (!lookupId.empty()) {
+  if (!lookupId.empty() && behaviour_.knowsLookups) {
     const auto name = names_.find(member(body.substr(body.find("\"lookup\":")), "code"));
     out << ",\"lookupResult\":{\"lookupId\":\"" << lookupId << "\",\"status\":\""
         << (name == names_.end() ? "not_found\"" : "found\",\"itemName\":\"" + name->second + "\"") << "}";
