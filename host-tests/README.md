@@ -24,6 +24,7 @@ It runs on Linux. On Windows, use WSL.
 | Host-only suites | `tests/*.cpp` | Tests of one class that need the NVS or network stand-in, and tests of the stand-ins. |
 | Flash tests | `nvs/test_*.cpp` | The queue and the pairing on the NVS library that is in the firmware, on a chip whose flash fails. |
 | App tests | `app/test_*.cpp` | The whole firmware, `src/main.cpp` included. A test scans labels, presses keys, reads the screen, cuts the power, and checks what the PC booked. |
+| Network tests | `app/test_network.cpp` | `PcLink` without the rest: requests, answers and pauses. They are in the app tests because those run both cores. |
 
 `main.cpp` runs the first two in one program, `host_tests`. The flash tests are a second
 program, `nvs_tests`, and the app tests a third, `app_tests`.
