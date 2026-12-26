@@ -29,8 +29,6 @@ void InventatoryScanApp::enterStandby() {
 
   deviceLog.println("Entering standby mode.");
   resetPending();
-  otaRequested_ = false;
-  otaActive_ = false;
   lastSyncAttempt_ = 0;
 
   link_.requestPause(PcLink::WifiInPause::Off);
@@ -236,7 +234,7 @@ void InventatoryScanApp::persistPowerOffDelay() {
 
 // Pairing and warnings keep the backlight lit whatever the setting; standby keeps it dark.
 void InventatoryScanApp::serviceBacklight() {
-  const bool forced = lowBatteryWarning_ || setupMode_ || otaRequested_ || otaActive_ || energyWarningShown();
+  const bool forced = lowBatteryWarning_ || setupMode_ || updating() || energyWarningShown();
   const bool lit = powerMode_ != PowerMode::Standby &&
                    backlightLit(backlightMode_, forced, millis(), lastUserActivityAt_);
   backlight_.setLit(lit);

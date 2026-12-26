@@ -84,7 +84,7 @@ void InventatoryScanApp::noteFirmwareOffer(bool offered) {
 }
 
 void InventatoryScanApp::requestOtaUpdate() {
-  if (otaRequested_) {
+  if (updating()) {
     deviceLog.println("OTA update already requested.");
     return;
   }
@@ -103,8 +103,6 @@ void InventatoryScanApp::requestOtaUpdate() {
   // The scanner must be awake when the update ends, however it ends.
   exitStandby();
   resetPending();
-  otaRequested_ = true;
-  otaActive_ = false;
   otaPhase_ = OtaPhase::Connecting;
   otaWaitStartedAt_ = millis();
   otaLastOfferAttempt_ = 0;
@@ -118,9 +116,7 @@ void InventatoryScanApp::requestOtaUpdate() {
 }
 
 bool InventatoryScanApp::serviceOta() {
-  if (!otaRequested_) {
-    return false;
-  }
+  if (!updating()) return false;
 
   if (otaPhase_ != OtaPhase::AwaitConsent && millis() - otaWaitStartedAt_ > kOtaWaitTimeoutMs) {
     abandonOtaWait("OTA wait timed out; resuming normal operation.", true);
@@ -129,7 +125,7 @@ bool InventatoryScanApp::serviceOta() {
 
   if (otaPhase_ == OtaPhase::AwaitConsent) {
     if (millis() - otaConsentShownAt_ > kOtaConsentTimeoutMs) declineOtaUpdate("No answer; update not installed.");
-    return otaRequested_;
+    return updating();
   }
 
   if (!link_.paused()) return true;
@@ -142,11 +138,11 @@ bool InventatoryScanApp::serviceOta() {
     if (otaLastOfferAttempt_ != 0 && millis() - otaLastOfferAttempt_ < kOtaOfferRetryMs) return true;
     otaLastOfferAttempt_ = millis();
     fetchOtaOffer();
-    return otaRequested_;
+    return updating();
   }
 
   if (otaPhase_ == OtaPhase::Installing) installOtaUpdate();
-  return otaRequested_;
+  return updating();
 }
 
 void InventatoryScanApp::fetchOtaOffer() {
@@ -225,7 +221,6 @@ void InventatoryScanApp::declineOtaUpdate(const char* reason) {
 }
 
 void InventatoryScanApp::installOtaUpdate() {
-  otaActive_ = true;
   link_.setWifiPowerSave(false);
   sendOtaStatus("installing", "", "");
   deviceLog.println("OTA start: downloading and flashing the new firmware.");
@@ -292,8 +287,6 @@ void InventatoryScanApp::installOtaUpdate() {
   }
   sendOtaStatus("installed", "", "");
   deviceLog.println("OTA complete; restarting device.");
-  otaRequested_ = false;
-  otaActive_ = false;
   display_.showOta("RESTARTING", 100);
   display_.tick();
   delay(250);
@@ -332,8 +325,6 @@ void InventatoryScanApp::abandonOtaWait(const char* reason, bool showFailure) {
 }
 
 void InventatoryScanApp::recoverFromOtaFailure() {
-  otaRequested_ = false;
-  otaActive_ = false;
   otaPhase_ = OtaPhase::Idle;
   otaHeader_ = FirmwarePackageHeader{};
   link_.resume();

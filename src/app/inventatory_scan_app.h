@@ -86,6 +86,8 @@ class InventatoryScanApp {
   // The desktop's sync response says whether it offers an update; the Ready screen shows it.
   void noteFirmwareOffer(bool offered);
   void processNetworkResult();
+  // From the request until the update ended or failed. Most keys, warnings and sleep wait for it.
+  bool updating() const { return otaPhase_ != OtaPhase::Idle; }
   bool serviceOta();
   void fetchOtaOffer();
   void acceptOtaUpdate();
@@ -249,11 +251,9 @@ class InventatoryScanApp {
   // Re-pair confirmation opened by holding #; C returns to Ready.
   bool reprovisionFromHold_ = false;
   // An update runs Connecting (Wi-Fi and the desktop's offer), AwaitConsent (A installs, C declines),
-  // then Installing. otaRequested_ is true for all three; otaActive_ only while flashing.
+  // then Installing.
   enum class OtaPhase : uint8_t { Idle, Connecting, AwaitConsent, Installing };
   OtaPhase otaPhase_ = OtaPhase::Idle;
-  bool otaRequested_ = false;
-  bool otaActive_ = false;
   // Set once an offer was declined, refused or empty, so the Ready screen stops showing the desktop's
   // offer until a restart. A new request clears it.
   bool otaHintsMuted_ = false;

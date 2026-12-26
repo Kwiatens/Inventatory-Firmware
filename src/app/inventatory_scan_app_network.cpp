@@ -19,7 +19,7 @@ constexpr unsigned long kQuickLabelPrintRetryWindowMs = 10000UL;
 }  // namespace
 
 String InventatoryScanApp::syncMode() const {
-  if (otaRequested_ || otaActive_) return "ota";
+  if (updating()) return "ota";
   if (powerMode_ == PowerMode::Standby) return "standby";
   if (state_ == State::AwaitQuantity) return "await_quantity";
   if (state_ == State::PrintingLabel) return "label_print";

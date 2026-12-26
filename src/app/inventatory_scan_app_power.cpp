@@ -163,8 +163,8 @@ String InventatoryScanApp::batteryEstimateText() const {
 
 // Ready screen only: the card must not cover a quantity, menu or warning.
 bool InventatoryScanApp::canShowBatteryCard() const {
-  return !setupMode_ && powerMode_ == PowerMode::Normal && state_ == State::Idle && !otaRequested_ &&
-         !otaActive_ && !lowBatteryWarning_ && !powerOffWarning_;
+  return !setupMode_ && powerMode_ == PowerMode::Normal && state_ == State::Idle && !updating() &&
+         !lowBatteryWarning_ && !powerOffWarning_;
 }
 
 // Estimated mA by firmware state. Placeholder until bench measurements (battery plan, phase 0).
@@ -250,7 +250,7 @@ void InventatoryScanApp::serviceBattery() {
       return;
     case BatteryLevel::Low:
       // An update in progress is not interrupted by a warning; a critical cell still powers off.
-      if (!otaRequested_ && !otaActive_) startLowBatteryWarning();
+      if (!updating()) startLowBatteryWarning();
       return;
     case BatteryLevel::Ok:
       return;
@@ -371,7 +371,7 @@ void InventatoryScanApp::serviceEnergySaving() {
   // On the charger energy saving never sleeps the device; dock mode puts it in standby instead.
   in.idleReady = powerMode_ == PowerMode::Normal && state_ == State::Idle && !setupMode_ &&
                  !lowBatteryWarning_ && !powerOffWarning_ && !display_.errorVisible() && !chargerPlugged_;
-  in.updating = otaRequested_ || otaActive_;
+  in.updating = updating();
   in.onCharger = chargerPlugged_;
   in.sleepRemainingMs = energyRemainingMs(now, lastUserActivityAt_, sleepDelayMs(sleepDelay_));
   in.offRemainingMs = energyRemainingMs(now, sleepStartedAt_, powerOffDelayMs(powerOffDelay_));

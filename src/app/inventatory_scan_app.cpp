@@ -136,8 +136,6 @@ bool InventatoryScanApp::begin() {
   display_.showBoot({});
   display_.tick();
   powerMode_ = PowerMode::Normal;
-  otaRequested_ = false;
-  otaActive_ = false;
   lastSyncAttempt_ = 0;
   // Drawn at the first label print, once Wi-Fi runs: before the radio starts esp_random() is only
   // pseudo-random, and a nonce repeated across boots could match a print result the desktop cached.
@@ -202,9 +200,7 @@ void InventatoryScanApp::loop() {
   InventatoryKeyEvent event;
   while (keypadPoll(event)) {
     handleKey(event);
-    if (otaRequested_) {
-      break;
-    }
+    if (updating()) break;
   }
 
   if (powerMode_ == PowerMode::Standby) {
@@ -232,8 +228,6 @@ void InventatoryScanApp::loop() {
 }
 
 bool InventatoryScanApp::beginNormalRuntime() {
-  otaRequested_ = false;
-  otaActive_ = false;
   if (!link_.start()) return false;
   logState("boot");
   updateConnectivityDisplay();
