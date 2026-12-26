@@ -136,7 +136,9 @@ std::string FakePc::answerSync(const std::string& body, int& status) {
   const std::string requestId = behaviour_.answerAnotherRequest ? "another-request" : member(body, "requestId");
   std::ostringstream out;
   out << "{\"protocolVersion\":1,\"requestId\":\"" << requestId << "\",\"acceptedEventIds\":[" << acceptedIds
-      << "],\"pendingCount\":" << waiting_.size() + results_.size() << ",\"pendingSeconds\":0,\"results\":[";
+      << "]";
+  if (behaviour_.countsResults) out << ",\"pendingCount\":" << waiting_.size() + results_.size();
+  out << ",\"pendingSeconds\":0,\"results\":[";
   if (!results_.empty()) {
     const auto& result = results_.front();
     out << "{\"resultId\":\"" << result.resultId << "\",\"eventId\":\"" << result.eventId << "\",\"status\":\""

@@ -710,6 +710,22 @@ APP_TEST(test_app_a_repair_that_cannot_be_written_is_reported) {
   TEST_ASSERT_TRUE(bench.shows(kRepairFailedCode));
 }
 
+// An older Inventatory does not say how many results are left, so the scanner counts them itself. One too many, and it
+// would ask every second for ever.
+APP_TEST(test_app_comes_to_rest_with_an_older_pc) {
+  Bench bench;
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.countsResults = false; });
+  bench.powerOnAndConnect();
+  bench.scanAndPress("0001", "A");
+  bench.scanAndPress("0002", "A");
+  bench.run(20000);
+  EXPECT_TEXT("0001:+1 0002:+1", bench.pc.stock());
+  TEST_ASSERT_EQUAL(2, bench.pc.confirmedResults().size());
+  const int before = bench.pc.requests();
+  bench.run(20000);
+  TEST_ASSERT_INT_WITHIN(1, 4, bench.pc.requests() - before);
+}
+
 // Switched on with a label in view, the module can send the end of it first.
 APP_TEST(test_app_the_end_of_a_label_after_power_on_opens_nothing) {
   for (const unsigned long ms : {0UL, 50UL, 100UL, 200UL}) {
