@@ -50,6 +50,7 @@ Before proposing or modifying firmware behavior, consult the authoritative
 specifications in the tree:
 
 - `README.md`: overview, build and test commands, and the documentation map. The hardware pinout is in section 3 of this file.
+- `docs/architecture.md`: the parts, who owns what, the two cores, and where to look for a change.
 - `SECURITY.md`: how to report a vulnerability.
 - `docs/ota-protocol.md`: the signed update package and pull protocol.
 - [Shared transport v1 protocol specification](https://github.com/Kwiatens/Inventatory-Software/blob/main/docs/scanner-transport-security.md): replay counter
@@ -110,7 +111,7 @@ Authoritative pin assignments are defined in `src/config/hardware.h` and
 | | Rows 1-4 | `9, 10, 17, 18` (D6-D9) | Scanned and debounced on Core 1; all RTC GPIOs |
 | **Power key (`*`)** | Wake column (column 1) / drive row (row 4) | `5` / `18` | Deep sleep: row 4 held low, other rows held high, column 1 wakes on low (ext1 ANY_LOW) |
 | **LiPo sense** | Divider midpoint (`BATTERY_ADC_PIN`) | `1` (A0, ADC1) | BAT+ -> 100 kOhm -> pin -> 100 kOhm -> GND, 100 nF to GND; ADC2 cannot be used with Wi-Fi |
-| **Charger LED signal** | The UPS module's charging signal, high while the cell charges (`hardware::kChargingLedPin`), through a 1 MOhm / 1 MOhm divider | `4` (header A3, left pin 4; ADC1 channel 3) | Read with the ADC, about 2.2 V lit and about 0 V dark (`kChargeLedLitAboveMv`). No pull resistor: a pull-down pulled the signal to 0 V. A digital wake on this pad needs at least about 2.5 V, so dock sleep stays off (`kDockSleepWakeReliable`) |
+| **Charger LED signal** | The UPS module's charging signal, high while the cell charges (`hardware::kChargingLedPin`), through a 1 MOhm / 1 MOhm divider | `4` (header A3, left pin 4; ADC1 channel 3) | Read with the ADC, about 2.2 V lit and about 0 V dark (`kSignalHighAboveMv`). No pull resistor: a pull-down pulled the signal to 0 V. A digital wake on this pad needs at least about 2.5 V, so dock mode uses standby and never deep sleep |
 | | Charge-done (green) | Not read | The green pad is no longer connected. Charged is worked out from the cell voltage with the LED dark |
 | **LCD backlight** | Backlight on/off through an external transistor (`hardware::kBacklightPin`) | `38` (header MOSI, right pin 14) | Active high (`kBacklightOnLevel`). The board has no backlight driver, so the transistor and its gate pull-down must be added |
 | **Charger input sense** | Midpoint of a 1 MOhm / 1 MOhm divider on the charger's 5 V input, read with the ADC (`hardware::kConnectorSensePin`) | `2` (header A1, left pin 5; ADC1 channel 1) | About 2.5 V plugged in, 0 V unplugged. No pull resistor. Read with `analogReadMilliVolts`, not as a digital input. GPIO1-10 are the only pins readable while Wi-Fi runs |
@@ -164,112 +165,42 @@ agents must distinguish between immutable invariants and mutable implementation 
 
 ---
 
-## 5. Subsystem architecture and repository map
+## 5. Architecture
 
-```text
-├── boards/                     # Custom PlatformIO board definitions
-│   └── waveshare_esp32s3_nano.json
-├── docs/                       # Protocol spec, wiring notes, error-screen images
-├── examples/                   # Standalone smoke-test examples
-│   └── gmg12864_spi_test/      # Independent SPI display verification
-├── include/                    # Protocol definitions and core parsing algorithms
-│   ├── InventatoryScanCore.h   # Barcode parsing, AIM stripping, DataMatrix decoding
-│   ├── InventatoryScanErrorCodes.h # Error codes shown on the LCD (numbers run 01, 02, ... with no gap per area)
-│   ├── InventatoryScanHttp.h   # HTTP status constants and bounding limits
-│   ├── InventatoryScanOutbox.h # Outbox serialization structures and queue models
-│   ├── InventatoryScanSecurity.h # HMAC-SHA-256 and directional key derivation
-│   ├── InventatoryScanSync.h   # JSON sync request/response data models
-│   └── InventatoryScanUiPolicy.h # Display truncation and scan preemption policies
-├── partitions.csv              # Flash partition map (NVS, app0, app1, outbox)
-├── platformio.ini              # Pinned build environments and direct dependencies
-├── src/
-│   ├── main.cpp                # Boot entrypoint, CDC init, lifecycle orchestration
-│   ├── app/                    # Central application state machine & workers
-│   │   ├── inventatory_scan_app.h/.cpp       # State machine, power modes, orchestration
-│   │   ├── inventatory_scan_app_input.cpp   # Keypad dispatch, quantity composition
-│   │   ├── inventatory_scan_app_ota.cpp     # Signed update: offer, consent, download, recovery
-│   │   ├── inventatory_scan_app_sync.cpp    # What the screen shows of the talk with the PC, quick labels
-│   │   └── inventatory_scan_app_ui.cpp      # View-model mapping and LCD updates
-│   ├── config/                 # Pinned pins, versioning, and configuration
-│   │   ├── config.example.h    # Tracked template for private settings
-│   │   ├── config.h            # Private, uncommitted build configuration (ignored)
-│   │   ├── hardware.h          # LCD GPIO, contrast, and recovery constants
-│   │   ├── ota_keys.h          # Public keys trusted to sign updates (two slots; empty = no Wi-Fi updates)
-│   │   └── version.h           # Firmware version, product, hardware and security counter
-│   ├── display/                # Graphic LCD driver subsystem (U8g2)
-│   │   ├── display_controller.h/.cpp # Contrast persistence & frame scheduling
-│   │   ├── display_model.h     # UI view models, menu trees, connectivity states
-│   │   ├── display_renderer.h/.cpp # U8g2 rendering routines, layout, fonts
-│   │   └── display_style.h     # UI typography, icons, and layout geometry
-│   ├── gm65/                   # GM65 1D/2D imaging scanner UART driver
-│   │   └── gm65_scanner.h/.cpp # UART serial polling, configuration, hardware trigger
-│   ├── log/                    # Device log: serial mirror and the over-the-air UDP broadcast
-│   ├── keypad/                 # Keypad matrix driver
-│   │   └── keypad.h/.cpp       # 4x4 matrix scanning, debouncing, key event dispatch
-│   ├── ota/                    # OTA image confirmation and rollback report
-│   │   └── firmware_validity.h/.cpp  # Confirms a pending image after a healthy start or before a deliberate power off;
-│   │                                 # stores the minimum security counter once an update is confirmed
-│   ├── net/                    # Everything that uses Wi-Fi
-│   │   ├── pc_link.h/.cpp            # Owns Wi-Fi, the client and the task on core 0; core 1 uses it through this class
-│   │   ├── pc_sync.h/.cpp            # What the scanner asks the PC and does with the answer; core 1, no screens
-│   │   └── inventatory_client.h/.cpp # Endpoint discovery, HMAC signing, HTTP transport
-│   ├── setup/                  # BLE provisioning
-│   │   ├── ble_provisioning.h/.cpp   # Arduino BLE (Bluedroid) service, passkey pairing
-│   │   └── setup_state_store.h/.cpp  # NVS store for Wi-Fi and pairing secrets
-│   ├── power/                  # LiPo voltage sense (battery_monitor)
-│   └── storage/                # Persistent NVS storage engines
-│       ├── device_settings_store.h/.cpp # Contrast, display options, counters
-│       └── outbox_store.h/.cpp # 128-slot durable FIFO outbox queue (FW-001)
-├── test/
-│   └── test_inventatory_scan_core.cpp # Embedded Unity unit test suite
-└── tools/
-    ├── check_error_codes.py    # Error-code numbering, use, test catalogue and public reference check
-    ├── check_logging.py        # Zero sensitive logging check (CI)
-    ├── dev-harness/            # LCD contact sheet, drawn by the real display code
-    ├── device_log_listener.py  # Shows the over-the-air device log when it is enabled for bench work
-    ├── ota_serve.py            # Serves a signed .ota to a paired scanner, for tests without the desktop
-    ├── sign_firmware.py        # Signing key, package signing and checking (owner's PC only, never CI)
-    └── test_ota_tools.py       # Tests for the two tools above
-```
+[docs/architecture.md](docs/architecture.md) says what the parts are, who owns what, what runs on which
+core, and where to look for a change. Keep it true: a change that moves a responsibility changes that page
+in the same pull request.
+
+- New behavior goes to the part that owns it. `InventatoryScanApp` decides what the user is doing and tells
+  the other parts. It does not learn how they work.
+- Rules without hardware go to `include/`, so the host and the device run the same tests on them.
+- `examples/gmg12864_spi_test/` checks the display alone. `tools/` holds the checks that CI runs, the signing
+  tool and a test server for updates.
 
 ---
 
-## 6. Concurrency and FreeRTOS task boundaries
+## 6. Concurrency rules
 
-The firmware utilizes both ESP32-S3 cores using FreeRTOS:
-
-### Core 1: Application and UI thread (Main loop)
-- Runs standard Arduino `setup()` and `loop()`.
-- Owns `InventatoryScanApp` state transitions.
-- Polls GM65 UART and parses barcode symbologies.
-- Scans and debounces the 4x4 keypad matrix.
-- Drives U8g2 display rendering and contrast updates.
-- Runs the signed firmware update (`serviceOta()`, `src/app/inventatory_scan_app_ota.cpp`):
-  the offer request, then, after the user presses A, the chunk download into the inactive
-  partition. This is the only blocking network exception on Core 1. It calls
-  `PcLink::postFirmware()` only while `PcLink::paused()` is true, so the task on Core 0
-  has stopped using the client, and only with Wi-Fi connected. Progress is drawn between
-  chunks.
-
-### Core 0: Background network worker task
-- Runs `PcLink::run()` (`src/net/pc_link.cpp`) pinned to Core 0 with dedicated stack (8,192 bytes).
-- It knows `PcLink` and nothing else of the app.
-- Manages background Wi-Fi connection and reconnect backoff.
-- Resolves mDNS service endpoints (`_inventatory._tcp`).
-- Executes blocking HTTP sync requests (`client_.postSync`).
-
-### Cross-core synchronization rules
-1. **Display isolation**: Core 0 (Network worker) must **never** call `display_`,
+1. **Display isolation**: Core 0 (the network task) must **never** call `display_`,
    U8g2 methods, or keypad polling. All visual updates and hardware input remain
    on Core 1.
-2. **Non-blocking UI**: Core 1 must **never** initiate blocking network calls,
-   except the signed firmware update under Core 1 above. Requests are passed to Core 0
-   via `PcLink::send()`, and their answers come back with `PcLink::takeAnswer()`.
+2. **Non-blocking UI**: Core 1 must **never** initiate blocking network calls. Requests go to
+   Core 0 with `PcLink::send()`, and their answers come back with `PcLink::takeAnswer()`. The one
+   exception is the signed firmware update: it calls `PcLink::postFirmware()` from Core 1, only
+   while `PcLink::paused()` is true, and draws its progress between the chunks.
 3. **One owner**: Wi-Fi, the client and everything the two cores share about the network
-   belong to `PcLink`. `src/app/` never includes `WiFi.h`.
-4. **Pause**: Core 1 changes the scanner's name or the pairing, erases the pairing, or
-   uses the client itself only while the task rests: `pauseAndWait()`, or
-   `requestPause()` and then `paused()`.
+   belong to `PcLink`. `src/app/` never includes `WiFi.h`. The task on Core 0 knows `PcLink`
+   and nothing else of the app.
+4. **Pause**: Core 1 changes the scanner's name or the pairing, writes to the namespace
+   `inv_setup`, switches the radio, or uses the client itself only while the task rests:
+   `pauseAndWait()`, or `requestPause()` and then `paused()`. The task takes its request numbers
+   from that namespace. The one exception is `SetupStateStore::commit()` after pairing.
+5. **Shared data**: One value that both cores use is a `std::atomic`. Several that belong together
+   have one owner at a time, and an atomic says which core that is (`exchange_` in `PcLink`).
+   Never hold a mutex during network traffic or while drawing.
+6. **Time**: `millis()` is a 32-bit number and starts again at 0 after 49.7 days. Compare
+   `now - then` with a limit, as unsigned numbers. A signed `deadline - now` is right only while the
+   deadline is near, so clear it when it has passed.
 
 ---
 
@@ -626,7 +557,7 @@ Testing:
   Host shims must never be more permissive than the real libraries. Use the fake clock.
 - A change to what the user sees, or to when a scan is stored, sent or removed, gets an app test in
   `host-tests/app/` (`APP_TEST`, see `host-tests/README.md`).
-- A host test of one class goes in `host-tests/tests/`, registered with its `register…Tests()` and
+- A host test of one class goes in `host-tests/tests/`, registered with its `runHost…Tests()` and
   `RUN_TEST`. Each test starts from empty NVS. No real time, sockets or unseeded
   randomness.
 - A bug fix gets a test first, and it must fail without the fix.

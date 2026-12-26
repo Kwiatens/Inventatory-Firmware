@@ -73,17 +73,20 @@ host-tests/build/32/app_tests
 ## Comparing two versions
 
 `build/app_tests --record <folder>` writes down every drawing command, every request to the
-PC and every write to flash, in three files per test and without times. A change that should
+PC and every write to NVS, in three files per test and without times. A change that should
 change nothing gives the same files as the version before it:
 
 ```sh
+mkdir before after
 build/app_tests --record before          # on the old version
 build/app_tests --record after           # on the new one, with the same tests
 diff -r before after
 ```
 
-Do it with `--core0-first` too. `test_app_a_whole_day_through_every_screen` takes one scanner
-through every mode and every screen, so a new screen belongs in it as well.
+Do it with `--core0-first` too. It records every app test.
+`test_app_a_whole_day_through_every_screen` takes one scanner through every mode and the screens
+of a normal day, so a new one belongs in it. Screens for a failure are in the tests of that
+failure. One that has no test is in no record.
 
 ## Flash that fails
 
@@ -155,8 +158,8 @@ defect is fixed. Do not weaken an assertion to make a defect pass.
 
 ## Limits
 
-- The shims are stand-ins, not the real libraries. They do not reproduce flash wear or
-  the ESP32's 32-bit `unsigned long`. Timing helpers therefore use fixed-width types, so
-  they behave the same on both targets.
+- The shims are stand-ins, not the real libraries. They do not reproduce flash wear. The
+  ESP32's 32-bit `unsigned long` shows only in the 32-bit build above, which CI does not run.
+  Rules about time in `include/` use `uint32_t`, so they behave the same everywhere.
 - The suite does not replace the on-board run (`pio test -e waveshare_esp32s3_nano_usb`),
   which is still required before a hardware release.
