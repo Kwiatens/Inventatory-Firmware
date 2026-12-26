@@ -216,6 +216,7 @@ APP_TEST(test_link_joins_wifi_again_after_every_pause) {
     it.link.resume();
     host_tasks::sleep(1000);
     TEST_ASSERT_TRUE_MESSAGE(it.exchange("one"), std::to_string(awake).c_str());
+    TEST_ASSERT_TRUE_MESSAGE(it.link.wifiOn(), std::to_string(awake).c_str());
   }
 }
 

@@ -156,11 +156,15 @@ void PcLink::run() {
   }
   wifiOn_ = true;
   task_ = Task::Running;
+  // Core 1 can end one pause and ask for the next between two looks, so paused_ does not say what this task did.
+  bool resting = false;
   for (;;) {
     if (pauseRequested_) {
       if (!paused_) rest();
+      resting = true;
     } else {
-      if (paused_) goOn();
+      if (resting) goOn();
+      resting = false;
       keepWifiJoined();
       serveRequest();
     }
@@ -179,11 +183,11 @@ void PcLink::rest() {
 }
 
 void PcLink::goOn() {
-  paused_ = false;
   client_.begin(config_);
   wifiOn_ = true;
   lastJoinAt_ = 0;
   wifiWasConnected_ = false;
+  paused_ = false;
 }
 
 void PcLink::keepWifiJoined() {
