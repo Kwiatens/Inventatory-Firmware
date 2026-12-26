@@ -10,8 +10,6 @@
 namespace inventatory_scan {
 
 const char* InventatoryScanApp::syncMode() const {
-  if (updating()) return "ota";
-  if (powerMode_ == PowerMode::Standby) return "standby";
   if (state_ == State::AwaitQuantity) return "await_quantity";
   if (state_ == State::PrintingLabel) return "label_print";
   return "ready";
