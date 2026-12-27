@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Kwiatkowski
 // SPDX-License-Identifier: GPL-3.0-only
 
-// "Sync blocked" rule (AGENTS.md section 7): five refusals of the queue head in a row block it.
+// "Sync blocked" rule: five refusals of the queue head in a row block it.
 #pragma once
 
 #include <cstdint>

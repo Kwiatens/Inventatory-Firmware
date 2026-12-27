@@ -17,7 +17,7 @@ Keep the table below up to date after each check:
 | *to be filled in* | RX | GPIO 43 (D1/TXD) | no |
 | *to be filled in* | VCC | Power pad from the regulator board | no |
 
-The scanner's signal pins are also listed in [AGENTS.md](../AGENTS.md), section 3. Check the scanner's own label or datasheet for its supply voltage before you connect VCC.
+The scanner's signal pins are also listed in [hardware.md](hardware.md). Check the scanner's own label or datasheet for its supply voltage before you connect VCC.
 
 ## Charger LEDs from the UPS module
 

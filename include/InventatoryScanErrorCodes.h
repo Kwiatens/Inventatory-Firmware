@@ -7,7 +7,7 @@ namespace inventatory_scan {
 
 // LCD error codes; public reference at kwiatens.github.io/Inventatory-Site/docs/scanner/error-codes/.
 // Format AAA-NN, numbered 01, 02, ... with no gap per area. To remove a code, renumber its area
-// and update the public reference, AGENTS.md and CHANGELOG.md. Renumbering is safe only before
+// and update the public reference and the pages in docs/. Renumbering is safe only before
 // the first hardware release.
 
 // Scanner.

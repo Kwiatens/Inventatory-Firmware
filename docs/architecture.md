@@ -1,6 +1,13 @@
 # Architecture
 
-How the scanner's firmware is put together. Read it before you change how the scanner behaves. The rules that every change keeps are in [AGENTS.md](../AGENTS.md), the update protocol is in [ota-protocol.md](ota-protocol.md), and the host tests are described in [host-tests/README.md](../host-tests/README.md).
+How the scanner's firmware is put together. Read it before you change how the scanner behaves. The rules that every change keeps are in [AGENTS.md](../AGENTS.md). More detail is in these pages:
+
+- [behavior.md](behavior.md): what the keys and screens do, battery, energy saving and dock mode
+- [storage.md](storage.md): what is in flash, and what happens when flash fails
+- [hardware.md](hardware.md): the board, the pins and the flash layout
+- [ota-protocol.md](ota-protocol.md): signed updates over Wi-Fi
+- [host-tests/README.md](../host-tests/README.md): the tests on the PC
+- [Scanner transport](https://github.com/Kwiatens/Inventatory-Software/blob/main/docs/scanner-transport-security.md) in the desktop's repository: requests, answers and signatures
 
 ## The parts and what they own
 
@@ -19,6 +26,8 @@ How the scanner's firmware is put together. Read it before you change how the sc
 | `deviceLog`, `src/log/` | The log, over USB and, when it is switched on, over the network | What must never be in it. `tools/check_logging.py` checks that |
 
 Rules without hardware are header files in `include/`: reading labels, the JSON of a request and an answer, signing, the update package, the battery estimate, what fits on the screen. They run in the tests on the PC and on the device.
+
+`tools/` holds the checks that CI runs, the signing tool and a test server for updates. `examples/gmg12864_spi_test/` checks the display alone (`pio run -d examples/gmg12864_spi_test -e waveshare_esp32s3_nano`).
 
 `InventatoryScanApp` is one class in several files:
 
@@ -93,9 +102,9 @@ The Bluetooth stack has its own task while pairing runs. It hands over one pairi
 | When the scanner talks to the PC | `PcSync::sendWhenDue()` |
 | Wi-Fi, timeouts, the search for the PC | `pc_link.*`, `inventatory_client.*` |
 | A key | `handleKey()` in `_input.cpp`, `src/keypad/` for holds |
-| A kind of label | `include/InventatoryScanCore.h`, `handleScan()` in `_input.cpp` |
+| A kind of label | `include/InventatoryScanCore.h`, `readLabel()` in `_input.cpp` |
 | A screen | `src/display/`, `include/InventatoryScanUiPolicy.h` |
 | A setting | `device_settings_store.*`, `begin()`, `_ui.cpp`, `_input.cpp`, `display_controller.*` |
-| What is stored in flash | `src/storage/`, `src/setup/setup_state_store.*`, AGENTS.md section 7 |
+| What is stored in flash | `src/storage/`, `src/setup/setup_state_store.*`, [storage.md](storage.md) |
 | Sleep, standby, power off | `_power.cpp`, `energyNextAction()` in `InventatoryScanUiPolicy.h`, `enterStandby()` in `_ui.cpp` |
 | The update | `_ota.cpp`, `include/InventatoryScanFirmwarePackage.h`, `docs/ota-protocol.md` |

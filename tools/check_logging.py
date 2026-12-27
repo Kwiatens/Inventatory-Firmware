@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Paweł Kwiatkowski
 # SPDX-License-Identifier: GPL-3.0-only
-"""Check the zero sensitive logging rule (AGENTS.md section 4, invariant 1).
+"""Check the zero sensitive logging rule (AGENTS.md, "Never break these").
 
 Fails when a logging call in src/ or include/ names a barcode, Wi-Fi credential, token, OTA password or
 pairing passkey, or when a raw scanner payload log line comes back. Each file is read whole, so a

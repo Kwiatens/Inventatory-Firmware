@@ -274,7 +274,7 @@ bool InventatoryScanApp::handleHold(const InventatoryKeyEvent& event) {
       reprovisionFromHold_ = true;
       display_.showResetConfirm();
       return true;
-    // The power-off hold also works in setup (AGENTS.md section 9): deep sleep ends BLE pairing.
+    // The power-off hold also works in setup: deep sleep ends BLE pairing.
     // One second opens the countdown; release, D or # cancels it; four seconds powers off.
     case InventatoryKeyEventType::PowerOffWarning:
       if (state_ == State::Idle && !updating()) startPowerOffWarning();

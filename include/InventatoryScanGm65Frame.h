@@ -9,7 +9,7 @@
 
 namespace inventatory_scan {
 
-// Largest accepted frame, in bytes (AGENTS.md invariant 9).
+// Largest accepted frame, in bytes.
 constexpr std::size_t kGm65MaxFrameBytes = 1024U;
 // Idle time after which a partial frame is dropped, together with the rest of that barcode:
 // the tail of a stalled label can look like a complete inventory ID.

@@ -26,7 +26,7 @@ constexpr int kClaimedPins[] = {
     hardware::kLcdClockPin, hardware::kLcdDcPin, hardware::kLcdResetPin, hardware::kLcdCsPin,
     hardware::kLcdDataPin,
 };
-// Straps, RGB and SCK LEDs, USB, in-package flash and PSRAM (AGENTS.md section 3).
+// Straps, RGB and SCK LEDs, USB, in-package flash and PSRAM (docs/hardware.md).
 constexpr bool pinIsReserved(int pin) {
   return pin == 0 || pin == 3 || pin == 45 || pin == 46 || pin == 48 || pin == 19 || pin == 20 ||
          (pin >= 26 && pin <= 37);
