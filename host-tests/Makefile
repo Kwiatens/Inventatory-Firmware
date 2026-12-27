@@ -39,7 +39,8 @@ endif
 SHIM_OBJS := $(patsubst %.cpp,$(BUILD)/host/%.o,$(wildcard shim/*.cpp))
 
 UNIT_SRCS := ../src/storage/outbox_store.cpp ../src/setup/setup_state_store.cpp \
-             ../src/storage/battery_state_store.cpp ../src/net/inventatory_client.cpp ../src/log/device_log.cpp
+             ../src/storage/battery_state_store.cpp ../src/storage/device_settings_store.cpp \
+             ../src/net/inventatory_client.cpp ../src/log/device_log.cpp
 UNIT_OBJS := $(patsubst ../%.cpp,$(BUILD)/%.o,$(wildcard ../test/*.cpp) $(UNIT_SRCS)) \
              $(patsubst %.cpp,$(BUILD)/host/%.o,$(wildcard tests/*.cpp) main.cpp) \
              $(BUILD)/vendor/unity/unity.o $(SHIM_OBJS)

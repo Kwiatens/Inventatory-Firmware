@@ -21,6 +21,7 @@ void runHostOutboxMoveTests();
 void runHostSetupStateTests();
 void runHostClientFramingTests();
 void runHostBatteryStateTests();
+void runHostDeviceSettingsTests();
 
 void runHostSuite() {
   UNITY_BEGIN();
@@ -41,5 +42,6 @@ void runHostSuite() {
   runHostSetupStateTests();
   runHostClientFramingTests();
   runHostBatteryStateTests();
+  runHostDeviceSettingsTests();
   UNITY_END();
 }
