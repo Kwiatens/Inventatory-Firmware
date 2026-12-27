@@ -446,6 +446,18 @@ APP_TEST(test_app_a_bag_stored_without_the_pc_shows_the_name_on_it) {
   TEST_ASSERT_TRUE(bench.everShowedAmount(7, "RES 10K 1%"));
 }
 
+// The maker's number has a character that Inventatory does not take, and there is no name.
+APP_TEST(test_app_a_bag_with_only_its_digikey_number_can_be_added) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.scanBag("[)>\x1e" "06\x1d" "PLM317-ND\x1d" "1PLM*317\x1d" "Q3\x1e\x04");
+  TEST_ASSERT_TRUE(bench.shows("Part LM317-ND"));
+  bench.press('A');
+  bench.run(3000);
+  TEST_ASSERT_EQUAL_INT(1, bench.pc.bookings().size());
+  TEST_ASSERT_EQUAL_INT(3, bench.pc.bookings().front().value);
+}
+
 // A bag can carry your own label and the code of another shop, and the module reads both.
 APP_TEST(test_app_a_label_that_cannot_be_used_leaves_the_open_amount_alone) {
   const std::string tooLong = "PN:0123456789012345678901234567890 MPN:0123456789012345678901234567890";

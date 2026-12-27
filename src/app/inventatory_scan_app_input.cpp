@@ -174,6 +174,7 @@ bool InventatoryScanApp::readVendorBag(const String& raw, ScannedLabel& label) {
   } else {
     label.code = decoded.encodedPartName;
   }
+  if (label.code.length() == 0) label.code = label.lookupCode;
   return true;
 }
 

@@ -62,7 +62,7 @@ class InventatoryScanApp {
   struct ScannedLabel {
     // From DigiKey, Mouser or TME. Otherwise it's an Inventatory label.
     bool vendorBag = false;
-    // The part number on a vendor bag, or the number of an Inventatory label.
+    // The number on the label. For a vendor bag without a part number it's the name on it, or the shop's number.
     String code;
     // What the PC gets instead of the code when it's a vendor bag.
     String eventCode;
