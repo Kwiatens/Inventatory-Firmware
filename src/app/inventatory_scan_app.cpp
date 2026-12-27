@@ -268,6 +268,11 @@ void InventatoryScanApp::showPairing(const char* status) {
   }
 }
 
+void InventatoryScanApp::showPairingCode() {
+  pairingCodeHidden_ = false;
+  showPairing(provisioning_.locked() ? "PAIRING LOCKED" : "BLE READY");
+}
+
 void InventatoryScanApp::serviceProvisioning() {
   if (setupRestartPending_) {
     enterSetupAfterRuntimeFailure();
@@ -277,14 +282,11 @@ void InventatoryScanApp::serviceProvisioning() {
   provisioning_.service();
   // Nobody can pair without the code, so it replaces the error after a while.
   if (pairingCodeHidden_ && millis() - pairingCodeHiddenAt_ >= kPairingErrorShownMs) {
-    pairingCodeHidden_ = false;
-    showPairing("BLE READY");
+    showPairingCode();
   }
   // Asked in this order, a code that changes while Wi-Fi joins is still drawn after it.
   if (!setupWifiConnecting_ && provisioning_.takePasskeyChanged()) {
-    pairingCodeHidden_ = false;
-    display_.showSetup(provisioning_.pairingCode(),
-                       provisioning_.locked() ? "PAIRING LOCKED" : "BLE READY");
+    showPairingCode();
   }
 
   ProvisionedSettings request;

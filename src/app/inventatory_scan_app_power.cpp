@@ -93,7 +93,7 @@ void InventatoryScanApp::enterPowerOff() {
     }
     // While pairing the network stays quiet, and the pairing screen comes back.
     if (setupMode_) {
-      showPairing("BLE READY");
+      showPairingCode();
       return;
     }
     link_.resume();

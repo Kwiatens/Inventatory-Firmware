@@ -202,6 +202,7 @@ class InventatoryScanApp {
   void enterSetupAfterRuntimeFailure();
   void openPairing(const char* status);
   void showPairing(const char* status);
+  void showPairingCode();
 
   Gm65Scanner scanner_;
   OutboxStore outbox_;

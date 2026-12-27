@@ -147,6 +147,23 @@ APP_TEST(test_app_wrong_pairing_codes_lock_until_a_key_is_pressed) {
   TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
 }
 
+APP_TEST(test_app_a_power_off_taken_back_does_not_hide_that_pairing_is_locked) {
+  Bench bench;
+  bench.unpair();
+  bench.powerOn();
+  bench.run(1000);
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    hostBluetooth().pair(hostBluetooth().passkey + 1U);
+    bench.run(200);
+  }
+  bench.hold("*", 20000);
+  bench.run(2000);
+  TEST_ASSERT_TRUE(bench.isOn());
+  TEST_ASSERT_TRUE(bench.shows("Pairing locked"));
+  bench.press('A');
+  TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+}
+
 // Nothing works then but a restart, and that is how the user gets there.
 APP_TEST(test_app_powers_off_although_bluetooth_could_not_start) {
   using Fails = HostBluetooth::Fails;
