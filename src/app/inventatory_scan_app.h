@@ -33,7 +33,7 @@ class InventatoryScanApp {
   void firmwareConfirmed() { outbox_.eraseOldQueue(); }
 
  private:
-  enum class State {
+  enum class State : uint8_t {
     Idle,
     AwaitQuantity,
     Menu,
@@ -53,7 +53,7 @@ class InventatoryScanApp {
     PrintingLabel,
   };
 
-  enum class PowerMode {
+  enum class PowerMode : uint8_t {
     Normal,
     Standby,
   };
@@ -219,6 +219,8 @@ class InventatoryScanApp {
   // Dock mode: standby shortly after the charger is plugged in, and back on when it is removed.
   // It has its own switch, so it works without energy saving.
   bool dockMode_ = false;
+  // Standby from dock mode. Removing the charger ends it.
+  bool dockStandby_ = false;
   // Dock-mode standby that is scheduled, and when it is due.
   bool dockPowerOffPending_ = false;
   unsigned long dockPowerOffAt_ = 0;
@@ -233,11 +235,11 @@ class InventatoryScanApp {
   unsigned long sleepStartedAt_ = 0;
   // Seconds last shown on a warning; redraw only when the count changes.
   int energyShownSeconds_ = -1;
-  bool batterySampled_ = false;
   unsigned long lastBatterySampleAt_ = 0;
   // Last NVS save of the gauge state, and the percent saved.
   unsigned long lastBatterySaveAt_ = 0;
   int batterySavedPercent_ = -1;
+  bool batterySampled_ = false;
   // On the charger at the last sample; a change shows the dock card.
   bool lastCharging_ = false;
   bool lastChargeDone_ = false;
@@ -247,16 +249,14 @@ class InventatoryScanApp {
   bool chargerPlugged_ = false;
   bool lastChargerPlugged_ = false;
   unsigned long lastChargerSampleAt_ = 0;
-  // Standby from dock mode. Removing the charger ends it.
-  bool dockStandby_ = false;
   // Last serial log line of battery and charger status.
   unsigned long lastBatteryLogAt_ = 0;
+  // Soft power-off countdown, from the '*' warning to commit or release.
+  bool powerOffWarning_ = false;
   // Latched; clears only when the dock connects.
   bool lowBatteryWarning_ = false;
   unsigned long lowBatteryWarningAt_ = 0;
   int lowBatteryShownSeconds_ = -1;
-  // Soft power-off countdown, from the '*' warning to commit or release.
-  bool powerOffWarning_ = false;
   // Any key or scan keeps the backlight lit in the Auto modes.
   unsigned long lastUserActivityAt_ = 0;
   PcLink link_{setupStore_};
@@ -289,10 +289,10 @@ class InventatoryScanApp {
   int otaDisplayedPercent_ = -1;
   bool setupMode_ = false;
   bool setupRestartPending_ = false;
+  bool setupWifiConnecting_ = false;
   // SYS-01 is on the screen in place of the pairing code.
   bool pairingCodeHidden_ = false;
   unsigned long pairingCodeHiddenAt_ = 0;
-  bool setupWifiConnecting_ = false;
   unsigned long setupWifiStartedAt_ = 0;
   // Set on the first loop() pass. A deliberate power off or restart after it confirms a pending OTA image;
   // a refusal during begin(), such as the low-battery notice, proves nothing and leaves it pending.
