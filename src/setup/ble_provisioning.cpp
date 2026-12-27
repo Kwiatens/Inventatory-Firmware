@@ -9,10 +9,14 @@
 #include "InventatoryScanSecurity.h"
 #include "log/device_log.h"
 
+// the BLE library doesn't use all of its parameters
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
 #include <BLE2902.h>
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLESecurity.h>
+#pragma GCC diagnostic pop
 
 #include <esp_bt.h>
 #include <esp_bt_main.h>
