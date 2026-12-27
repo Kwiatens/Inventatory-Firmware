@@ -224,6 +224,15 @@ void Bench::hold(const std::string& keys, unsigned long ms) {
   contacts.clear();
 }
 
+void Bench::holdAndPress(char held, unsigned long ms, char pressed, unsigned long afterMs) {
+  auto& contacts = hostBoard().contacts;
+  contacts[contactOf(held)] = host_tasks::uptime() + ms;
+  run(afterMs);
+  contacts[contactOf(pressed)] = host_tasks::uptime() + kShortPressMs;
+  run(ms - afterMs + kShortPressMs);
+  contacts.clear();
+}
+
 void Bench::scanAndPress(const std::string& label, const std::string& keys) {
   scan(label);
   for (const char key : keys) press(key);
