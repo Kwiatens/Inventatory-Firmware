@@ -58,6 +58,8 @@ static_assert(sizeof(kOutboxNamespace) <= 16, "NVS namespace exceeds ESP32's 15-
 
 // Boot splash hold; the mark blooms in over its first part.
 constexpr unsigned long kBootSplashHoldMs = 1200UL;
+// Long enough to read the error and write down its number.
+constexpr unsigned long kPairingErrorShownMs = 6000UL;
 
 }  // namespace
 
@@ -246,6 +248,8 @@ void InventatoryScanApp::enterSetupAfterRuntimeFailure() {
 
   setupRestartPending_ = false;
   openPairing("NETWORK ERROR");
+  pairingCodeHidden_ = true;
+  pairingCodeHiddenAt_ = millis();
 }
 
 void InventatoryScanApp::openPairing(const char* status) {
@@ -271,8 +275,14 @@ void InventatoryScanApp::serviceProvisioning() {
   }
 
   provisioning_.service();
+  // Nobody can pair without the code, so it replaces the error after a while.
+  if (pairingCodeHidden_ && millis() - pairingCodeHiddenAt_ >= kPairingErrorShownMs) {
+    pairingCodeHidden_ = false;
+    showPairing("BLE READY");
+  }
   // Asked in this order, a code that changes while Wi-Fi joins is still drawn after it.
   if (!setupWifiConnecting_ && provisioning_.takePasskeyChanged()) {
+    pairingCodeHidden_ = false;
     display_.showSetup(provisioning_.pairingCode(),
                        provisioning_.locked() ? "PAIRING LOCKED" : "BLE READY");
   }

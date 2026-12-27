@@ -237,13 +237,28 @@ APP_TEST(test_app_pairing_again_helps_when_the_network_could_not_start) {
   Bench bench;
   hostRtosFaults().failNextTask = true;
   bench.powerOn();
+  bench.run(3000);
   TEST_ASSERT_TRUE(bench.shows(kNetworkStartFailedCode));
-  // The code is not on this screen. A first try of the PC brings a new one.
-  hostBluetooth().server.disconnect(0);
-  bench.run(1000);
+  bench.run(5000);
+  TEST_ASSERT_TRUE(bench.shows(std::to_string(hostBluetooth().passkey)));
   TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.requests() > 0; }));
   bench.scanAndPress("1234", "A");
   bench.run(3000);
   EXPECT_TEXT("1234:+1", bench.pc.stock());
+}
+
+// The pairing code comes back some seconds after the error, and must not cover a pairing that has begun by then.
+APP_TEST(test_app_the_code_after_a_network_error_does_not_cover_the_pairing) {
+  Bench bench;
+  hostRtosFaults().failNextTask = true;
+  bench.powerOn();
+  bench.run(1000);
+  // A failed try of the PC brings a new code at once.
+  hostBluetooth().server.disconnect(0);
+  bench.run(500);
+  bench.wifi(false);
+  TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+  bench.run(8000);
+  TEST_ASSERT_TRUE(bench.shows("Connecting to Wi-Fi"));
 }

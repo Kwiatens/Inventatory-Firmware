@@ -289,6 +289,9 @@ class InventatoryScanApp {
   int otaDisplayedPercent_ = -1;
   bool setupMode_ = false;
   bool setupRestartPending_ = false;
+  // SYS-01 is on the screen in place of the pairing code.
+  bool pairingCodeHidden_ = false;
+  unsigned long pairingCodeHiddenAt_ = 0;
   bool setupWifiConnecting_ = false;
   unsigned long setupWifiStartedAt_ = 0;
   // Set on the first loop() pass. A deliberate power off or restart after it confirms a pending OTA image;
