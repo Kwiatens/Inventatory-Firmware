@@ -14,8 +14,6 @@
 #include "storage/queue_partition.h"
 #include "power/sleep_pins.h"
 
-#include <cstddef>
-
 namespace inventatory_scan {
 
 namespace {
@@ -28,27 +26,28 @@ constexpr int kClaimedPins[] = {
     hardware::kLcdClockPin, hardware::kLcdDcPin, hardware::kLcdResetPin, hardware::kLcdCsPin,
     hardware::kLcdDataPin,
 };
-constexpr std::size_t kClaimedPinCount = sizeof(kClaimedPins) / sizeof(kClaimedPins[0]);
-
 // Straps, RGB and SCK LEDs, USB, in-package flash and PSRAM (AGENTS.md section 3).
 constexpr bool pinIsReserved(int pin) {
   return pin == 0 || pin == 3 || pin == 45 || pin == 46 || pin == 48 || pin == 19 || pin == 20 ||
          (pin >= 26 && pin <= 37);
 }
 
-constexpr bool pinIsClaimed(int pin, const int* pins, std::size_t count) {
-  return count == 0 ? false : (pins[count - 1] == pin || pinIsClaimed(pin, pins, count - 1));
+constexpr bool pinIsClaimed(int pin) {
+  for (const int claimed : kClaimedPins) {
+    if (claimed == pin) return true;
+  }
+  return false;
 }
 
 static_assert(!pinIsReserved(hardware::kBacklightPin), "kBacklightPin is a strap, LED, USB or flash pin");
 static_assert(!pinIsReserved(hardware::kChargingLedPin), "kChargingLedPin is a strap, LED, USB or flash pin");
-static_assert(!pinIsClaimed(hardware::kBacklightPin, kClaimedPins, kClaimedPinCount),
+static_assert(!pinIsClaimed(hardware::kBacklightPin),
               "kBacklightPin is already used by the keypad, scanner, battery or LCD");
-static_assert(!pinIsClaimed(hardware::kChargingLedPin, kClaimedPins, kClaimedPinCount),
+static_assert(!pinIsClaimed(hardware::kChargingLedPin),
               "kChargingLedPin is already used by the keypad, scanner, battery or LCD");
 static_assert(hardware::kBacklightPin != hardware::kChargingLedPin, "backlight and charging LED share a pin");
 static_assert(!pinIsReserved(hardware::kConnectorSensePin), "kConnectorSensePin is a strap, LED, USB or flash pin");
-static_assert(!pinIsClaimed(hardware::kConnectorSensePin, kClaimedPins, kClaimedPinCount),
+static_assert(!pinIsClaimed(hardware::kConnectorSensePin),
               "kConnectorSensePin is already used by the keypad, scanner, battery or LCD");
 static_assert(hardware::kConnectorSensePin != hardware::kBacklightPin, "charger input and backlight share a pin");
 static_assert(hardware::kConnectorSensePin != hardware::kChargingLedPin, "charger input and charging LED share a pin");
