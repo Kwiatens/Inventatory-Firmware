@@ -366,6 +366,7 @@ APP_TEST(test_app_a_digikey_bag_brings_its_part_number_and_its_amount) {
   Bench bench;
   bench.powerOnAndConnect();
   bench.scanBag(digiKeyBag(50));
+  TEST_ASSERT_TRUE(bench.shows("Part RC0603FR-0710KL"));
   bench.press('B');
   bench.run(3000);
   EXPECT_TEXT("", bench.pc.stock());
