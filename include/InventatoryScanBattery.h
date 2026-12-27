@@ -174,22 +174,6 @@ inline uint64_t scaleToCapacity(uint64_t value, uint32_t fromUah, uint32_t toUah
   return (value * toUah + fromUah / 2U) / fromUah;
 }
 
-inline uint8_t batteryPercentFromMillivolts(uint32_t millivolts) {
-  constexpr std::size_t kPoints = kBatteryCurveCount;
-  if (millivolts >= kBatteryCurve[0].millivolts) return kBatteryCurve[0].percent;
-  for (std::size_t index = 0; index + 1 < kPoints; ++index) {
-    const BatteryCurvePoint& upper = kBatteryCurve[index];
-    const BatteryCurvePoint& lower = kBatteryCurve[index + 1];
-    if (millivolts >= lower.millivolts) {
-      const uint32_t span = upper.millivolts - lower.millivolts;
-      const uint32_t above = millivolts - lower.millivolts;
-      const uint32_t percentSpan = upper.percent - lower.percent;
-      return static_cast<uint8_t>(lower.percent + (above * percentSpan + span / 2U) / span);
-    }
-  }
-  return kBatteryCurve[kPoints - 1].percent;
-}
-
 // The curve segment that holds a share: index of its upper point.
 inline std::size_t batteryCurveSegment(double share) {
   std::size_t index = 0;

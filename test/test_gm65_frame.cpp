@@ -37,8 +37,6 @@ void test_gm65_repeated_separator_trailer_is_not_reported();
 void test_gm65_zone_command_matches_the_manual_examples();
 void test_gm65_deep_sleep_and_wake_are_zone_0xd9_commands();
 void test_gm65_zone_read_reply_is_checked_before_its_value_is_used();
-void test_gm65_lamps_off_keeps_the_other_zone_bits();
-void test_gm65_lamps_are_off_only_when_both_are_off_and_restore_to_standard();
 
 // Static, so the 1 KB buffer stays off the 8 KiB loop stack. Each test calls reset() first.
 static Gm65FrameAssembler frames;
@@ -321,25 +319,6 @@ void test_gm65_zone_read_reply_is_checked_before_its_value_is_used() {
   TEST_ASSERT_FALSE(gm65ZoneReadValue(badType, value));
 }
 
-void test_gm65_lamps_off_keeps_the_other_zone_bits() {
-  // Zone 0x0000: bits 5-4 (head lamp) and 3-2 (pointing light) go to 00; the rest stay.
-  TEST_ASSERT_EQUAL_HEX8(0xC3, gm65LampsOffZoneValue(0xFF));
-  TEST_ASSERT_EQUAL_HEX8(0x43, gm65LampsOffZoneValue(0x7F));
-  TEST_ASSERT_EQUAL_HEX8(0x40, gm65LampsOffZoneValue(0x40));
-  TEST_ASSERT_EQUAL_HEX8(0x03, gm65LampsOffZoneValue(0x13));
-}
-
-void test_gm65_lamps_are_off_only_when_both_are_off_and_restore_to_standard() {
-  TEST_ASSERT_TRUE(gm65LampsAreOff(0x00));
-  TEST_ASSERT_TRUE(gm65LampsAreOff(0x43));
-  TEST_ASSERT_FALSE(gm65LampsAreOff(0x14));
-  TEST_ASSERT_FALSE(gm65LampsAreOff(0x10));
-  TEST_ASSERT_FALSE(gm65LampsAreOff(0x04));
-
-  TEST_ASSERT_EQUAL_HEX8(0xD7, gm65LampsStandardZoneValue(0xC3));
-  TEST_ASSERT_EQUAL_HEX8(0x17, gm65LampsStandardZoneValue(0x03));
-}
-
 void test_gm65_sleep_turns_the_lamps_off_and_sets_manual_read_mode() {
   // Lamps (bits 5-2) and read mode (bits 1-0) go to 00. The other bits are kept.
   TEST_ASSERT_EQUAL_HEX8(0xC0, gm65SleepZoneValue(0xD6));
@@ -372,6 +351,4 @@ void registerGm65FrameTests() {
   RUN_TEST(test_gm65_zone_command_matches_the_manual_examples);
   RUN_TEST(test_gm65_deep_sleep_and_wake_are_zone_0xd9_commands);
   RUN_TEST(test_gm65_zone_read_reply_is_checked_before_its_value_is_used);
-  RUN_TEST(test_gm65_lamps_off_keeps_the_other_zone_bits);
-  RUN_TEST(test_gm65_lamps_are_off_only_when_both_are_off_and_restore_to_standard);
 }

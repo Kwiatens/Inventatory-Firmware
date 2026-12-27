@@ -1047,18 +1047,17 @@ void test_energy_saving_policy() {
 }
 
 void test_battery_curve_policy() {
-  TEST_ASSERT_EQUAL_UINT8(100, batteryPercentFromMillivolts(4300));
-  TEST_ASSERT_EQUAL_UINT8(100, batteryPercentFromMillivolts(4200));
-  TEST_ASSERT_EQUAL_UINT8(95, batteryPercentFromMillivolts(4100));
-  // A third of the way from 3.74 V (50%) to 3.77 V (55%): 51.7% rounds to 52.
-  TEST_ASSERT_EQUAL_UINT8(52, batteryPercentFromMillivolts(3750));
-  TEST_ASSERT_EQUAL_UINT8(0, batteryPercentFromMillivolts(3300));
-  TEST_ASSERT_EQUAL_UINT8(0, batteryPercentFromMillivolts(2000));
-  uint8_t previous = 0;
+  TEST_ASSERT_EQUAL_INT(10000, lround(batteryShareFromMillivolts(4300) * 10000));
+  TEST_ASSERT_EQUAL_INT(9500, lround(batteryShareFromMillivolts(4100) * 10000));
+  // a third of the way from 3.74 V (50%) to 3.77 V (55%)
+  TEST_ASSERT_EQUAL_INT(5167, lround(batteryShareFromMillivolts(3750) * 10000));
+  TEST_ASSERT_EQUAL_INT(0, lround(batteryShareFromMillivolts(3300) * 10000));
+  TEST_ASSERT_EQUAL_INT(0, lround(batteryShareFromMillivolts(2000) * 10000));
+  double previous = 0;
   for (uint32_t millivolts = 3300; millivolts <= 4300; millivolts += 5) {
-    const uint8_t percent = batteryPercentFromMillivolts(millivolts);
-    TEST_ASSERT_TRUE(percent >= previous);
-    previous = percent;
+    const double share = batteryShareFromMillivolts(millivolts);
+    TEST_ASSERT_TRUE(share >= previous);
+    previous = share;
   }
 }
 

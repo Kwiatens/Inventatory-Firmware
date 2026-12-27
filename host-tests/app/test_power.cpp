@@ -99,7 +99,6 @@ APP_TEST(test_app_an_empty_battery_powers_off_and_keeps_the_scans) {
   EXPECT_TEXT("1234:+1", bench.pc.stock());
 }
 
-// An amount on the screen is not in flash yet, and nothing would say that it is gone.
 // The number on the screen, which takes turns with the time that is left.
 int batteryPercent(Bench& bench) {
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("%\n"); }, 30000));
@@ -126,6 +125,7 @@ APP_TEST(test_app_the_charge_is_still_known_after_a_short_power_off) {
   TEST_ASSERT_INT_WITHIN(5, before, batteryPercent(bench));
 }
 
+// An amount on the screen is not in flash yet, and nothing would say that it is gone.
 APP_TEST(test_app_no_key_switches_off_while_an_amount_is_open) {
   Bench bench;
   bench.powerOnAndConnect();
