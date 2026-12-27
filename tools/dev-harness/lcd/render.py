@@ -1,12 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Paweł Kwiatkowski
 # SPDX-License-Identifier: GPL-3.0-only
 
+import subprocess
 import sys
 from PIL import Image, ImageDraw, ImageFont
-L='/usr/share/fonts/truetype/liberation/'; D='/usr/share/fonts/truetype/dejavu/'
-FONTS=[ImageFont.truetype(L+'LiberationSans-Regular.ttf',11),ImageFont.truetype(L+'LiberationSans-Bold.ttf',11),
-       ImageFont.truetype(D+'DejaVuSansMono.ttf',14),ImageFont.truetype(L+'LiberationSans-Bold.ttf',14),
-       ImageFont.truetype(L+'LiberationSans-Bold.ttf',18)]
+def font(name,size):
+    file=subprocess.run(['fc-match','-f','%{file}',name],check=True,capture_output=True,text=True).stdout
+    return ImageFont.truetype(file,size)
+FONTS=[font('Liberation Sans',11),font('Liberation Sans:bold',11),font('DejaVu Sans Mono',14),
+       font('Liberation Sans:bold',14),font('Liberation Sans:bold',18)]
 W,H=128,64
 def frames(lines):
     px=None; color=1; out=[]
@@ -57,7 +59,7 @@ def to_img(px,s=4,border=True):
             if px[y][x]: d.rectangle([x*s,y*s,x*s+s-1,y*s+s-1],fill=(20,28,20))
     return im
 if __name__=='__main__':
-    raw=open(sys.argv[1]).read().split('\n')
+    raw=open(sys.argv[1],encoding='latin-1').read().split('\n')
     out=sys.argv[2]; cols=int(sys.argv[3]) if len(sys.argv)>3 else 3
     groups=[];cur=None
     for ln in raw:
