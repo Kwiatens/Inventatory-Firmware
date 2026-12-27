@@ -24,6 +24,8 @@ struct HostPanel {
   std::string text;
   std::vector<std::string> history;
   bool powerSave = false;
+  // How often the display got a picture, also the same one again.
+  int pictures = 0;
   // Prints every new screen.
   bool trace = false;
   // Every drawing command goes here when set.

@@ -6,6 +6,7 @@
 #include "bench.h"
 
 #include "InventatoryScanErrorCodes.h"
+#include "U8g2lib.h"
 
 using namespace inventatory_scan;
 
@@ -27,6 +28,19 @@ APP_TEST(test_app_a_label_prints_once_while_the_printer_is_slow) {
   EXPECT_TEXT("Capacitors", bench.pc.printed());
   TEST_ASSERT_FALSE(bench.everShowed("PC offline"));
   TEST_ASSERT_FALSE(bench.everShowed("Print failed"));
+}
+
+// The bar on the left moves four times a second, and nothing else on the screen moves.
+APP_TEST(test_app_draws_only_what_changed_while_a_label_prints) {
+  Bench bench;
+  openQuickLabels(bench);
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.pollsUntilPrinted = 1000; });
+  bench.press('1');
+  bench.run(2000);
+  const int before = hostPanel().pictures;
+  bench.run(8000);
+  TEST_ASSERT_TRUE(bench.shows("Printing label"));
+  TEST_ASSERT_INT_WITHIN(1, 4 * 8, hostPanel().pictures - before);
 }
 
 APP_TEST(test_app_scans_go_through_while_a_label_prints) {

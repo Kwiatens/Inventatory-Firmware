@@ -89,6 +89,7 @@ void Lcd::clearBuffer() {
 void Lcd::sendBuffer() {
   command("send\n");
   auto& panel = hostPanel();
+  ++panel.pictures;
   if (panel.text == drawn_ || hostBoard().held[csPin_]) return;
   panel.text = drawn_;
   panel.history.push_back(drawn_);

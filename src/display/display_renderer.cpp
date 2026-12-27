@@ -205,9 +205,7 @@ void DisplayRenderer::drawFaultMark(int rightX) {
 }
 
 void DisplayRenderer::drawHeader(const DisplayModel& model, const RenderActivity& activity) {
-  const String header = model.animateEllipsis
-                            ? model.header + (activity.alternate ? "..." : ".")
-                            : model.header;
+  const String& header = model.header;
   lcd_.setFont(style::kFontHeading);
   const int titleWidth = lcd_.getStrWidth(header.c_str());
   const int markWidth = model.problemMark ? style::kFaultMarkW : 0;

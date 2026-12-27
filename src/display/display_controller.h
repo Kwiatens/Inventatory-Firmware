@@ -16,11 +16,8 @@ class DisplayController {
   // queueDepth: scans stored here. desktopPending: scans the PC has but has not confirmed.
   void setConnectivity(DisplayConnectivityState state, std::size_t queueDepth, uint16_t desktopPending = 0);
   void setQueueCapacity(std::size_t capacity) { queueCapacity_ = capacity; }
-  // A scan was saved. Without the PC, the queue screen confirms it.
-  // A scan was saved. Call it after showReady(); without a PC the screen then shows the amount.
+  // Call it after showReady(). Without a PC the screen then shows the amount that was saved.
   void noteStored(const String& item, int delta);
-  // A scan from local mode reached stock; the queue screen counts it, with no result screen.
-  // The operator discarded the oldest stored scan.
   void noteDiscarded() { queueSync_.noteRejected(); }
   void showSplash();
   // Splash for holdMs; the mark blooms in first and the LCD keeps refreshing.
@@ -36,7 +33,6 @@ class DisplayController {
                     std::size_t cursor, bool receiveMode, QuantityLookupState lookupState);
   void updateQuantity(const String& quantityText, std::size_t cursor);
   void updateQuantityLookup(const String& itemText, QuantityLookupState lookupState);
-  void showSending();
   // fromLocalMode: the scan was made without the PC, so a rejection names the scan.
   bool showResult(const SyncResult& result, bool fromLocalMode = false);
   void showLocalFailure(const SyncResult& result);
