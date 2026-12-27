@@ -38,12 +38,12 @@ class BleProvisioning {
   void onClientDisconnected() { clientDisconnected_ = true; }
   bool takeRequest(ProvisionedSettings& settings);
   void setResult(bool success, const String& publicMessage);
-  void handleEncryptedWrite(const std::string& value);
+  void handleEncryptedWrite(const std::string& requestBytes);
 
  private:
   void rotatePasskey();
   void lockOut();
-  bool parseRequest(const std::string& value, ProvisionedSettings& settings) const;
+  bool parseRequest(const std::string& requestBytes, ProvisionedSettings& settings) const;
   // BLE callback status text is queued here and published from Core 1.
   void queueStatus(const String& publicMessage);
   void flushStatus();

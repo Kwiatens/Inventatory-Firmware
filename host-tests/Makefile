@@ -39,7 +39,8 @@ endif
 SHIM_OBJS := $(patsubst %.cpp,$(BUILD)/host/%.o,$(wildcard shim/*.cpp))
 
 UNIT_SRCS := ../src/storage/outbox_store.cpp ../src/setup/setup_state_store.cpp \
-             ../src/storage/battery_state_store.cpp ../src/net/inventatory_client.cpp ../src/log/device_log.cpp
+             ../src/storage/battery_state_store.cpp ../src/storage/device_settings_store.cpp \
+             ../src/net/inventatory_client.cpp ../src/log/device_log.cpp
 UNIT_OBJS := $(patsubst ../%.cpp,$(BUILD)/%.o,$(wildcard ../test/*.cpp) $(UNIT_SRCS)) \
              $(patsubst %.cpp,$(BUILD)/host/%.o,$(wildcard tests/*.cpp) main.cpp) \
              $(BUILD)/vendor/unity/unity.o $(SHIM_OBJS)
@@ -56,6 +57,7 @@ FIRMWARE_FLAGS := -fPIC -DCONFIG_APP_ROLLBACK_ENABLE -DARDUINO_USB_CDC_ON_BOOT=1
 APP_FLAGS := -Iapp -DUNITY_INCLUDE_CONFIG_H
 APP_OBJS  := $(patsubst %.cpp,$(BUILD)/app-tests/%.o,$(filter-out app/rtc_memory.cpp,$(wildcard app/*.cpp))) \
              $(BUILD)/src/storage/outbox_store.o $(BUILD)/src/setup/setup_state_store.o \
+             $(BUILD)/src/net/pc_link.o $(BUILD)/src/net/inventatory_client.o $(BUILD)/src/log/device_log.o \
              $(BUILD)/app-tests/unity.o $(SHIM_OBJS)
 
 # The queue and the pairing on the NVS library that is in the firmware. The headers of the library win over the

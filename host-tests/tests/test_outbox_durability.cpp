@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Kwiatkowski
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Outbox durability tests (AGENTS.md section 7): real OutboxStore on the NVS stand-in, with
+// Outbox durability tests (docs/storage.md): real OutboxStore on the NVS stand-in, with
 // write failures and power cuts at each write. A scan is never reported queued unless it
 // survives a reboot, and a queued event is never lost or delivered twice.
 #include <unity.h>

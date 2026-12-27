@@ -24,6 +24,7 @@ It runs on Linux. On Windows, use WSL.
 | Host-only suites | `tests/*.cpp` | Tests of one class that need the NVS or network stand-in, and tests of the stand-ins. |
 | Flash tests | `nvs/test_*.cpp` | The queue and the pairing on the NVS library that is in the firmware, on a chip whose flash fails. |
 | App tests | `app/test_*.cpp` | The whole firmware, `src/main.cpp` included. A test scans labels, presses keys, reads the screen, cuts the power, and checks what the PC booked. |
+| Network tests | `app/test_network.cpp` | `PcLink` without the rest: requests, answers and pauses. They are in the app tests because those run both cores. |
 
 `main.cpp` runs the first two in one program, `host_tests`. The flash tests are a second
 program, `nvs_tests`, and the app tests a third, `app_tests`.
@@ -57,6 +58,35 @@ APP_TEST(test_app_a_lost_answer_does_not_count_a_scan_twice) {
 
 `build/app_tests lost_answer --trace` runs the tests with that text in their name and
 prints every screen and log line.
+
+## As long as on the chip
+
+`long` has 64 bits on a PC and 32 bits on the chip, and `millis()` with it. After 49.7 days it
+starts again at 0. Only a 32-bit build of the tests shows what happens then. On Ubuntu it needs
+`g++-multilib` and `libssl-dev:i386`:
+
+```sh
+make -C host-tests CXX="g++ -m32" CC="gcc -m32" BUILD=build/32 build/32/app_tests
+host-tests/build/32/app_tests
+```
+
+## Comparing two versions
+
+`build/app_tests --record <folder>` writes down every drawing command, every request to the
+PC and every write to NVS, in three files per test and without times. A change that should
+change nothing gives the same files as the version before it:
+
+```sh
+mkdir before after
+build/app_tests --record before          # on the old version
+build/app_tests --record after           # on the new one, with the same tests
+diff -r before after
+```
+
+Do it with `--core0-first` too. It records every app test.
+`test_app_a_whole_day_through_every_screen` takes one scanner through every mode and the screens
+of a normal day, so a new one belongs in it. Screens for a failure are in the tests of that
+failure. One that has no test is in no record.
 
 ## Flash that fails
 
@@ -128,8 +158,8 @@ defect is fixed. Do not weaken an assertion to make a defect pass.
 
 ## Limits
 
-- The shims are stand-ins, not the real libraries. They do not reproduce flash wear or
-  the ESP32's 32-bit `unsigned long`. Timing helpers therefore use fixed-width types, so
-  they behave the same on both targets.
+- The shims are stand-ins, not the real libraries. They do not reproduce flash wear. The
+  ESP32's 32-bit `unsigned long` shows only in the 32-bit build above, which CI does not run.
+  Rules about time in `include/` use `uint32_t`, so they behave the same everywhere.
 - The suite does not replace the on-board run (`pio test -e waveshare_esp32s3_nano_usb`),
   which is still required before a hardware release.

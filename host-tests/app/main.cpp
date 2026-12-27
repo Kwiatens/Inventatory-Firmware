@@ -4,20 +4,23 @@
 // Runs the tests of the whole firmware.
 //
 //   build/app_tests [part of a name] [--reverse] [--repeat N] [--core0-first] [--parallel] [--list] [--trace]
+//                   [--record folder]
 //
 // --core0-first and --parallel choose how the two cores run, see shim/host_tasks.h. --trace prints every
-// screen and every line of the device log.
+// screen and every line of the device log. --record writes down what the firmware does, see recorder.h.
 #include "app_test.h"
 
 #include "U8g2lib.h"
 #include "host_board.h"
 #include "host_tasks.h"
+#include "recorder.h"
 
 #include <sched.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -67,12 +70,15 @@ int main(int argc, char** argv) {
   int repeats = 1;
   bool reverse = false;
   bool list = false;
+  std::optional<Recorder> recorder;
   for (int index = 1; index < argc; ++index) {
     const std::string argument = argv[index];
     if (argument == "--reverse") {
       reverse = true;
     } else if (argument == "--repeat" && index + 1 < argc) {
       repeats = std::atoi(argv[++index]);
+    } else if (argument == "--record" && index + 1 < argc) {
+      recorder.emplace(argv[++index]);
     } else if (argument == "--core0-first") {
       host_tasks::runCore0First(true);
     } else if (argument == "--parallel") {
@@ -108,7 +114,9 @@ int main(int argc, char** argv) {
     for (const AppTest* test : chosen) {
       current = test;
       Unity.TestFile = test->file;
+      if (recorder) recorder->begin(test->name);
       UnityDefaultTestRun(runCurrent, test->name, test->line);
+      if (recorder) recorder->end();
     }
   }
   return UNITY_END() == 0 ? 0 : 1;

@@ -47,17 +47,17 @@ pio test -e waveshare_esp32s3_nano_usb --without-uploading --without-testing
 Running the assertions on a board is a manual step, which needs an attached Scan R1 and is recorded in the
 pull request.
 
-The coverage report is `make -C host-tests coverage`. Test rules are in [AGENTS.md](AGENTS.md) section 11.
+The coverage report is `make -C host-tests coverage`. Test rules are in [AGENTS.md](AGENTS.md), under "Tests".
 
 ## Code
 
-- Follow the code around your change and the ownership and invariant rules in [AGENTS.md](AGENTS.md).
-- Source files (C, C++, Python) carry the SPDX header described in [AGENTS.md](AGENTS.md) section 12.
+- Follow the code around your change and the rules in [AGENTS.md](AGENTS.md).
+- Source files (C, C++, Python) start with the header shown in [AGENTS.md](AGENTS.md), under "Code".
 
 ## Commits and pull requests
 
-- Write each commit subject as `type(scope): subject`, with a scope from [AGENTS.md](AGENTS.md) section 12,
-  72 characters or fewer.
+- Write each commit subject as `type(scope): subject`, with a scope from [AGENTS.md](AGENTS.md), under
+  "Commits", 72 characters or fewer.
 - Keep one logical change per commit.
 - **Testing**: The build and the Unity compile-only check must pass. State whether the change was tested on
   physical hardware.
@@ -82,7 +82,7 @@ Do not include secrets, credentials, or a modified `config.h` in a commit or pul
 
 - The firmware is licensed under GPL-3.0-only; see [LICENSE](LICENSE). By contributing, you agree that your
   contribution is licensed under the same terms.
-- New source files start with the SPDX header described in the shared standards.
+- New source files start with the header shown in [AGENTS.md](AGENTS.md), under "Code".
 - Bundled third-party code and artwork are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Add an
   entry when you bring in new code or artwork.
 

@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <map>
@@ -81,6 +82,8 @@ void inject(const Faults& faults);
 // Reads and writes since the last reset() or reboot(), so a test can fail each of them in turn.
 long long reads();
 long long writes();
+// The namespace of every write goes here when set, one per line.
+std::FILE*& writeLog();
 
 // Wipes storage and faults, as a freshly flashed device would start.
 void reset();

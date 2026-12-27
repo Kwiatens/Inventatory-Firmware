@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 // Response framing for the sync client, run against the real client with a scripted server.
-// Transport v1 limits (AGENTS.md section 8): bounded header and body, exact Content-Length,
+// Transport v1 limits: bounded header and body, exact Content-Length,
 // no chunked encoding, single framing headers, MAC over status and body; refusals give status 0.
 #include <unity.h>
 

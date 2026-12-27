@@ -41,7 +41,7 @@ struct HostNetwork {
   std::string response;
   std::size_t readPos = 0;
   bool responded = false;
-  unsigned long answerAt = 0;
+  unsigned long long answerAt = 0;
   long lastConnectTimeoutMs = -1;
   int mdnsQueries = 0;
 };

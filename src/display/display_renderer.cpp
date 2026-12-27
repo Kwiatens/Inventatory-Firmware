@@ -60,7 +60,7 @@ void DisplayRenderer::begin() {
 
 void DisplayRenderer::setPowerSave(bool enabled) { lcd_.setPowerSave(enabled ? 1 : 0); }
 
-void DisplayRenderer::setContrast(uint8_t contrast) { lcd_.setContrast(constrain(contrast, 0, 63)); }
+void DisplayRenderer::setContrast(uint8_t contrast) { lcd_.setContrast(min(contrast, uint8_t{63})); }
 
 void DisplayRenderer::normalizeStartLine() {
   for (uint8_t attempt = 0; attempt < hardware::kLcdStartLineRecoveryAttempts; ++attempt) {
@@ -205,9 +205,7 @@ void DisplayRenderer::drawFaultMark(int rightX) {
 }
 
 void DisplayRenderer::drawHeader(const DisplayModel& model, const RenderActivity& activity) {
-  const String header = model.animateEllipsis
-                            ? model.header + (activity.alternate ? "..." : ".")
-                            : model.header;
+  const String& header = model.header;
   lcd_.setFont(style::kFontHeading);
   const int titleWidth = lcd_.getStrWidth(header.c_str());
   const int markWidth = model.problemMark ? style::kFaultMarkW : 0;

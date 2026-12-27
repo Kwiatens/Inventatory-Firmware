@@ -14,7 +14,6 @@ namespace inventatory_scan {
 
 namespace {
 
-constexpr unsigned long kStartupSettleMs = 250U;
 // A zone write reply can take up to about 190 ms when writes follow closely (GM65 clone). A shorter
 // wait reads a late reply as the answer to the next write.
 constexpr unsigned long kZoneWriteAckTimeoutMs = 500U;
@@ -91,7 +90,7 @@ bool Gm65Scanner::start() {
     logZones("after boot profile");
   }
   flushInput();
-  acceptAfterMs_ = millis() + kStartupSettleMs;
+  frames_.settle(millis());
   return active_;
 }
 
@@ -109,7 +108,6 @@ void Gm65Scanner::end() {
   pinMode(GM65_TX_PIN, OUTPUT);
   active_ = false;
   frames_.reset();
-  acceptAfterMs_ = 0;
 }
 
 bool Gm65Scanner::suspend() {
@@ -132,7 +130,7 @@ bool Gm65Scanner::resume() {
   }
   openPort();
   flushInput();
-  acceptAfterMs_ = millis() + kStartupSettleMs;
+  frames_.settle(millis());
   active_ = true;
   return true;
 }
@@ -315,13 +313,8 @@ bool Gm65Scanner::poll(String& code) {
     if (raw < 0) {
       break;
     }
-    const unsigned long now = millis();
-    if (static_cast<long>(now - acceptAfterMs_) < 0) {
-      frames_.ignore(static_cast<uint8_t>(raw), now);
-      continue;
-    }
     // A frame is reported only once its CR, LF or end-of-transmission terminator arrives.
-    const auto event = frames_.feed(static_cast<uint8_t>(raw), now);
+    const auto event = frames_.feed(static_cast<uint8_t>(raw), millis());
     if (event == Gm65FrameAssembler::Event::Dropped) {
       // Log only that a frame was discarded; its contents are never logged.
       deviceLog.println("GM65 frame discarded: partial, corrupt or oversized");

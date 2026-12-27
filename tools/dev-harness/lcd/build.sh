@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Renders every DisplayController screen to a PNG contact sheet (default: sheet.png here).
 # Fonts are approximate (Liberation/DejaVu stand-ins for U8g2): trust the layout, not glyph widths.
-# Needs g++ and python3 with Pillow.
+# Needs g++, fontconfig and python3 with Pillow.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; fw="$(cd "$here/../../.." && pwd)"; shim="$fw/host-tests/shim"
 g++ -std=gnu++17 -O0 -w -I"$shim" -I"$fw/include" -I"$fw/src" \

@@ -126,6 +126,9 @@ class BLESecurity {
 
 // The Bluetooth stack of one boot, and what a PC can do with it.
 struct HostBluetooth {
+  enum class Fails { Nothing, Controller, Stack };
+  Fails fails = Fails::Nothing;
+  bool controllerReady = false;
   bool started = false;
   uint32_t passkey = 0;
   BLEServer server;
@@ -143,12 +146,22 @@ void resetHostBluetooth();
 
 class BLEDevice {
  public:
-  static void init(const std::string&) { hostBluetooth().started = true; }
+  // Like the library: waits for ever for a controller that cannot start, and does not say when the stack did not.
+  static void init(const std::string&) {
+    auto& bluetooth = hostBluetooth();
+    while (!bluetooth.controllerReady && bluetooth.fails == HostBluetooth::Fails::Controller) delay(1000);
+    bluetooth.controllerReady = true;
+    bluetooth.started = bluetooth.fails == HostBluetooth::Fails::Nothing;
+  }
   // Everything the stack held is gone, and it cannot start again in this boot.
   static void deinit(bool) { resetHostBluetooth(); }
   static void setMTU(uint16_t) {}
   static void setEncryptionLevel(int) {}
   static void setSecurityCallbacks(BLESecurityCallbacks* callbacks) { hostBluetooth().security = callbacks; }
-  static BLEServer* createServer() { return &hostBluetooth().server; }
+  // Waits for ever when the stack does not run.
+  static BLEServer* createServer() {
+    while (!hostBluetooth().started) delay(1000);
+    return &hostBluetooth().server;
+  }
   static void stopAdvertising() { hostBluetooth().server.advertising = false; }
 };

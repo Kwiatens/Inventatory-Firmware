@@ -24,7 +24,6 @@ enum class DisplayUiMode {
   FaultDetail,
   QuickLabels,
   QuickSettings,
-  Sending,
   Contrast,
   ConfirmReset,
   Printing,
@@ -81,7 +80,6 @@ enum class QuantityLookupState {
 };
 
 struct RenderActivity {
-  bool alternate = false;
   bool quantityCursorVisible = true;
   int railActivityOffset = 0;
   // Top bar page, as a HeaderPage value.
@@ -109,7 +107,6 @@ struct DisplayModel {
   // The title already names the connection, so the right slot shows only the battery.
   bool titleShowsPc = false;
   bool otaProgress = false;
-  bool animateEllipsis = false;
   bool receiveQuantity = false;
   std::size_t queueDepth = 0;
   String header;

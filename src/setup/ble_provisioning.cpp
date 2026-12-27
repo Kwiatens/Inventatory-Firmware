@@ -9,11 +9,17 @@
 #include "InventatoryScanSecurity.h"
 #include "log/device_log.h"
 
+// the BLE library doesn't use all of its parameters
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
 #include <BLE2902.h>
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLESecurity.h>
+#pragma GCC diagnostic pop
 
+#include <esp_bt.h>
+#include <esp_bt_main.h>
 #include <esp_gap_ble_api.h>
 #include <esp_system.h>
 
@@ -84,6 +90,17 @@ class RequestCallbacks final : public BLECharacteristicCallbacks {
   BleProvisioning& owner_;
 };
 
+void forgetBondedDevices() {
+  int count = esp_ble_get_bond_device_num();
+  if (count <= 0) return;
+  auto* devices = static_cast<esp_ble_bond_dev_t*>(malloc(sizeof(esp_ble_bond_dev_t) * count));
+  if (devices == nullptr) return;
+  if (esp_ble_get_bond_device_list(&count, devices) == ESP_OK) {
+    for (int i = 0; i < count; ++i) esp_ble_remove_bond_device(devices[i].bd_addr);
+  }
+  free(devices);
+}
+
 }  // namespace
 
 bool BleProvisioning::begin(const String& deviceId) {
@@ -99,22 +116,16 @@ bool BleProvisioning::begin(const String& deviceId) {
   clientDisconnected_ = false;
   const auto suffix = deviceId.length() > 4 ? deviceId.substring(deviceId.length() - 4) : deviceId;
   const String advertisedName = String("Inventatory Setup ") + suffix;
+  // When Bluetooth cannot start, the library does not say so but waits for ever: first in init() for the controller,
+  // then in createServer() for the stack.
+  esp_bt_controller_config_t controller = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+  if (esp_bt_controller_init(&controller) != ESP_OK) return false;
   BLEDevice::init(advertisedName.c_str());
+  if (esp_bluedroid_get_status() != ESP_BLUEDROID_STATUS_ENABLED) return false;
   // Drawn after init, so the Bluetooth radio feeds the hardware random number generator.
   pairingCode_ = newPasskey();
   // Drop earlier bonds: a bonded peer could reconnect without the passkey on screen.
-  {
-    int bondCount = esp_ble_get_bond_device_num();
-    if (bondCount > 0) {
-      auto* bonded = static_cast<esp_ble_bond_dev_t*>(malloc(sizeof(esp_ble_bond_dev_t) * bondCount));
-      if (bonded != nullptr) {
-        if (esp_ble_get_bond_device_list(&bondCount, bonded) == ESP_OK) {
-          for (int i = 0; i < bondCount; ++i) esp_ble_remove_bond_device(bonded[i].bd_addr);
-        }
-        free(bonded);
-      }
-    }
-  }
+  forgetBondedDevices();
   // Raise the MTU so the request (SSID, password, token) fits one write, avoiding ambiguous
   // prepared-write completion on desktop BLE stacks.
   BLEDevice::setMTU(247);
@@ -249,10 +260,10 @@ void BleProvisioning::setResult(bool success, const String& publicMessage) {
   publishStatus(success ? String("SUCCESS ") + publicMessage : String("FAILED ") + publicMessage);
 }
 
-void BleProvisioning::handleEncryptedWrite(const std::string& value) {
+void BleProvisioning::handleEncryptedWrite(const std::string& requestBytes) {
   // BLE callback context: only records the outcome; service() updates the status on Core 1.
   ProvisionedSettings parsed;
-  if (!parseRequest(value, parsed)) {
+  if (!parseRequest(requestBytes, parsed)) {
     queueStatus("INVALID REQUEST");
     return;
   }
@@ -266,9 +277,9 @@ void BleProvisioning::handleEncryptedWrite(const std::string& value) {
   queueStatus("CONNECTING");
 }
 
-bool BleProvisioning::parseRequest(const std::string& value, ProvisionedSettings& settings) const {
+bool BleProvisioning::parseRequest(const std::string& requestBytes, ProvisionedSettings& settings) const {
   // Version, then SSID, password and token lengths, then the bytes (InventatoryScanBleRequest.h).
-  return parseProvisioningRequest(reinterpret_cast<const uint8_t*>(value.data()), value.size(), settings);
+  return parseProvisioningRequest(reinterpret_cast<const uint8_t*>(requestBytes.data()), requestBytes.size(), settings);
 }
 
 void BleProvisioning::queueStatus(const String& publicMessage) {

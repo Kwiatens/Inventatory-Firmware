@@ -45,7 +45,6 @@ class Gm65Scanner {
   bool profileApplied_ = false;
   // True after deepSleep, until the module is woken again. Resume then wakes it and applies the profile again.
   bool moduleAsleep_ = false;
-  unsigned long acceptAfterMs_ = 0;
 };
 
 }  // namespace inventatory_scan

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Paweł Kwiatkowski
 # SPDX-License-Identifier: GPL-3.0-only
-"""Check the zero sensitive logging rule (AGENTS.md section 4, invariant 1).
+"""Check the zero sensitive logging rule (AGENTS.md, "Never break these").
 
 Fails when a logging call in src/ or include/ names a barcode, Wi-Fi credential, token, OTA password or
 pairing passkey, or when a raw scanner payload log line comes back. Each file is read whole, so a
@@ -28,22 +28,20 @@ SOURCE_SUFFIXES = {".c", ".cpp", ".h", ".hpp"}
 
 # deviceLog is the firmware's log: it reaches the USB serial port and, when enabled, the network.
 LOG_CALL = (
-    r"(?:deviceLog\.(?:print|println|printf|write)|Serial\d?\.(?:print|println|printf|write)|sendDebugMessage"
+    r"(?:deviceLog\.(?:print|println|printf|write)|Serial\d?\.(?:print|println|printf|write)"
     r"|\blog_[ewidv]|\bESP_LOG[EWIDV]|(?<![\w.])printf)\("
 )
 SENSITIVE = (
-    r"scannedCode_|scannedEventCode_|scannedManufacturer_|scannedManufacturerPartNumber_|scannedPartName_|"
-    r"activeLookupCode_|forwardedCode|wifiPassword|wifiSsid|deviceToken|clientConfig_\.token|config_\.token|"
+    r"scan_\.|label\.|decoded\.|tme\.|raw\b|trimmed\b|code\b|openLabel_|lookupCode_|frames_\.frame\(|"
+    r"labelText|lookupCode|eventCode|partName|encodedPartName|manufacturerPartNumber|item\b|itemName|storedItem_|"
+    r"payload_?\b|body_?\b|setupCode|newPasskey|requestBytes|"
+    r"wifiPassword|wifiSsid|deviceToken|config_\.token|"
     r"settings\.deviceToken|OTA_PASSWORD|pairingCode|token|password|passkey"
 )
 # The payload rule matches log message text, so it reads the file as written.
 RAW_RULES = (("a raw scanner payload log line", re.compile(r"GM65 rx|GM65 scan:")),)
 RULES = (
     ("a logging call that names a sensitive value", re.compile(LOG_CALL + r"[^;]*\b(?:" + SENSITIVE + r")")),
-    (
-        "a diagnostic message that names scanned data",
-        re.compile(r"sendDebugMessage\([^;]*\b(?:trimmed|manufacturerPartNumber)"),
-    ),
 )
 
 # The keys derived from the pairing token. No test can look at the stack after the function returned.

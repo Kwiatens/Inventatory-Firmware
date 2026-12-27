@@ -56,7 +56,6 @@ int main() {
   { SCREEN("qty change 5dig"); d.showQuantity("Checking inventory", "Code 1234567", "99999", 4, false, QuantityLookupState::Pending); tick(d); }
   { SCREEN("qty found"); d.showQuantity("RES 10K OHM 1%", "RC0603FR-0710KL", "12", 1, false, QuantityLookupState::Found); tick(d); }
   { SCREEN("qty long name"); d.showQuantity("RES 10K OHM 1% 0603 THICK FILM", "RC0603", "100", 2, true, QuantityLookupState::NotFound); tick(d); }
-  { SCREEN("sending"); d.showSending(); tick(d); }
   { SCREEN("done"); d.showReady(); d.showResult(res("completed", "RES 10K OHM 1% 0603", "", "Stock", 100, 100)); }
   { SCREEN("check result"); d.showReady(); d.showResult(res("completed_with_warning", "RES 10K OHM", "Below minimum stock", "Review on your PC")); }
   { SCREEN("needs attention");

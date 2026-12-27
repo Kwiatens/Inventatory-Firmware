@@ -16,8 +16,13 @@ namespace host_tasks {
 // Why the chip stopped. Thrown through the firmware, because on the chip these calls never return.
 enum class ChipStop { Restart, DeepSleep, Rollback, PowerCut };
 
+// In a 32-bit build it starts again at 0 after 49.7 days, as on the chip.
 unsigned long now();
 void sleep(unsigned long ms);
+// As if that time had passed without anything happening. Call from core 1.
+void skip(unsigned long ms);
+// Since the start of this boot, and never back at 0.
+unsigned long long uptime();
 
 // Stops the chip from whichever core calls it.
 [[noreturn]] void stopChip(ChipStop why);

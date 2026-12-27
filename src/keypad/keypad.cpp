@@ -60,6 +60,20 @@ constexpr int kStarRow = 3;
 constexpr int kStarColumn = 0;
 static_assert(kKeyTable[kStarRow][kStarColumn] == '*', "kStarRow and kStarColumn must address the * key");
 
+// Where a key sits in MatrixKeypad::key.
+constexpr byte keyIndex(char keyChar) {
+  for (byte r = 0; r < kRows; ++r) {
+    for (byte c = 0; c < kColumns; ++c) {
+      if (kKeyTable[r][c] == keyChar) return r * kColumns + c;
+    }
+  }
+  return kKeyCount;
+}
+constexpr byte kStar = keyIndex('*');
+constexpr byte kHash = keyIndex('#');
+constexpr byte kD = keyIndex('D');
+static_assert(kStar < kKeyCount && kHash < kKeyCount && kD < kKeyCount, "*, # and D must be in kKeyTable");
+
 // ESP32-S3 RTC GPIOs are 0-21; only these keep levels in deep sleep and can wake the chip.
 constexpr bool isRtcGpio(int pin) {
   return pin >= 0 && pin <= 21;
@@ -126,8 +140,6 @@ class MatrixKeypad {
     return activity;
   }
 
-  byte numKeys() const { return kKeyCount; }
-
   Key key[kKeyCount];
 
  private:
@@ -158,19 +170,6 @@ bool isActiveState(KeyState state) {
   return state == PRESSED || state == HOLD;
 }
 
-bool isHeldState(KeyState state) {
-  return state == HOLD;
-}
-
-int findKeyIndexForChar(MatrixKeypad& keypadRef, char keyChar) {
-  for (byte i = 0; i < keypadRef.numKeys(); ++i) {
-    if (keypadRef.key[i].kchar == keyChar) {
-      return static_cast<int>(i);
-    }
-  }
-  return -1;
-}
-
 // Deep sleep leaves RTC holds on the matrix pins; release them and return to normal GPIO.
 void releaseMatrixRtcPins() {
   for (byte r = 0; r < kRows; ++r) {
@@ -187,32 +186,31 @@ void releaseMatrixRtcPins() {
 
 MatrixKeypad keypad;
 
+bool makeEvent(InventatoryKeyEvent& event, InventatoryKeyEventType type, char value) {
+  event.type = type;
+  event.value = value;
+  return true;
+}
+
 // The '*' power-off hold, checked on every poll. A warning starts once '*' is held alone for
 // kPowerOffWarnMs; the power-off commits at kPowerOffCommitMs. Releasing '*', or pressing D or #,
 // cancels. A hold blocked by a combo waits for release. Only a '*' seen released since boot can warn.
-bool powerHoldEvent(int starIndex, InventatoryKeyEvent& event) {
-  const Key& star = keypad.key[starIndex];
-  const int dIndex = findKeyIndexForChar(keypad, 'D');
-  const int hashIndex = findKeyIndexForChar(keypad, '#');
-  const bool comboActive = (dIndex >= 0 && isActiveState(keypad.key[dIndex].kstate)) ||
-                           (hashIndex >= 0 && isActiveState(keypad.key[hashIndex].kstate));
+bool powerHoldEvent(InventatoryKeyEvent& event) {
+  const Key& star = keypad.key[kStar];
+  const bool comboActive = isActiveState(keypad.key[kD].kstate) || isActiveState(keypad.key[kHash].kstate);
   const bool warned = powerHold_ == PowerHold::Warned;
 
   if (!isActiveState(star.kstate)) {
     powerHold_ = PowerHold::Idle;
     if (!warned) return false;
-    event.type = InventatoryKeyEventType::PowerOffCancel;
-    event.value = '*';
-    return true;
+    return makeEvent(event, InventatoryKeyEventType::PowerOffCancel, '*');
   }
   // The commit is already running; the chip sleeps on the release, not here.
   if (powerHold_ == PowerHold::Committed) return false;
   if (comboActive) {
     powerHold_ = PowerHold::Blocked;
     if (!warned) return false;
-    event.type = InventatoryKeyEventType::PowerOffCancel;
-    event.value = '*';
-    return true;
+    return makeEvent(event, InventatoryKeyEventType::PowerOffCancel, '*');
   }
   if (powerHold_ == PowerHold::Blocked) return false;
 
@@ -220,15 +218,74 @@ bool powerHoldEvent(int starIndex, InventatoryKeyEvent& event) {
   if (powerHold_ == PowerHold::Idle) {
     if (!starPowerArmed_ || heldMs < kPowerOffWarnMs) return false;
     powerHold_ = PowerHold::Warned;
-    event.type = InventatoryKeyEventType::PowerOffWarning;
-    event.value = '*';
-    return true;
+    return makeEvent(event, InventatoryKeyEventType::PowerOffWarning, '*');
   }
   if (heldMs < kPowerOffCommitMs) return false;
   powerHold_ = PowerHold::Committed;
-  event.type = InventatoryKeyEventType::PowerOff;
-  event.value = '*';
+  return makeEvent(event, InventatoryKeyEventType::PowerOff, '*');
+}
+
+bool holdGestureReleased() {
+  const bool dActive = isActiveState(keypad.key[kD].kstate);
+  switch (holdGesture_) {
+    case HoldGesture::Ota: return !dActive || !isActiveState(keypad.key[kStar].kstate);
+    case HoldGesture::Power: return !dActive;
+    case HoldGesture::ProvisioningReset: return !isActiveState(keypad.key[kHash].kstate);
+    case HoldGesture::None: break;
+  }
   return true;
+}
+
+// Digits, A, B and C count as soon as they are pressed. D and # wait, because they can become a hold.
+bool pressEvent(InventatoryKeyEvent& event) {
+  for (const Key& pressed : keypad.key) {
+    if (!pressed.stateChanged || pressed.kstate != PRESSED) continue;
+    const char key = pressed.kchar;
+    if (key == 'D') dShortPressPending_ = true;
+    if (key == '#') hashShortPressPending_ = true;
+    if (key >= '0' && key <= '9') return makeEvent(event, InventatoryKeyEventType::Digit, key);
+    if (key == 'A') return makeEvent(event, InventatoryKeyEventType::Add, key);
+    if (key == 'B') return makeEvent(event, InventatoryKeyEventType::Subtract, key);
+    if (key == 'C') return makeEvent(event, InventatoryKeyEventType::Cancel, key);
+  }
+  return false;
+}
+
+bool holdEvent(InventatoryKeyEvent& event) {
+  const KeyState star = keypad.key[kStar].kstate;
+  const KeyState hash = keypad.key[kHash].kstate;
+  const KeyState d = keypad.key[kD].kstate;
+  if (isActiveState(star) && isActiveState(d) && (star == HOLD || d == HOLD)) {
+    dShortPressPending_ = false;
+    holdGesture_ = HoldGesture::Ota;
+    return makeEvent(event, InventatoryKeyEventType::OtaUpdate, 'D');
+  }
+  if (hash == HOLD && !isActiveState(star) && !isActiveState(d)) {
+    hashShortPressPending_ = false;
+    holdGesture_ = HoldGesture::ProvisioningReset;
+    return makeEvent(event, InventatoryKeyEventType::ProvisioningReset, '#');
+  }
+  if (d == HOLD && !isActiveState(star)) {
+    dShortPressPending_ = false;
+    holdGesture_ = HoldGesture::Power;
+    return makeEvent(event, InventatoryKeyEventType::PowerToggle, 'D');
+  }
+  return false;
+}
+
+// A short press of D or #, known only once the key is let go.
+bool releaseEvent(InventatoryKeyEvent& event) {
+  const Key& d = keypad.key[kD];
+  if (d.stateChanged && d.kstate == RELEASED && dShortPressPending_) {
+    dShortPressPending_ = false;
+    return makeEvent(event, InventatoryKeyEventType::CycleCursor, 'D');
+  }
+  const Key& hash = keypad.key[kHash];
+  if (hash.stateChanged && hash.kstate == RELEASED && hashShortPressPending_) {
+    hashShortPressPending_ = false;
+    return makeEvent(event, InventatoryKeyEventType::DeleteDigit, '#');
+  }
+  return false;
 }
 
 }  // namespace
@@ -260,118 +317,14 @@ void keypadInit() {
 bool keypadPoll(InventatoryKeyEvent& event) {
   event = {};
   const bool changed = keypad.getKeys();
-  const int starIndex = findKeyIndexForChar(keypad, '*');
-  if (starIndex >= 0 && !keypad.key[starIndex].lastClosed) {
-    starPowerArmed_ = true;
-  }
-  if (starIndex >= 0 && powerHoldEvent(starIndex, event)) {
-    return true;
-  }
-  if (!changed) {
+  if (!keypad.key[kStar].lastClosed) starPowerArmed_ = true;
+  if (powerHoldEvent(event)) return true;
+  if (!changed) return false;
+  if (holdGesture_ != HoldGesture::None) {
+    if (holdGestureReleased()) holdGesture_ = HoldGesture::None;
     return false;
   }
-
-  const auto keyCount = keypad.numKeys();
-  const int dIndex = findKeyIndexForChar(keypad, 'D');
-  const int hashIndex = findKeyIndexForChar(keypad, '#');
-  const bool starActive = starIndex >= 0 && isActiveState(keypad.key[starIndex].kstate);
-  const bool dActive = dIndex >= 0 && isActiveState(keypad.key[dIndex].kstate);
-  const bool starHeld = starIndex >= 0 && isHeldState(keypad.key[starIndex].kstate);
-  const bool dHeld = dIndex >= 0 && isHeldState(keypad.key[dIndex].kstate);
-  const bool hashHeld = hashIndex >= 0 && isHeldState(keypad.key[hashIndex].kstate);
-
-  if (holdGesture_ == HoldGesture::Ota) {
-    if (!starActive || !dActive) {
-      holdGesture_ = HoldGesture::None;
-    }
-    return false;
-  }
-
-  if (holdGesture_ == HoldGesture::Power) {
-    if (!dActive) {
-      holdGesture_ = HoldGesture::None;
-    }
-    return false;
-  }
-  if (holdGesture_ == HoldGesture::ProvisioningReset) {
-    if (hashIndex < 0 || !isActiveState(keypad.key[hashIndex].kstate)) holdGesture_ = HoldGesture::None;
-    return false;
-  }
-  for (byte i = 0; i < keyCount; ++i) {
-    const auto& keyState = keypad.key[i];
-    if (!keyState.stateChanged || keyState.kstate != PRESSED) {
-      continue;
-    }
-
-    const char key = keyState.kchar;
-    event.value = key;
-    if (key == 'D') {
-      dShortPressPending_ = true;
-      continue;
-    }
-    if (key == '#') {
-      hashShortPressPending_ = true;
-      continue;
-    }
-    if (key >= '0' && key <= '9') {
-      event.type = InventatoryKeyEventType::Digit;
-      return true;
-    }
-    if (key == 'A') {
-      event.type = InventatoryKeyEventType::Add;
-      return true;
-    }
-    if (key == 'B') {
-      event.type = InventatoryKeyEventType::Subtract;
-      return true;
-    }
-    if (key == 'C') {
-      event.type = InventatoryKeyEventType::Cancel;
-      return true;
-    }
-  }
-
-  if (starActive && dActive && (starHeld || dHeld)) {
-    dShortPressPending_ = false;
-    holdGesture_ = HoldGesture::Ota;
-    event.type = InventatoryKeyEventType::OtaUpdate;
-    event.value = 'D';
-    return true;
-  }
-
-  if (hashHeld && !starActive && !dActive) {
-    hashShortPressPending_ = false;
-    holdGesture_ = HoldGesture::ProvisioningReset;
-    event.type = InventatoryKeyEventType::ProvisioningReset;
-    event.value = '#';
-    return true;
-  }
-
-  if (dHeld && !starActive) {
-    dShortPressPending_ = false;
-    holdGesture_ = HoldGesture::Power;
-    event.type = InventatoryKeyEventType::PowerToggle;
-    event.value = 'D';
-    return true;
-  }
-
-  if (dIndex >= 0 && keypad.key[dIndex].stateChanged && keypad.key[dIndex].kstate == RELEASED &&
-      dShortPressPending_) {
-    dShortPressPending_ = false;
-    event.type = InventatoryKeyEventType::CycleCursor;
-    event.value = 'D';
-    return true;
-  }
-
-  if (hashIndex >= 0 && keypad.key[hashIndex].stateChanged &&
-      keypad.key[hashIndex].kstate == RELEASED && hashShortPressPending_) {
-    hashShortPressPending_ = false;
-    event.type = InventatoryKeyEventType::DeleteDigit;
-    event.value = '#';
-    return true;
-  }
-
-  return false;
+  return pressEvent(event) || holdEvent(event) || releaseEvent(event);
 }
 
 bool keypadPowerKeyDown() {

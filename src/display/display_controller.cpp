@@ -42,7 +42,6 @@ void DisplayController::clearContent() {
   // Cancels any pending result dwell; result setters re-arm it. Battery fields are kept.
   resultUntilMs_ = 0;
   storedItem_.clear();
-  model_.animateEllipsis = false;
   model_.otaProgress = false;
   model_.countdownSeconds = -1;
   model_.countdownPercent = 0;
@@ -392,21 +391,6 @@ void DisplayController::updateQuantityLookup(const String& itemText,
       model_.rail != previousRail) {
     markDirty();
   }
-}
-
-void DisplayController::showSending() {
-  clearContent();
-  model_.mode = DisplayUiMode::Sending;
-  model_.bodyKind = DisplayBodyKind::Task;
-  model_.rail = DisplayRailStyle::Activity;
-  model_.showPcStatus = true;
-  model_.animateEllipsis = true;
-  model_.header = "Sending";
-  model_.primary = "Sending to Inventatory";
-  model_.secondary = "Waiting for response";
-  model_.actions = "Waiting for PC";
-  resultUntilMs_ = 0;
-  markDirty();
 }
 
 void DisplayController::applyResult(const SyncResult& result) {
@@ -919,7 +903,6 @@ RenderActivity DisplayController::computeActivity(unsigned long now) const {
     activity.syncConfirmedPx = syncConfirmedPx_;
   }
   if (uiActivityEnabled(standby_, shown.rail == DisplayRailStyle::Activity)) {
-    activity.alternate = uiActivityAlternate(now);
     activity.railActivityOffset = uiRailSweepOffset(
         now, style::kRailActivityStepMs, style::kRailActivityTravel,
         style::kRailActivityStepsPerLeg);
@@ -940,7 +923,7 @@ RenderActivity DisplayController::computeActivity(unsigned long now) const {
 }
 
 bool DisplayController::activityEquals(const RenderActivity& a, const RenderActivity& b) {
-  return a.alternate == b.alternate && a.quantityCursorVisible == b.quantityCursorVisible &&
+  return a.quantityCursorVisible == b.quantityCursorVisible &&
          a.railActivityOffset == b.railActivityOffset &&
          a.headerPage == b.headerPage && a.cardFillStep == b.cardFillStep &&
          a.bloomStage == b.bloomStage && a.powerBarFillPx == b.powerBarFillPx &&

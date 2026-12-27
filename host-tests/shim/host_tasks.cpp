@@ -18,12 +18,13 @@ namespace host_tasks {
 namespace {
 
 constexpr auto kRelaxed = std::memory_order_relaxed;
-constexpr unsigned long kNever = ~0UL;
+using Moment = unsigned long long;
+constexpr Moment kNever = ~0ULL;
 
 struct TaskEnded {};
 
 struct Task {
-  std::atomic<unsigned long> wakeAt{0};
+  std::atomic<Moment> wakeAt{0};
   std::condition_variable turn;
   std::thread thread;
 };
@@ -34,7 +35,7 @@ std::array<Task, kMaxTasks> tasks;
 std::atomic<std::size_t> taskCount{1};
 thread_local std::size_t self = 0;
 
-std::atomic<unsigned long> clockMs{0};
+std::atomic<Moment> clockMs{0};
 std::atomic<bool> resetting{false};
 // Set by the core that stopped the chip; the other core stops at its next sleep.
 constexpr int kStillRunning = -1;
@@ -57,8 +58,8 @@ std::size_t nextToWake() {
 }
 
 // Reads each time once. The other tasks run meanwhile, and a second look could find another time.
-unsigned long earliestWake() {
-  unsigned long earliest = kNever;
+Moment earliestWake() {
+  Moment earliest = kNever;
   for (std::size_t index = 0; index < taskCount.load(kRelaxed); ++index) {
     earliest = std::min(earliest, tasks[index].wakeAt.load(kRelaxed));
   }
@@ -122,11 +123,13 @@ void runTask(std::size_t slot, Entry entry, void* context) {
 
 }  // namespace
 
-unsigned long now() { return clockMs.load(kRelaxed); }
+unsigned long long uptime() { return clockMs.load(kRelaxed); }
+unsigned long now() { return static_cast<unsigned long>(uptime()); }
+void skip(unsigned long ms) { clockMs.store(uptime() + ms, kRelaxed); }
 
 void sleep(unsigned long ms) {
   leaveIfStopped();
-  tasks[self].wakeAt.store(now() + ms, kRelaxed);
+  tasks[self].wakeAt.store(uptime() + ms, kRelaxed);
   if (parallelTasks) {
     sleepInParallel();
   } else {
@@ -145,7 +148,7 @@ void stopChip(ChipStop why) {
 void start(Entry entry, void* context) {
   const auto slot = taskCount.load(kRelaxed);
   if (slot == kMaxTasks) std::terminate();
-  tasks[slot].wakeAt.store(now(), kRelaxed);
+  tasks[slot].wakeAt.store(uptime(), kRelaxed);
   taskCount.store(slot + 1, kRelaxed);
   tasks[slot].thread = std::thread(runTask, slot, entry, context);
 }

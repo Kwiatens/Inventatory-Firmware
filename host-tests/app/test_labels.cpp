@@ -6,6 +6,7 @@
 #include "bench.h"
 
 #include "InventatoryScanErrorCodes.h"
+#include "U8g2lib.h"
 
 using namespace inventatory_scan;
 
@@ -27,6 +28,19 @@ APP_TEST(test_app_a_label_prints_once_while_the_printer_is_slow) {
   EXPECT_TEXT("Capacitors", bench.pc.printed());
   TEST_ASSERT_FALSE(bench.everShowed("PC offline"));
   TEST_ASSERT_FALSE(bench.everShowed("Print failed"));
+}
+
+// The bar on the left moves four times a second, and nothing else on the screen moves.
+APP_TEST(test_app_draws_only_what_changed_while_a_label_prints) {
+  Bench bench;
+  openQuickLabels(bench);
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.pollsUntilPrinted = 1000; });
+  bench.press('1');
+  bench.run(2000);
+  const int before = hostPanel().pictures;
+  bench.run(8000);
+  TEST_ASSERT_TRUE(bench.shows("Printing label"));
+  TEST_ASSERT_INT_WITHIN(1, 4 * 8, hostPanel().pictures - before);
 }
 
 APP_TEST(test_app_scans_go_through_while_a_label_prints) {
@@ -58,6 +72,30 @@ APP_TEST(test_app_a_lost_answer_does_not_print_a_label_twice) {
   bench.pc.set([](FakePc::Behaviour& pc) { pc.loseAnswers = false; });
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.everShowed("Label sent"); }, 10000));
   EXPECT_TEXT("Resistors", bench.pc.printed());
+}
+
+// The PC may have another list by now, so the old one is not offered.
+APP_TEST(test_app_opening_the_labels_again_asks_the_pc_again) {
+  Bench bench;
+  openQuickLabels(bench);
+  bench.press('C');
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.silent = true; });
+  bench.press('C');
+  bench.press('1');
+  TEST_ASSERT_TRUE(bench.shows("Getting labels"));
+  TEST_ASSERT_FALSE(bench.shows("Resistors"));
+}
+
+// The PC remembers every request it printed. One that looks the same after a restart would get "Label sent" and no label.
+APP_TEST(test_app_the_same_label_prints_again_after_a_restart) {
+  Bench bench;
+  for (int start = 0; start < 2; ++start) {
+    openQuickLabels(bench);
+    bench.press('1');
+    TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.everShowed("Label sent"); }, 10000));
+    bench.cutPower();
+  }
+  EXPECT_TEXT("Resistors Resistors", bench.pc.printed());
 }
 
 // The wait counts from the last answer. A slow printer must not use up the time for a lost one.

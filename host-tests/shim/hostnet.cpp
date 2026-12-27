@@ -49,9 +49,9 @@ int WiFiClient::available() {
   if (!net.responded && net.responder) {
     net.responded = true;
     net.response = net.responder(net.request);
-    net.answerAt = millis() + net.answerAfterMs;
+    net.answerAt = host_tasks::uptime() + net.answerAfterMs;
   }
-  if (millis() < net.answerAt) return 0;
+  if (host_tasks::uptime() < net.answerAt) return 0;
   return static_cast<int>(net.response.size() - net.readPos);
 }
 

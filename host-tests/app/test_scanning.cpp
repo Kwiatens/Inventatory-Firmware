@@ -7,6 +7,7 @@
 
 #include "InventatoryScanErrorCodes.h"
 #include "esp_partition.h"
+#include "hostnet.h"
 
 using namespace inventatory_scan;
 
@@ -365,6 +366,7 @@ APP_TEST(test_app_a_digikey_bag_brings_its_part_number_and_its_amount) {
   Bench bench;
   bench.powerOnAndConnect();
   bench.scanBag(digiKeyBag(50));
+  TEST_ASSERT_TRUE(bench.shows("Part RC0603FR-0710KL"));
   bench.press('B');
   bench.run(3000);
   EXPECT_TEXT("", bench.pc.stock());
@@ -375,6 +377,144 @@ APP_TEST(test_app_a_digikey_bag_brings_its_part_number_and_its_amount) {
   EXPECT_TEXT("inventory.receive", booked.type);
   TEST_ASSERT_EQUAL_INT(50, booked.value);
   TEST_ASSERT_TRUE(booked.code.find("311-10.0KHRCT-ND") != std::string::npos);
+}
+
+APP_TEST(test_app_the_name_of_a_digikey_part_comes_from_its_digikey_number) {
+  Bench bench;
+  bench.pc.nameItem("311-10.0KHRCT-ND", "Resistor 10k");
+  bench.powerOnAndConnect();
+  bench.scanBag(digiKeyBag(50));
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.shows("Resistor 10k"));
+}
+
+// A Mouser bag has no Mouser number on it, only the number of the manufacturer.
+APP_TEST(test_app_a_mouser_bag_is_booked_with_its_line_and_invoice) {
+  Bench bench;
+  bench.pc.nameItem("74279226101", "Ferrite bead");
+  bench.powerOnAndConnect();
+  bench.scanBag("[)>\x1e" "06\x1d" "K35194\x1d" "14K003\x1d" "P74279226101\x1d" "Q3\x1d" "11K088863023\x1d" "4LTW\x1d"
+                "1VWurth\x1e\x04");
+  TEST_ASSERT_TRUE(bench.everShowed("Part 74279226101"));
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.shows("Ferrite bead"));
+  bench.press('A');
+  bench.run(3000);
+  TEST_ASSERT_EQUAL_INT(1, bench.pc.bookings().size());
+  const auto booked = bench.pc.bookings().front();
+  EXPECT_TEXT("inventory.receive", booked.type);
+  TEST_ASSERT_EQUAL_INT(3, booked.value);
+  for (const char* field : {"14K003", "11K088863023", "P74279226101", "1VWurth"}) {
+    TEST_ASSERT_TRUE_MESSAGE(booked.code.find(field) != std::string::npos, field);
+  }
+}
+
+// Inventatory finds a TME part by its TME number. The number of the manufacturer finds nothing.
+APP_TEST(test_app_the_name_of_a_tme_part_comes_from_its_tme_number) {
+  Bench bench;
+  bench.pc.nameItem("ZL262-40SG", "Socket 40 pin");
+  bench.powerOnAndConnect();
+  bench.scan("QTY:5 PN:ZL262-40SG MPN:DS1023-1*40S21");
+  TEST_ASSERT_TRUE(bench.everShowed("Part DS1023-1*40S21"));
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.shows("Socket 40 pin"));
+  bench.press('A');
+  bench.run(3000);
+  EXPECT_TEXT("PN:ZL262-40SG MPN:DS1023-1*40S21:+5", bench.pc.stock());
+}
+
+APP_TEST(test_app_a_bag_without_a_manufacturer_number_shows_the_name_on_it) {
+  Bench bench;
+  bench.wifi(false);
+  bench.powerOn();
+  bench.run(2000);
+  bench.scanBag("[)>\x1e" "06\x1d" "P311-10.0KHRCT-ND\x1d" "20PRES 10K 1%\x1d" "Q7\x1e\x04");
+  TEST_ASSERT_TRUE(bench.everShowed("Part RES 10K 1%"));
+  bench.press('A');
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.everShowedAmount(7, "RES 10K 1%"));
+}
+
+APP_TEST(test_app_a_bag_stored_without_the_pc_shows_the_name_on_it) {
+  Bench bench;
+  bench.pcRunning(false);
+  bench.powerOn();
+  bench.run(10000);
+  bench.scanBag("[)>\x1e" "06\x1d" "P311-10.0KHRCT-ND\x1d" "1PRC0603FR-0710KL\x1d" "20PRES 10K 1%\x1d" "Q7\x1e\x04");
+  bench.run(1000);
+  bench.press('A');
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.everShowedAmount(7, "RES 10K 1%"));
+}
+
+// The maker's number has a character that Inventatory does not take, and there is no name.
+APP_TEST(test_app_a_bag_with_only_its_digikey_number_can_be_added) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.scanBag("[)>\x1e" "06\x1d" "PLM317-ND\x1d" "1PLM*317\x1d" "Q3\x1e\x04");
+  TEST_ASSERT_TRUE(bench.shows("Part LM317-ND"));
+  bench.press('A');
+  bench.run(3000);
+  TEST_ASSERT_EQUAL_INT(1, bench.pc.bookings().size());
+  TEST_ASSERT_EQUAL_INT(3, bench.pc.bookings().front().value);
+}
+
+// A bag can carry your own label and the code of another shop, and the module reads both.
+APP_TEST(test_app_a_label_that_cannot_be_used_leaves_the_open_amount_alone) {
+  const std::string tooLong = "PN:0123456789012345678901234567890 MPN:0123456789012345678901234567890";
+  const std::string otherShop = "[)>\x1e" "06\x1d" "1PRC0603FR-0710KL\x1d" "Q5\x1e\x04";
+  for (const bool bag : {false, true}) {
+    Bench bench;
+    bench.powerOnAndConnect();
+    bench.scan("1234");
+    bench.press('5');
+    bench.keepInView(bag ? otherShop : tooLong, bag ? HostScannerModule::Label::DataMatrix : HostScannerModule::Label::Qr, 0);
+    bench.scan("1234");
+    TEST_ASSERT_TRUE(bench.shows("Code 1234"));
+    bench.press('A');
+    bench.run(3000);
+    EXPECT_TEXT("1234:+5", bench.pc.stock());
+  }
+}
+
+// Behind the message no menu is open any more, so its keys do nothing.
+APP_TEST(test_app_a_label_that_cannot_be_used_closes_the_menu) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.press('C');
+  bench.scan("PN:0123456789012345678901234567890 MPN:0123456789012345678901234567890");
+  TEST_ASSERT_TRUE(bench.shows("Label too long"));
+  bench.press('1');
+  TEST_ASSERT_TRUE(bench.shows("Label too long"));
+  bench.press('C');
+  TEST_ASSERT_TRUE(bench.shows("Ready to scan"));
+}
+
+APP_TEST(test_app_labels_that_cannot_be_used_say_why) {
+  const struct {
+    const char* label;
+    HostScannerModule::Label kind;
+    const char* reason;
+  } cases[] = {
+      {"[)>\x1e" "06\x1d" "1PRC0603FR-0710KL\x1d" "Q5\x1e\x04", HostScannerModule::Label::DataMatrix, "Not a supported vendor"},
+      {"PN:0123456789012345678901234567890 MPN:0123456789012345678901234567890", HostScannerModule::Label::Qr,
+       "Label too long"},
+      {"]d2 something else", HostScannerModule::Label::DataMatrix, "Scan not recognised"},
+      {"]Q3shelf 7", HostScannerModule::Label::Qr, "Scan not recognised"},
+      {"shelf 7", HostScannerModule::Label::Qr, "Scan not recognised"},
+  };
+  for (const auto& bad : cases) {
+    Bench bench;
+    bench.powerOnAndConnect();
+    bench.keepInView(bad.label, bad.kind, 0);
+    bench.run(500);
+    TEST_ASSERT_TRUE_MESSAGE(bench.shows(kScanRejectedCode), bad.label);
+    TEST_ASSERT_TRUE_MESSAGE(bench.shows(bad.reason), bad.label);
+    bench.press('A');
+    bench.run(3000);
+    EXPECT_TEXT("", bench.pc.stock());
+    EXPECT_TEXT("", bench.queue());
+  }
 }
 
 APP_TEST(test_app_a_bag_that_cannot_be_saved_is_refused) {
@@ -472,6 +612,66 @@ APP_TEST(test_app_a_bouncing_key_is_no_key) {
   bench.press('A');
   bench.run(3000);
   EXPECT_TEXT("1234:+2", bench.pc.stock());
+}
+
+// The PC books a scan late, and its result is on the way when Wi-Fi goes. Nobody waits for it any more, so it counts
+// like one of a scan made without the PC: no screen of its own.
+APP_TEST(test_app_a_result_that_wifi_held_up_gets_no_screen) {
+  const auto scanThatWaits = [](Bench& bench) {
+    bench.pc.nameItem("1234", "Resistor");
+    bench.powerOnAndConnect();
+    bench.pc.set([](FakePc::Behaviour& pc) { pc.delayBooking = true; });
+    bench.scanAndPress("1234", "A");
+  };
+  const auto bookNow = [](FakePc::Behaviour& pc) { pc.delayBooking = false; };
+
+  // A power off that was held for too long and taken back.
+  for (unsigned long wait = 0; wait < 1200; wait += 50) {
+    Bench bench;
+    scanThatWaits(bench);
+    hostNetwork().answerAfterMs = 400;
+    bench.run(wait);
+    bench.later(3850, [&bench, bookNow] { bench.pc.set(bookNow); });
+    bench.forgetScreens();
+    bench.hold("*", 20000);
+    bench.run(12000);
+    TEST_ASSERT_TRUE(bench.isOn());
+    EXPECT_TEXT("1234:+1", bench.pc.stock());
+    TEST_ASSERT_FALSE_MESSAGE(bench.everShowedAmount(1, "Resistor"), std::to_string(wait).c_str());
+  }
+  // An update that was asked for and then declined. It starts after 1.8 s of holding, and Wi-Fi goes in that moment.
+  for (unsigned long drop = 1780; drop < 1880; drop += 4) {
+    Bench bench;
+    bench.offerUpdate();
+    scanThatWaits(bench);
+    bench.run(3000);
+    hostNetwork().answerAfterMs = 100;
+    bench.later(drop, [&bench] { bench.wifi(false); });
+    bench.later(drop + 1500, [&bench] { bench.wifi(true); });
+    bench.hold("*D", 2000);
+    TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("Install update?"); }, 20000));
+    bench.pc.set(bookNow);
+    bench.press('C');
+    bench.forgetScreens();
+    bench.run(30000);
+    EXPECT_TEXT("1234:+1", bench.pc.stock());
+    TEST_ASSERT_FALSE_MESSAGE(bench.everShowedAmount(1, "Resistor"), std::to_string(drop).c_str());
+  }
+}
+
+APP_TEST(test_app_stops_asking_a_pc_that_does_not_name_parts) {
+  Bench bench;
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.knowsLookups = false; });
+  bench.powerOnAndConnect();
+  bench.scan("1234");
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.shows("Checking inventory"));
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("Lookup unavailable"); }, 20000));
+  bench.run(10000);
+  TEST_ASSERT_TRUE(bench.pc.lastBody().find("lookup") == std::string::npos);
+  bench.press('A');
+  bench.run(3000);
+  EXPECT_TEXT("1234:+1", bench.pc.stock());
 }
 
 APP_TEST(test_app_a_label_read_in_standby_does_not_wait_for_the_wake) {
@@ -647,4 +847,67 @@ APP_TEST(test_app_a_repair_that_cannot_be_written_is_reported) {
   host_nvs::faults().failWrites = true;
   bench.press('A');
   TEST_ASSERT_TRUE(bench.shows(kRepairFailedCode));
+}
+
+// An older Inventatory does not say how many results are left, so the scanner counts them itself. One too many, and it
+// would ask every second for ever.
+APP_TEST(test_app_comes_to_rest_with_an_older_pc) {
+  Bench bench;
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.countsResults = false; });
+  bench.powerOnAndConnect();
+  bench.scanAndPress("0001", "A");
+  bench.scanAndPress("0002", "A");
+  bench.run(20000);
+  EXPECT_TEXT("0001:+1 0002:+1", bench.pc.stock());
+  TEST_ASSERT_EQUAL(2, bench.pc.confirmedResults().size());
+  const int before = bench.pc.requests();
+  bench.run(20000);
+  TEST_ASSERT_INT_WITHIN(1, 4, bench.pc.requests() - before);
+}
+
+// Switched on with a label in view, the module can send the end of it first.
+APP_TEST(test_app_the_end_of_a_label_after_power_on_opens_nothing) {
+  for (const unsigned long ms : {0UL, 50UL, 100UL, 200UL}) {
+    Bench bench;
+    bench.powerOn();
+    bench.run(ms);
+    bench.sendFromModule("0234\r\n");
+    bench.run(1000);
+    TEST_ASSERT_FALSE_MESSAGE(bench.everShowed("0234"), std::to_string(ms).c_str());
+    bench.scan("1234");
+    bench.run(1000);
+    TEST_ASSERT_TRUE(bench.shows("1234"));
+  }
+}
+
+APP_TEST(test_app_the_end_of_a_label_after_a_wake_opens_nothing) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.hold("D", 2500);
+  bench.run(2000);
+  // The scanner wakes after 1.8 s of holding.
+  bench.hold("D", 1850);
+  bench.sendFromModule("0234\r\n");
+  bench.run(1000);
+  TEST_ASSERT_FALSE(bench.everShowed("0234"));
+  bench.scan("1234");
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.shows("1234"));
+}
+
+// millis() has 32 bits on the chip: past half of them a moment looks as if it were still to come, and after all of
+// them it starts again. Only a 32-bit build shows it (README, "As long as on the chip").
+APP_TEST(test_app_scans_after_weeks_without_a_restart) {
+  constexpr unsigned long kDayMs = 24UL * 60UL * 60UL * 1000UL;
+  Bench bench;
+  bench.powerOnAndConnect();
+  std::string stock;
+  for (const unsigned long days : {20UL, 10UL, 25UL}) {
+    host_tasks::skip(days * kDayMs);
+    bench.run(10000);
+    bench.scanAndPress("1234", "A");
+    bench.run(3000);
+    stock += stock.empty() ? "1234:+1" : " 1234:+1";
+    EXPECT_TEXT(stock, bench.pc.stock());
+  }
 }

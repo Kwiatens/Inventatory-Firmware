@@ -31,16 +31,15 @@ constexpr BatteryCurvePoint kBatteryCurve[] = {
     {3640, 30},  {3610, 25}, {3580, 20}, {3545, 15}, {3500, 10}, {3430, 5},  {3300, 0},
 };
 
-// Recursive single-return form: the ESP32 toolchain uses C++11 constexpr rules.
 constexpr std::size_t kBatteryCurveCount = sizeof(kBatteryCurve) / sizeof(kBatteryCurve[0]);
-constexpr bool batteryCurveStepFalls(std::size_t index) {
-  return index + 1U >= kBatteryCurveCount
-             ? true
-             : (kBatteryCurve[index].millivolts > kBatteryCurve[index + 1U].millivolts &&
-                kBatteryCurve[index].percent > kBatteryCurve[index + 1U].percent) &&
-                   batteryCurveStepFalls(index + 1U);
+constexpr bool batteryCurveFalls() {
+  for (std::size_t i = 1; i < kBatteryCurveCount; ++i) {
+    if (kBatteryCurve[i].millivolts >= kBatteryCurve[i - 1].millivolts) return false;
+    if (kBatteryCurve[i].percent >= kBatteryCurve[i - 1].percent) return false;
+  }
+  return true;
 }
-static_assert(batteryCurveStepFalls(0), "battery curve must fall in both voltage and percent");
+static_assert(batteryCurveFalls(), "battery curve must fall in both voltage and percent");
 
 // Outside this range is a bad divider reading, not a cell: it never warns or powers off,
 // so a board without the divider still boots. Cells top out at 4.2 V (4.35 V high-voltage).
@@ -173,22 +172,6 @@ inline uint32_t batteryCapacityUah(uint16_t mah) {
 // capacity.
 inline uint64_t scaleToCapacity(uint64_t value, uint32_t fromUah, uint32_t toUah) {
   return (value * toUah + fromUah / 2U) / fromUah;
-}
-
-inline uint8_t batteryPercentFromMillivolts(uint32_t millivolts) {
-  constexpr std::size_t kPoints = kBatteryCurveCount;
-  if (millivolts >= kBatteryCurve[0].millivolts) return kBatteryCurve[0].percent;
-  for (std::size_t index = 0; index + 1 < kPoints; ++index) {
-    const BatteryCurvePoint& upper = kBatteryCurve[index];
-    const BatteryCurvePoint& lower = kBatteryCurve[index + 1];
-    if (millivolts >= lower.millivolts) {
-      const uint32_t span = upper.millivolts - lower.millivolts;
-      const uint32_t above = millivolts - lower.millivolts;
-      const uint32_t percentSpan = upper.percent - lower.percent;
-      return static_cast<uint8_t>(lower.percent + (above * percentSpan + span / 2U) / span);
-    }
-  }
-  return kBatteryCurve[kPoints - 1].percent;
 }
 
 // The curve segment that holds a share: index of its upper point.

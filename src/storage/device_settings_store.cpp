@@ -38,11 +38,11 @@ bool DeviceSettingsStore::saveCached(const char* key, uint8_t value, int16_t& la
 }
 
 uint8_t DeviceSettingsStore::contrast() const {
-  return constrain(prefs_.getUChar("contrast", hardware::kLcdContrast), 0, kMaxContrast);
+  return min(prefs_.getUChar("contrast", hardware::kLcdContrast), kMaxContrast);
 }
 
 bool DeviceSettingsStore::saveContrast(uint8_t contrast) {
-  return saveCached("contrast", constrain(contrast, 0, kMaxContrast), lastContrast_);
+  return saveCached("contrast", min(contrast, kMaxContrast), lastContrast_);
 }
 
 uint8_t DeviceSettingsStore::backlightMode() const {
