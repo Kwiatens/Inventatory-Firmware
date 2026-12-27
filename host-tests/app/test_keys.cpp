@@ -54,6 +54,23 @@ APP_TEST(test_app_a_second_key_cancels_the_power_off) {
   }
 }
 
+// What opens during the hold must not stay behind "Powering off", where its keys still work.
+APP_TEST(test_app_a_menu_or_a_label_during_the_hold_ends_the_power_off) {
+  for (const bool label : {false, true}) {
+    Bench bench;
+    bench.powerOnAndConnect();
+    if (label) {
+      bench.holdAnd('*', 6000, 2000, [&] { bench.scan("1234"); });
+    } else {
+      bench.holdAndPress('*', 6000, 'C', 2000);
+    }
+    bench.run(1000);
+    TEST_ASSERT_TRUE(bench.isOn());
+    TEST_ASSERT_FALSE(bench.shows("Powering off"));
+    TEST_ASSERT_TRUE(bench.shows(label ? "Code 1234" : "Menu"));
+  }
+}
+
 APP_TEST(test_app_one_hold_of_d_counts_once_whatever_else_is_pressed) {
   Bench bench;
   bench.powerOnAndConnect();

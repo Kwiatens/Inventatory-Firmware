@@ -283,7 +283,11 @@ bool InventatoryScanApp::handleHold(const InventatoryKeyEvent& event) {
       cancelPowerOffWarning();
       return true;
     case InventatoryKeyEventType::PowerOff:
-      if (state_ == State::Idle && !updating()) enterPowerOff();
+      if (state_ == State::Idle && !updating()) {
+        enterPowerOff();
+      } else {
+        cancelPowerOffWarning();
+      }
       return true;
     default:
       return false;

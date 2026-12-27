@@ -65,6 +65,8 @@ class Bench {
   void press(char key) { hold(std::string(1, key), kShortPressMs); }
   // Holds one key or several together, then lets go.
   void hold(const std::string& keys, unsigned long ms);
+  // Holds one key and does something else, afterMs into it.
+  void holdAnd(char held, unsigned long ms, unsigned long afterMs, const std::function<void()>& action);
   // Holds one key and presses another one for a moment, afterMs into it.
   void holdAndPress(char held, unsigned long ms, char pressed, unsigned long afterMs);
   // Scan a code and press the keys that follow, such as "5A".
