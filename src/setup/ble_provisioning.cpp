@@ -260,10 +260,10 @@ void BleProvisioning::setResult(bool success, const String& publicMessage) {
   publishStatus(success ? String("SUCCESS ") + publicMessage : String("FAILED ") + publicMessage);
 }
 
-void BleProvisioning::handleEncryptedWrite(const std::string& value) {
+void BleProvisioning::handleEncryptedWrite(const std::string& requestBytes) {
   // BLE callback context: only records the outcome; service() updates the status on Core 1.
   ProvisionedSettings parsed;
-  if (!parseRequest(value, parsed)) {
+  if (!parseRequest(requestBytes, parsed)) {
     queueStatus("INVALID REQUEST");
     return;
   }
@@ -277,9 +277,9 @@ void BleProvisioning::handleEncryptedWrite(const std::string& value) {
   queueStatus("CONNECTING");
 }
 
-bool BleProvisioning::parseRequest(const std::string& value, ProvisionedSettings& settings) const {
+bool BleProvisioning::parseRequest(const std::string& requestBytes, ProvisionedSettings& settings) const {
   // Version, then SSID, password and token lengths, then the bytes (InventatoryScanBleRequest.h).
-  return parseProvisioningRequest(reinterpret_cast<const uint8_t*>(value.data()), value.size(), settings);
+  return parseProvisioningRequest(reinterpret_cast<const uint8_t*>(requestBytes.data()), requestBytes.size(), settings);
 }
 
 void BleProvisioning::queueStatus(const String& publicMessage) {

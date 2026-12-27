@@ -33,6 +33,8 @@ LOG_CALL = (
 )
 SENSITIVE = (
     r"scan_\.|label\.|decoded\.|tme\.|raw\b|trimmed\b|code\b|openLabel_|lookupCode_|frames_\.frame\(|"
+    r"labelText|lookupCode|eventCode|partName|encodedPartName|manufacturerPartNumber|item\b|itemName|storedItem_|"
+    r"payload_?\b|body_?\b|setupCode|newPasskey|requestBytes|"
     r"wifiPassword|wifiSsid|deviceToken|config_\.token|"
     r"settings\.deviceToken|OTA_PASSWORD|pairingCode|token|password|passkey"
 )

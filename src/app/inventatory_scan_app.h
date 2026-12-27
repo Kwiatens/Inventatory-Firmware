@@ -167,7 +167,7 @@ class InventatoryScanApp {
   DisplayConnectivityState connectivityState() const;
   const char* syncMode() const;
   void logState(const char* reason) const;
-  void setAwaitingQuantity(const String& label);
+  void setAwaitingQuantity(const String& labelText);
   void resetPending();
   void openQuickLabels();
   void showQuickLabels();

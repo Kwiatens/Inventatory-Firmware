@@ -657,8 +657,8 @@ bool InventatoryScanApp::queueEvent(DeviceEventKind kind, const String& code, in
   return true;
 }
 
-void InventatoryScanApp::setAwaitingQuantity(const String& label) {
-  openLabel_ = label;
+void InventatoryScanApp::setAwaitingQuantity(const String& labelText) {
+  openLabel_ = labelText;
   openLabelReadAt_ = millis();
   state_ = State::AwaitQuantity;
 }
