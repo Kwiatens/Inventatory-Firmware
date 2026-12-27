@@ -193,12 +193,6 @@ bool InventatoryScanApp::readTmeBag(const TmeBagLabel& tme, ScannedLabel& label)
 }
 
 void InventatoryScanApp::refuseUnknownLabel(const char* logMessage) {
-  // A nearby code (such as on a TME label) can be read after the scan. While the scan awaits its
-  // quantity, the extra frame is logged and does not replace its screen.
-  if (state_ == State::AwaitQuantity && scan_.code.length() > 0) {
-    deviceLog.println("Ignored unrecognized frame while a scan is pending.");
-    return;
-  }
   showScanRefusal("Scan not recognised. Add the part by hand", logMessage);
 }
 
@@ -628,11 +622,13 @@ void InventatoryScanApp::submitCurrent(bool add) {
   display_.noteStored(item, delta);
 }
 
-// Nothing is queued or added, and the scanner stays ready. The screen shows the short reason;
-// the serial log shows the detail.
+// A label that can't be used. The log says why, and the screen too, unless an amount is open:
+// a bag can carry a second code next to the one that was scanned.
 void InventatoryScanApp::showScanRefusal(const char* screenMessage, const char* logMessage) {
-  display_.showLocalFailure(localFailure("scan-refused", kScanRejectedCode, screenMessage));
   deviceLog.println(logMessage);
+  if (state_ == State::AwaitQuantity) return;
+  resetPending();
+  display_.showLocalFailure(localFailure("scan-refused", kScanRejectedCode, screenMessage));
 }
 
 bool InventatoryScanApp::queueEvent(DeviceEventKind kind, const String& code, int value,

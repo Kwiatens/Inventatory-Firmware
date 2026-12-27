@@ -446,6 +446,37 @@ APP_TEST(test_app_a_bag_stored_without_the_pc_shows_the_name_on_it) {
   TEST_ASSERT_TRUE(bench.everShowedAmount(7, "RES 10K 1%"));
 }
 
+// A bag can carry your own label and the code of another shop, and the module reads both.
+APP_TEST(test_app_a_label_that_cannot_be_used_leaves_the_open_amount_alone) {
+  const std::string tooLong = "PN:0123456789012345678901234567890 MPN:0123456789012345678901234567890";
+  const std::string otherShop = "[)>\x1e" "06\x1d" "1PRC0603FR-0710KL\x1d" "Q5\x1e\x04";
+  for (const bool bag : {false, true}) {
+    Bench bench;
+    bench.powerOnAndConnect();
+    bench.scan("1234");
+    bench.press('5');
+    bench.keepInView(bag ? otherShop : tooLong, bag ? HostScannerModule::Label::DataMatrix : HostScannerModule::Label::Qr, 0);
+    bench.scan("1234");
+    TEST_ASSERT_TRUE(bench.shows("Code 1234"));
+    bench.press('A');
+    bench.run(3000);
+    EXPECT_TEXT("1234:+5", bench.pc.stock());
+  }
+}
+
+// Behind the message no menu is open any more, so its keys do nothing.
+APP_TEST(test_app_a_label_that_cannot_be_used_closes_the_menu) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.press('C');
+  bench.scan("PN:0123456789012345678901234567890 MPN:0123456789012345678901234567890");
+  TEST_ASSERT_TRUE(bench.shows("Label too long"));
+  bench.press('1');
+  TEST_ASSERT_TRUE(bench.shows("Label too long"));
+  bench.press('C');
+  TEST_ASSERT_TRUE(bench.shows("Ready to scan"));
+}
+
 APP_TEST(test_app_labels_that_cannot_be_used_say_why) {
   const struct {
     const char* label;

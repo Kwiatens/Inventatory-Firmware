@@ -81,7 +81,6 @@ class InventatoryScanApp {
   void startScanner();
   void openQueue();
   void handleScan(const String& code);
-  // These three show the reason on the screen when they can't use the label.
   bool readLabel(const String& raw, const String& trimmed, ScannedLabel& label);
   bool readVendorBag(const String& raw, ScannedLabel& label);
   bool readTmeBag(const TmeBagLabel& tme, ScannedLabel& label);
