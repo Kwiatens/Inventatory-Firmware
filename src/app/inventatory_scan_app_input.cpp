@@ -240,28 +240,7 @@ void InventatoryScanApp::handleKey(const InventatoryKeyEvent& event) {
     exitStandby();
     return;
   }
-  switch (event.type) {
-    case InventatoryKeyEventType::ProvisioningReset:
-      // Holding # only opens the confirmation screen; the wipe itself needs A.
-      if (setupMode_ || state_ != State::Idle || powerMode_ == PowerMode::Standby || updating()) return;
-      state_ = State::ConfirmReprovision;
-      reprovisionFromHold_ = true;
-      display_.showResetConfirm();
-      return;
-    // The power-off hold also works in setup (AGENTS.md section 9): deep sleep ends BLE pairing.
-    // One second opens the countdown; release, D or # cancels it; four seconds powers off.
-    case InventatoryKeyEventType::PowerOffWarning:
-      if (state_ == State::Idle && !updating()) startPowerOffWarning();
-      return;
-    case InventatoryKeyEventType::PowerOffCancel:
-      cancelPowerOffWarning();
-      return;
-    case InventatoryKeyEventType::PowerOff:
-      if (state_ == State::Idle && !updating()) enterPowerOff();
-      return;
-    default:
-      break;
-  }
+  if (handleHold(event)) return;
   if (setupMode_) {
     // A key press is the physical confirmation that re-opens BLE pairing after a lockout.
     if (provisioning_.locked() && event.type == InventatoryKeyEventType::Add) provisioning_.rearm();
@@ -284,49 +263,58 @@ void InventatoryScanApp::handleKey(const InventatoryKeyEvent& event) {
     return;
   }
   if (event.type == InventatoryKeyEventType::PowerToggle) {
-    if (state_ != State::Idle) return;
-    if (powerMode_ == PowerMode::Standby) {
-      exitStandby();
-    } else if (!updating()) {
-      // Standby during an update would drop the request but leave the OTA listener open; C cancels it first.
-      enterStandby();
-    }
+    toggleStandby();
     return;
   }
+  handleShortKey(event);
+}
 
+// Returns true if it was a # or * hold, even if the hold did nothing.
+bool InventatoryScanApp::handleHold(const InventatoryKeyEvent& event) {
+  switch (event.type) {
+    case InventatoryKeyEventType::ProvisioningReset:
+      // Holding # only opens the confirmation screen; the wipe itself needs A.
+      if (setupMode_ || state_ != State::Idle || powerMode_ == PowerMode::Standby || updating()) return true;
+      state_ = State::ConfirmReprovision;
+      reprovisionFromHold_ = true;
+      display_.showResetConfirm();
+      return true;
+    // The power-off hold also works in setup (AGENTS.md section 9): deep sleep ends BLE pairing.
+    // One second opens the countdown; release, D or # cancels it; four seconds powers off.
+    case InventatoryKeyEventType::PowerOffWarning:
+      if (state_ == State::Idle && !updating()) startPowerOffWarning();
+      return true;
+    case InventatoryKeyEventType::PowerOffCancel:
+      cancelPowerOffWarning();
+      return true;
+    case InventatoryKeyEventType::PowerOff:
+      if (state_ == State::Idle && !updating()) enterPowerOff();
+      return true;
+    default:
+      return false;
+  }
+}
+
+void InventatoryScanApp::toggleStandby() {
+  if (state_ != State::Idle) return;
+  if (powerMode_ == PowerMode::Standby) {
+    exitStandby();
+  } else if (!updating()) {
+    // Standby turns Wi-Fi off, and the update needs it.
+    enterStandby();
+  }
+}
+
+void InventatoryScanApp::handleShortKey(const InventatoryKeyEvent& event) {
   switch (event.type) {
     case InventatoryKeyEventType::Digit:
       handleDigit(event.value);
       break;
     case InventatoryKeyEventType::CycleCursor:
-      if (state_ == State::QuickLabels && sync_.quickLabels().count > kQuickLabelsPerPage) {
-        ++quickLabelPage_;
-        showQuickLabels();
-      } else if (state_ == State::EnergySaving) {
-        cycleEnergyPage();
-      } else if (state_ == State::AwaitQuantity) {
-        quantity_.cycleCursor();
-        display_.updateQuantity(quantity_.displayText(), quantity_.cursor());
-      } else if (state_ == State::Idle && powerMode_ == PowerMode::Normal && !display_.errorVisible() &&
-                 display_.updateAvailableShown()) {
-        // D on the Ready screen opens the update the desktop offers; A on the next screen installs it.
-        requestOtaUpdate();
-      }
+      handleDKey();
       break;
     case InventatoryKeyEventType::DeleteDigit:
-      if (state_ == State::AwaitQuantity) {
-        quantity_.deleteDigit();
-        display_.updateQuantity(quantity_.displayText(), quantity_.cursor());
-        deviceLog.print("Quantity: ");
-        deviceLog.println(quantity_.displayText().c_str());
-      } else if (state_ == State::AwaitBatteryCapacity) {
-        deleteBatteryCapacityDigit();
-      } else if ((state_ == State::Idle || state_ == State::Menu) && display_.hasProblem()) {
-        // Short #: explain the problem on show, from the main screen or the menu.
-        faultDetailReturn_ = state_;
-        state_ = State::FaultDetail;
-        display_.showFaultDetail();
-      }
+      handleHashKey();
       break;
     case InventatoryKeyEventType::Cancel:
       handleCancel();
@@ -337,6 +325,38 @@ void InventatoryScanApp::handleKey(const InventatoryKeyEvent& event) {
       break;
     default:
       break;
+  }
+}
+
+void InventatoryScanApp::handleDKey() {
+  if (state_ == State::QuickLabels && sync_.quickLabels().count > kQuickLabelsPerPage) {
+    ++quickLabelPage_;
+    showQuickLabels();
+  } else if (state_ == State::EnergySaving) {
+    cycleEnergyPage();
+  } else if (state_ == State::AwaitQuantity) {
+    quantity_.cycleCursor();
+    display_.updateQuantity(quantity_.displayText(), quantity_.cursor());
+  } else if (state_ == State::Idle && powerMode_ == PowerMode::Normal && !display_.errorVisible() &&
+             display_.updateAvailableShown()) {
+    // D on the Ready screen opens the update the desktop offers; A on the next screen installs it.
+    requestOtaUpdate();
+  }
+}
+
+void InventatoryScanApp::handleHashKey() {
+  if (state_ == State::AwaitQuantity) {
+    quantity_.deleteDigit();
+    display_.updateQuantity(quantity_.displayText(), quantity_.cursor());
+    deviceLog.print("Quantity: ");
+    deviceLog.println(quantity_.displayText().c_str());
+  } else if (state_ == State::AwaitBatteryCapacity) {
+    deleteBatteryCapacityDigit();
+  } else if ((state_ == State::Idle || state_ == State::Menu) && display_.hasProblem()) {
+    // Short #: explain the problem on show, from the main screen or the menu.
+    faultDetailReturn_ = state_;
+    state_ = State::FaultDetail;
+    display_.showFaultDetail();
   }
 }
 

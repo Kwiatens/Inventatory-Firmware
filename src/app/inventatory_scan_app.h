@@ -86,6 +86,11 @@ class InventatoryScanApp {
                   const String& manufacturer = String(), const String& manufacturerPartNumber = String(),
                   const String& encodedPartName = String());
   void handleKey(const InventatoryKeyEvent& event);
+  bool handleHold(const InventatoryKeyEvent& event);
+  void toggleStandby();
+  void handleShortKey(const InventatoryKeyEvent& event);
+  void handleDKey();
+  void handleHashKey();
   void handleDigit(char digit);
   void handleCancel();
   void handleAddSubtract(bool add);
