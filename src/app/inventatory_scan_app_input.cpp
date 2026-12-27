@@ -108,98 +108,94 @@ void InventatoryScanApp::handleScan(const String& code) {
     return;
   }
 
-  if (isDataMatrixScan(raw)) {
-    DecodedComponentFields decoded;
-    if (!decodeComponentDataMatrix(raw, decoded)) {
-      refuseUnknownLabel("Rejected non-standard Data Matrix scan.");
-      return;
-    }
-    const auto& lookupCode = decoded.manufacturerPartNumber;
-    const auto& manufacturer = decoded.manufacturer;
-    const auto& encodedPartName = decoded.encodedPartName;
-    // The desktop recognises a DigiKey bag by its -ND part number and a Mouser bag by its line and invoice fields.
-    auto bagCode = digiKeyBagCodeForSync(decoded.auxiliaryPartNumber, lookupCode, kMaximumBagEventCodeBytes);
-    const bool mouserBag = bagCode.length() == 0 && decoded.customerLine.length() > 0;
-    if (mouserBag) bagCode = mouserBagCodeForSync(decoded, kMaximumBagEventCodeBytes);
-    if (bagCode.length() == 0) {
-      showScanRefusal("Not a supported vendor bag. Add the part by hand",
-                      "Rejected Data Matrix scan that no supported vendor bag carries.");
-      return;
-    }
-    const auto forwardedCode = mouserBag ? trimCopy(decoded.auxiliaryPartNumber)
-                                         : (lookupCode.length() > 0 ? lookupCode : encodedPartName);
-    const auto defaultQuantity = decoded.quantity;
-    resetPending();
-    scannedCode_ = forwardedCode;
-    scannedEventCode_ = bagCode;
-    scannedManufacturer_ = manufacturer;
-    scannedManufacturerPartNumber_ = lookupCode;
-    scannedPartName_ = encodedPartName;
-    quantity_.setDefaultValue(defaultQuantity);
-    pendingScanType_ = PendingScanType::ComponentDataMatrix;
-    // Look up by DigiKey part number, or a Mouser bag's P field, which the desktop matches as the part's SKU;
-    // manufacturer number is display only.
-    sync_.startLookup(trimCopy(decoded.auxiliaryPartNumber));
-    setAwaitingQuantity(trimmed);
-    display_.showQuantity("Checking inventory", String("Part ") + scannedCode_,
-                          quantity_.displayText(), quantity_.cursor(), true,
-                          QuantityLookupState::Pending);
-    deviceLog.print("Decoded default quantity: ");
-    deviceLog.println(quantity_.displayText().c_str());
-    deviceLog.println("Enter quantity, then press A to add. C cancels.");
-    return;
-  }
-
-  TmeBagLabel tmeLabel;
-  if (parseTmeBagLabel(trimmed, tmeLabel)) {
-    const auto tmeCode = tmeBagCodeForSync(tmeLabel, kMaximumBagEventCodeBytes);
-    if (tmeCode.length() == 0) {
-      showScanRefusal("Label too long to send. Add the part by hand", "Rejected TME label scan that is too long.");
-      return;
-    }
-    resetPending();
-    scannedCode_ = tmeLabel.manufacturerPartNumber;
-    scannedEventCode_ = tmeCode;
-    quantity_.setDefaultValue(tmeLabel.quantity);
-    pendingScanType_ = PendingScanType::ComponentDataMatrix;
-    // The desktop matches lookups on SKU, which a TME label fills with its TME symbol. The
-    // manufacturer part number is not searched, so it would never find the part.
-    sync_.startLookup(tmeLabel.symbol);
-    setAwaitingQuantity(trimmed);
-    display_.showQuantity("Checking inventory", String("Part ") + scannedCode_,
-                          quantity_.displayText(), quantity_.cursor(), true,
-                          QuantityLookupState::Pending);
-    deviceLog.print("Decoded default quantity: ");
-    deviceLog.println(quantity_.displayText().c_str());
-    deviceLog.println("Enter quantity, then press A to add. C cancels.");
-    return;
-  }
-
-  if (isQrScan(raw) || isQuantityCode(trimmed)) {
-    if (!isStandardMachineCode(trimmed)) {
-      refuseUnknownLabel("Rejected non-standard inventory ID scan.");
-      return;
-    }
-    resetPending();
-    scannedCode_ = trimmed;
-    quantity_.setDefaultValue(1);
-    pendingScanType_ = PendingScanType::InventatoryQuantity;
-    sync_.startLookup(trimmed);
-    setAwaitingQuantity(trimmed);
-    display_.showQuantity("Checking inventory", String("Code ") + trimmed,
-                          quantity_.displayText(), quantity_.cursor(), false,
-                          QuantityLookupState::Pending);
+  ScannedLabel label;
+  if (!readLabel(raw, trimmed, label)) return;
+  resetPending();
+  scan_ = label;
+  quantity_.setDefaultValue(label.quantity);
+  sync_.startLookup(label.lookupCode);
+  setAwaitingQuantity(trimmed);
+  display_.showQuantity("Checking inventory", String(label.vendorBag ? "Part " : "Code ") + label.code,
+                        quantity_.displayText(), quantity_.cursor(), label.vendorBag, QuantityLookupState::Pending);
+  if (!label.vendorBag) {
     deviceLog.println("Enter quantity, then press A to add or B to subtract. C cancels.");
     return;
   }
+  deviceLog.print("Decoded default quantity: ");
+  deviceLog.println(quantity_.displayText().c_str());
+  deviceLog.println("Enter quantity, then press A to add. C cancels.");
+}
 
-  refuseUnknownLabel("Rejected unrecognized scanner data.");
+bool InventatoryScanApp::readLabel(const String& raw, const String& trimmed, ScannedLabel& label) {
+  if (isDataMatrixScan(raw)) return readVendorBag(raw, label);
+  TmeBagLabel tme;
+  if (parseTmeBagLabel(trimmed, tme)) return readTmeBag(tme, label);
+  if (!isQrScan(raw) && !isQuantityCode(trimmed)) {
+    refuseUnknownLabel("Rejected unrecognized scanner data.");
+    return false;
+  }
+  if (!isStandardMachineCode(trimmed)) {
+    refuseUnknownLabel("Rejected non-standard inventory ID scan.");
+    return false;
+  }
+  label.code = trimmed;
+  label.lookupCode = trimmed;
+  return true;
+}
+
+bool InventatoryScanApp::readVendorBag(const String& raw, ScannedLabel& label) {
+  DecodedComponentFields decoded;
+  if (!decodeComponentDataMatrix(raw, decoded)) {
+    refuseUnknownLabel("Rejected non-standard Data Matrix scan.");
+    return false;
+  }
+  // The desktop recognises a DigiKey bag by its -ND part number and a Mouser bag by its line and invoice fields.
+  label.eventCode = digiKeyBagCodeForSync(decoded.auxiliaryPartNumber, decoded.manufacturerPartNumber,
+                                          kMaximumBagEventCodeBytes);
+  const bool mouserBag = label.eventCode.length() == 0 && decoded.customerLine.length() > 0;
+  if (mouserBag) label.eventCode = mouserBagCodeForSync(decoded, kMaximumBagEventCodeBytes);
+  if (label.eventCode.length() == 0) {
+    showScanRefusal("Not a supported vendor bag. Add the part by hand",
+                    "Rejected Data Matrix scan that no supported vendor bag carries.");
+    return false;
+  }
+  label.vendorBag = true;
+  label.manufacturer = decoded.manufacturer;
+  label.manufacturerPartNumber = decoded.manufacturerPartNumber;
+  label.partName = decoded.encodedPartName;
+  label.quantity = decoded.quantity;
+  // Look up by DigiKey part number, or a Mouser bag's P field, which the desktop matches as the part's SKU;
+  // manufacturer number is display only.
+  label.lookupCode = trimCopy(decoded.auxiliaryPartNumber);
+  if (mouserBag) {
+    label.code = label.lookupCode;
+  } else if (decoded.manufacturerPartNumber.length() > 0) {
+    label.code = decoded.manufacturerPartNumber;
+  } else {
+    label.code = decoded.encodedPartName;
+  }
+  return true;
+}
+
+bool InventatoryScanApp::readTmeBag(const TmeBagLabel& tme, ScannedLabel& label) {
+  label.eventCode = tmeBagCodeForSync(tme, kMaximumBagEventCodeBytes);
+  if (label.eventCode.length() == 0) {
+    showScanRefusal("Label too long to send. Add the part by hand", "Rejected TME label scan that is too long.");
+    return false;
+  }
+  label.vendorBag = true;
+  label.code = tme.manufacturerPartNumber;
+  label.quantity = tme.quantity;
+  // The desktop matches lookups on SKU, which a TME label fills with its TME symbol. The
+  // manufacturer part number is not searched, so it would never find the part.
+  label.lookupCode = tme.symbol;
+  return true;
 }
 
 void InventatoryScanApp::refuseUnknownLabel(const char* logMessage) {
   // A nearby code (such as on a TME label) can be read after the scan. While the scan awaits its
   // quantity, the extra frame is logged and does not replace its screen.
-  if (state_ == State::AwaitQuantity && scannedCode_.length() > 0) {
+  if (state_ == State::AwaitQuantity && scan_.code.length() > 0) {
     deviceLog.println("Ignored unrecognized frame while a scan is pending.");
     return;
   }
@@ -517,15 +513,15 @@ void InventatoryScanApp::handleAddSubtract(bool add) {
       deviceLog.println("No scanned code to submit.");
       return;
   }
-  if (scannedCode_.length() == 0) {
+  if (scan_.code.length() == 0) {
     deviceLog.println("No scanned code to submit.");
     return;
   }
-  if (pendingScanType_ == PendingScanType::ComponentDataMatrix && !add) {
+  if (scan_.vendorBag && !add) {
     deviceLog.println("Component scans use A to confirm the quantity.");
     return;
   }
-  submitCurrent(add ? 'A' : 'B');
+  submitCurrent(add);
 }
 
 void InventatoryScanApp::confirmReprovision() {
@@ -590,33 +586,24 @@ void InventatoryScanApp::confirmDiscard() {
   }
 }
 
-void InventatoryScanApp::submitCurrent(char action) {
-  if (pendingScanType_ == PendingScanType::ComponentDataMatrix) {
-    if (action != 'A') {
-      deviceLog.println("Component scans require A to confirm.");
-      return;
-    }
-
-    const auto quantity = quantity_.consume(true);
-    const auto queued = queueEvent(DeviceEventKind::InventoryReceive,
-                                   scannedEventCode_.length() > 0 ? scannedEventCode_ : scannedCode_, quantity,
-                                   scannedManufacturer_, scannedManufacturerPartNumber_,
-                                   scannedPartName_);
-    const String item = scannedPartName_.length() > 0 ? scannedPartName_ : scannedCode_;
-    resetPending();
-    if (!queued) return;  // The failure screen is already showing.
-    deviceLog.print("Queued decoded-component quantity ");
-    deviceLog.println(String(quantity).c_str());
-    returnToReady();
-    display_.noteStored(item, quantity);
-    return;
+void InventatoryScanApp::submitCurrent(bool add) {
+  const ScannedLabel label = scan_;
+  const auto delta = quantity_.consume(add);
+  bool queued = false;
+  if (label.vendorBag) {
+    queued = queueEvent(DeviceEventKind::InventoryReceive, label.eventCode, delta, label.manufacturer,
+                        label.manufacturerPartNumber, label.partName);
+  } else {
+    queued = queueEvent(DeviceEventKind::InventoryAdjust, label.code, delta);
   }
-
-  const auto delta = quantity_.consume(action == 'A');
-  const auto queued = queueEvent(DeviceEventKind::InventoryAdjust, scannedCode_, delta);
-  const String item = String("Code ") + scannedCode_;
   resetPending();
   if (!queued) return;  // The failure screen is already showing.
+  String item = String("Code ") + label.code;
+  if (label.vendorBag) {
+    item = label.partName.length() > 0 ? label.partName : label.code;
+    deviceLog.print("Queued decoded-component quantity ");
+    deviceLog.println(String(delta).c_str());
+  }
   returnToReady();
   display_.noteStored(item, delta);
 }
@@ -656,16 +643,11 @@ void InventatoryScanApp::setAwaitingQuantity(const String& label) {
 }
 
 void InventatoryScanApp::resetPending() {
-  scannedCode_.clear();
-  scannedEventCode_.clear();
-  scannedManufacturer_.clear();
-  scannedManufacturerPartNumber_.clear();
-  scannedPartName_.clear();
+  scan_ = {};
   quantity_.clear();
   sync_.endLookup();
   sync_.cancelPrint();
   state_ = State::Idle;
-  pendingScanType_ = PendingScanType::None;
 }
 
 }  // namespace inventatory_scan

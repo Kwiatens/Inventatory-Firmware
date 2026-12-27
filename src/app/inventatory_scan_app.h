@@ -58,13 +58,27 @@ class InventatoryScanApp {
     Standby,
   };
 
-  enum class PendingScanType {
-    None,
-    InventatoryQuantity,
-    ComponentDataMatrix,
+  // What a scanned label says.
+  struct ScannedLabel {
+    // From DigiKey, Mouser or TME. Otherwise it's an Inventatory label.
+    bool vendorBag = false;
+    // The part number on a vendor bag, or the number of an Inventatory label.
+    String code;
+    // What the PC gets instead of the code when it's a vendor bag.
+    String eventCode;
+    String manufacturer;
+    String manufacturerPartNumber;
+    String partName;
+    int quantity = 1;
+    // What the PC searches for to find the name of the part.
+    String lookupCode;
   };
 
   void handleScan(const String& code);
+  // These three show the reason on the screen when they can't use the label.
+  bool readLabel(const String& raw, const String& trimmed, ScannedLabel& label);
+  bool readVendorBag(const String& raw, ScannedLabel& label);
+  bool readTmeBag(const TmeBagLabel& tme, ScannedLabel& label);
   void pollScanner();
   void showScanRefusal(const char* screenMessage, const char* logMessage);
   void refuseUnknownLabel(const char* logMessage);
@@ -137,7 +151,7 @@ class InventatoryScanApp {
   void cancelPowerOffWarning();
   String batteryEstimateText() const;
   bool canShowBatteryCard() const;
-  void submitCurrent(char action);
+  void submitCurrent(bool add);
   void updateConnectivityDisplay();
   bool scannerFaulted() const;
   DisplayConnectivityState connectivityState() const;
@@ -240,16 +254,10 @@ class InventatoryScanApp {
   // The whole text of the label whose amount is open, and when the module last read it.
   String openLabel_;
   unsigned long openLabelReadAt_ = 0;
-  String scannedCode_;
-  // Vendor bag main code, sent as the event code. Empty when not a vendor bag.
-  String scannedEventCode_;
-  String scannedManufacturer_;
-  String scannedManufacturerPartNumber_;
-  String scannedPartName_;
+  ScannedLabel scan_;
   State state_ = State::Idle;
   // The screen the fault details were opened from, so C returns to it.
   State faultDetailReturn_ = State::Idle;
-  PendingScanType pendingScanType_ = PendingScanType::None;
   PowerMode powerMode_ = PowerMode::Normal;
   // Re-pair confirmation opened by holding #; C returns to Ready.
   bool reprovisionFromHold_ = false;

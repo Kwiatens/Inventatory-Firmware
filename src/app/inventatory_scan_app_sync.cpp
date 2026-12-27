@@ -30,9 +30,7 @@ void InventatoryScanApp::showNews() {
       display_.updateQuantityLookup(news.partName, QuantityLookupState::Found);
       break;
     case PcSync::Lookup::NotFound:
-      display_.updateQuantityLookup(pendingScanType_ == PendingScanType::ComponentDataMatrix
-                                        ? String("Not in inventory")
-                                        : String("Unknown inventory ID"),
+      display_.updateQuantityLookup(scan_.vendorBag ? String("Not in inventory") : String("Unknown inventory ID"),
                                     QuantityLookupState::NotFound);
       break;
     case PcSync::Lookup::Unavailable:
