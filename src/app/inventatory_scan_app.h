@@ -74,6 +74,12 @@ class InventatoryScanApp {
     String lookupCode;
   };
 
+  // The steps of begin(), in this order.
+  void loadDeviceSettings();
+  // Switches off again if the battery is too empty.
+  void startBattery();
+  void startScanner();
+  void openQueue();
   void handleScan(const String& code);
   // These three show the reason on the screen when they can't use the label.
   bool readLabel(const String& raw, const String& trimmed, ScannedLabel& label);

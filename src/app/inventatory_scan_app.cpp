@@ -79,18 +79,37 @@ void InventatoryScanApp::begin() {
   battery_.begin();
   display_.playBootSplash(kBootSplashHoldMs);
   keypadInit();
+  loadDeviceSettings();
+  startBattery();
+  startScanner();
+  display_.showBoot({});
+  display_.tick();
+  openQueue();
+  if (!paired) {
+    openPairing("BLE READY");
+    return;
+  }
+  if (beginNormalRuntime()) return;
+  deviceLog.println("Normal runtime initialization failed; returning to BLE setup");
+  enterSetupAfterRuntimeFailure();
+}
+
+void InventatoryScanApp::loadDeviceSettings() {
   if (!deviceSettings_.begin()) {
     deviceLog.println("Device settings storage unavailable; using default contrast.");
-  } else {
-    lcdContrast_ = deviceSettings_.contrast();
-    display_.setContrast(lcdContrast_);
-    backlightMode_ = backlightModeFromStored(deviceSettings_.backlightMode());
-    energySavingOn_ = deviceSettings_.energySavingEnabled();
-    dockMode_ = deviceSettings_.dockModeEnabled();
-    sleepDelay_ = sleepDelayFromStored(deviceSettings_.sleepDelay());
-    powerOffDelay_ = powerOffDelayFromStored(deviceSettings_.powerOffDelay());
-    batteryCapacity_ = batteryCapacityFromStored(deviceSettings_.batteryCapacity());
+    return;
   }
+  lcdContrast_ = deviceSettings_.contrast();
+  display_.setContrast(lcdContrast_);
+  backlightMode_ = backlightModeFromStored(deviceSettings_.backlightMode());
+  energySavingOn_ = deviceSettings_.energySavingEnabled();
+  dockMode_ = deviceSettings_.dockModeEnabled();
+  sleepDelay_ = sleepDelayFromStored(deviceSettings_.sleepDelay());
+  powerOffDelay_ = powerOffDelayFromStored(deviceSettings_.powerOffDelay());
+  batteryCapacity_ = batteryCapacityFromStored(deviceSettings_.batteryCapacity());
+}
+
+void InventatoryScanApp::startBattery() {
   // Gauge resumes from the state saved at power-off; a first boot uses the voltage. The capacity is set first,
   // because the stored charge is a share of it.
   BatteryGaugeState storedBattery;
@@ -125,6 +144,9 @@ void InventatoryScanApp::begin() {
     powerOffWithNotice(bootPercent <= kBatteryCriticalPercent ? String("Battery empty") : String("Battery low"),
                        String("Charge to power on"));
   }
+}
+
+void InventatoryScanApp::startScanner() {
   if (!scanner_.begin(9600)) {
     deviceLog.println("Scanner initialization failed; verify the GM65 connection and profile.");
     display_.showBoot("Scanner error", kScannerFaultCode);
@@ -132,10 +154,9 @@ void InventatoryScanApp::begin() {
     delay(2000);
   }
   scanner_.flushInput();
-  display_.showBoot({});
-  display_.tick();
-  powerMode_ = PowerMode::Normal;
+}
 
+void InventatoryScanApp::openQueue() {
   display_.setQueueCapacity(OutboxStore::kCapacity);
   // A new or erased outbox starts at a random sequence point, so event ids cannot repeat.
   if (!ensureQueuePartition() ||
@@ -143,24 +164,17 @@ void InventatoryScanApp::begin() {
     // The previous image still has its queue, so an update that cannot store scans must not stay.
     rejectRunningFirmware("the scan queue cannot be opened");
     deviceLog.println("Outbox storage unavailable; scans cannot be queued until NVS recovers.");
-  } else {
-    if (!outbox_.load()) {
-      deviceLog.println("The stored scans cannot be read.");
-    }
-    if (outbox_.deviceId() != link_.deviceId()) {
-      deviceLog.println("Queued scans belong to the previous device id; keeping it until they are sent.");
-      link_.setDeviceId(outbox_.deviceId());
-    }
-    deviceLog.printf("Outbox ready: %u queued, %u free NVS entries.\r\n", static_cast<unsigned>(outbox_.size()),
-                  static_cast<unsigned>(outbox_.freeStorageEntries()));
-  }
-  if (!paired) {
-    openPairing("BLE READY");
     return;
   }
-  if (beginNormalRuntime()) return;
-  deviceLog.println("Normal runtime initialization failed; returning to BLE setup");
-  enterSetupAfterRuntimeFailure();
+  if (!outbox_.load()) {
+    deviceLog.println("The stored scans cannot be read.");
+  }
+  if (outbox_.deviceId() != link_.deviceId()) {
+    deviceLog.println("Queued scans belong to the previous device id; keeping it until they are sent.");
+    link_.setDeviceId(outbox_.deviceId());
+  }
+  deviceLog.printf("Outbox ready: %u queued, %u free NVS entries.\r\n", static_cast<unsigned>(outbox_.size()),
+                static_cast<unsigned>(outbox_.freeStorageEntries()));
 }
 
 void InventatoryScanApp::loop() {

@@ -90,6 +90,17 @@ class RequestCallbacks final : public BLECharacteristicCallbacks {
   BleProvisioning& owner_;
 };
 
+void forgetBondedDevices() {
+  int count = esp_ble_get_bond_device_num();
+  if (count <= 0) return;
+  auto* devices = static_cast<esp_ble_bond_dev_t*>(malloc(sizeof(esp_ble_bond_dev_t) * count));
+  if (devices == nullptr) return;
+  if (esp_ble_get_bond_device_list(&count, devices) == ESP_OK) {
+    for (int i = 0; i < count; ++i) esp_ble_remove_bond_device(devices[i].bd_addr);
+  }
+  free(devices);
+}
+
 }  // namespace
 
 bool BleProvisioning::begin(const String& deviceId) {
@@ -114,18 +125,7 @@ bool BleProvisioning::begin(const String& deviceId) {
   // Drawn after init, so the Bluetooth radio feeds the hardware random number generator.
   pairingCode_ = newPasskey();
   // Drop earlier bonds: a bonded peer could reconnect without the passkey on screen.
-  {
-    int bondCount = esp_ble_get_bond_device_num();
-    if (bondCount > 0) {
-      auto* bonded = static_cast<esp_ble_bond_dev_t*>(malloc(sizeof(esp_ble_bond_dev_t) * bondCount));
-      if (bonded != nullptr) {
-        if (esp_ble_get_bond_device_list(&bondCount, bonded) == ESP_OK) {
-          for (int i = 0; i < bondCount; ++i) esp_ble_remove_bond_device(bonded[i].bd_addr);
-        }
-        free(bonded);
-      }
-    }
-  }
+  forgetBondedDevices();
   // Raise the MTU so the request (SSID, password, token) fits one write, avoiding ambiguous
   // prepared-write completion on desktop BLE stacks.
   BLEDevice::setMTU(247);
