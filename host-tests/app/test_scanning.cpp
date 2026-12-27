@@ -378,6 +378,101 @@ APP_TEST(test_app_a_digikey_bag_brings_its_part_number_and_its_amount) {
   TEST_ASSERT_TRUE(booked.code.find("311-10.0KHRCT-ND") != std::string::npos);
 }
 
+APP_TEST(test_app_the_name_of_a_digikey_part_comes_from_its_digikey_number) {
+  Bench bench;
+  bench.pc.nameItem("311-10.0KHRCT-ND", "Resistor 10k");
+  bench.powerOnAndConnect();
+  bench.scanBag(digiKeyBag(50));
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.shows("Resistor 10k"));
+}
+
+// A Mouser bag has no Mouser number on it, only the number of the manufacturer.
+APP_TEST(test_app_a_mouser_bag_is_booked_with_its_line_and_invoice) {
+  Bench bench;
+  bench.pc.nameItem("74279226101", "Ferrite bead");
+  bench.powerOnAndConnect();
+  bench.scanBag("[)>\x1e" "06\x1d" "K35194\x1d" "14K003\x1d" "P74279226101\x1d" "Q3\x1d" "11K088863023\x1d" "4LTW\x1d"
+                "1VWurth\x1e\x04");
+  TEST_ASSERT_TRUE(bench.everShowed("Part 74279226101"));
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.shows("Ferrite bead"));
+  bench.press('A');
+  bench.run(3000);
+  TEST_ASSERT_EQUAL_INT(1, bench.pc.bookings().size());
+  const auto booked = bench.pc.bookings().front();
+  EXPECT_TEXT("inventory.receive", booked.type);
+  TEST_ASSERT_EQUAL_INT(3, booked.value);
+  for (const char* field : {"14K003", "11K088863023", "P74279226101", "1VWurth"}) {
+    TEST_ASSERT_TRUE_MESSAGE(booked.code.find(field) != std::string::npos, field);
+  }
+}
+
+// Inventatory finds a TME part by its TME number. The number of the manufacturer finds nothing.
+APP_TEST(test_app_the_name_of_a_tme_part_comes_from_its_tme_number) {
+  Bench bench;
+  bench.pc.nameItem("ZL262-40SG", "Socket 40 pin");
+  bench.powerOnAndConnect();
+  bench.scan("QTY:5 PN:ZL262-40SG MPN:DS1023-1*40S21");
+  TEST_ASSERT_TRUE(bench.everShowed("Part DS1023-1*40S21"));
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.shows("Socket 40 pin"));
+  bench.press('A');
+  bench.run(3000);
+  EXPECT_TEXT("PN:ZL262-40SG MPN:DS1023-1*40S21:+5", bench.pc.stock());
+}
+
+APP_TEST(test_app_a_bag_without_a_manufacturer_number_shows_the_name_on_it) {
+  Bench bench;
+  bench.wifi(false);
+  bench.powerOn();
+  bench.run(2000);
+  bench.scanBag("[)>\x1e" "06\x1d" "P311-10.0KHRCT-ND\x1d" "20PRES 10K 1%\x1d" "Q7\x1e\x04");
+  TEST_ASSERT_TRUE(bench.everShowed("Part RES 10K 1%"));
+  bench.press('A');
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.everShowedAmount(7, "RES 10K 1%"));
+}
+
+APP_TEST(test_app_a_bag_stored_without_the_pc_shows_the_name_on_it) {
+  Bench bench;
+  bench.pcRunning(false);
+  bench.powerOn();
+  bench.run(10000);
+  bench.scanBag("[)>\x1e" "06\x1d" "P311-10.0KHRCT-ND\x1d" "1PRC0603FR-0710KL\x1d" "20PRES 10K 1%\x1d" "Q7\x1e\x04");
+  bench.run(1000);
+  bench.press('A');
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.everShowedAmount(7, "RES 10K 1%"));
+}
+
+APP_TEST(test_app_labels_that_cannot_be_used_say_why) {
+  const struct {
+    const char* label;
+    HostScannerModule::Label kind;
+    const char* reason;
+  } cases[] = {
+      {"[)>\x1e" "06\x1d" "1PRC0603FR-0710KL\x1d" "Q5\x1e\x04", HostScannerModule::Label::DataMatrix, "Not a supported vendor"},
+      {"PN:0123456789012345678901234567890 MPN:0123456789012345678901234567890", HostScannerModule::Label::Qr,
+       "Label too long"},
+      {"]d2 something else", HostScannerModule::Label::DataMatrix, "Scan not recognised"},
+      {"]Q3shelf 7", HostScannerModule::Label::Qr, "Scan not recognised"},
+      {"shelf 7", HostScannerModule::Label::Qr, "Scan not recognised"},
+  };
+  for (const auto& bad : cases) {
+    Bench bench;
+    bench.powerOnAndConnect();
+    bench.keepInView(bad.label, bad.kind, 0);
+    bench.run(500);
+    TEST_ASSERT_TRUE_MESSAGE(bench.shows(kScanRejectedCode), bad.label);
+    TEST_ASSERT_TRUE_MESSAGE(bench.shows(bad.reason), bad.label);
+    bench.press('A');
+    bench.run(3000);
+    EXPECT_TEXT("", bench.pc.stock());
+    EXPECT_TEXT("", bench.queue());
+  }
+}
+
 APP_TEST(test_app_a_bag_that_cannot_be_saved_is_refused) {
   Bench bench;
   bench.powerOnAndConnect();
