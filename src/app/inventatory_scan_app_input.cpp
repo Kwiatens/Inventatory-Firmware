@@ -84,10 +84,11 @@ void InventatoryScanApp::handleScan(const String& code) {
   noteUserActivity();
   // A scan dismisses a countdown warning, then is handled as usual.
   dismissEnergyWarning();
-  if (!scanMayInterruptUi(setupMode_, powerMode_ == PowerMode::Standby,
-                          updating(),
-                          state_ == State::ConfirmReprovision || state_ == State::ConfirmDiscard || state_ == State::ConfirmRepair,
-                          state_ == State::PrintingLabel)) {
+  const bool standby = powerMode_ == PowerMode::Standby;
+  const bool asksForConfirmation = state_ == State::ConfirmReprovision || state_ == State::ConfirmDiscard ||
+                                   state_ == State::ConfirmRepair;
+  const bool printing = state_ == State::PrintingLabel;
+  if (!scanMayInterruptUi(setupMode_, standby, updating(), asksForConfirmation, printing)) {
     deviceLog.println("Scan ignored while the current operation blocks scanning.");
     return;
   }
@@ -101,8 +102,9 @@ void InventatoryScanApp::handleScan(const String& code) {
   }
   // The module reads a label again every 2 s while it stays in view, and that must not undo the typed amount.
   // After a longer gap somebody scanned it again on purpose, to start over.
-  const bool stillInView = trimmed == openLabel_ && millis() - openLabelReadAt_ < kLabelInViewMs;
-  if (state_ == State::AwaitQuantity && stillInView) {
+  const bool sameLabel = trimmed == openLabel_;
+  const bool readJustNow = millis() - openLabelReadAt_ < kLabelInViewMs;
+  if (state_ == State::AwaitQuantity && sameLabel && readJustNow) {
     openLabelReadAt_ = millis();
     deviceLog.println("Ignored the label whose amount is open.");
     return;
