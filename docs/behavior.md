@@ -43,8 +43,9 @@ What the scanner does, as the user sees it.
   charger LED is dark. A bolt sits left of the battery icon while the dock supplies power. The dock connect and
   disconnect show a short full-screen card (`showBatteryCard`); it appears on the Ready screen only.
 - **Top bar fault mark**: A two-pixel `!` sits at the right corner of the top bar while the scanner module
-  does not answer (`Gm65Scanner::failing`). The firmware keeps trying, so it goes away by itself. While it shows, the main
-  screen and the menu offer `# Fault info`, and that screen gives the code (`kScannerFaultCode`, `SCN-01`) and what to check.
+  does not answer or refuses a setting that it needs for reading labels (`Gm65Scanner::failing`). Labels that still
+  arrive work as usual. The firmware keeps trying a module that is silent, and asks the other one again after a standby.
+  While the mark shows, the main screen and the menu offer `# Fault info`, and that screen gives the code (`kScannerFaultCode`, `SCN-01`) and what to check.
   The mark is drawn for any standing problem (`problemMark`), not only the scanner.
 - **Standing problems**: The scanner, an unreadable queue (`STO-03`), a blocked sync (`SYN-01`) and a
   battery reading that cannot be trusted (`PWR-01`) each have a code. While several stand, the main screen

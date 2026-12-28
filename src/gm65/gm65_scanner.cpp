@@ -35,13 +35,16 @@ void Gm65Scanner::wake() {
 void Gm65Scanner::service() {
   if (!open_ || setup_.done()) return;
   const bool wasFailing = setup_.failing();
-  while (!setup_.done() && serial_.available() > 0) setup_.receive(static_cast<uint8_t>(serial_.read()), millis());
+  while (!setup_.done() && !setup_.silent() && serial_.available() > 0) {
+    setup_.receive(static_cast<uint8_t>(serial_.read()), millis());
+  }
   uint8_t command[Gm65Setup::kLongestCommand];
   const std::size_t length = setup_.next(millis(), command);
   if (length > 0) serial_.write(command, length);
-  if (setup_.failing() && !wasFailing) deviceLog.println("GM65 does not answer or refuses a setting");
+  if (setup_.failing() && !wasFailing) deviceLog.println("GM65 does not answer or refuses a setting that it needs");
   if (setup_.done()) {
-    deviceLog.printf("GM65 ready after %lu ms, %u settings corrected\r\n", millis() - wokenAt_, setup_.corrected());
+    deviceLog.printf("GM65 ready after %lu ms, %u settings corrected, %u missing\r\n", millis() - wokenAt_,
+                     setup_.corrected(), setup_.missing());
   }
 }
 
@@ -51,11 +54,19 @@ bool Gm65Scanner::failing() const {
 
 bool Gm65Scanner::poll(String& code) {
   code.clear();
-  if (!open_ || !setup_.done()) return false;
+  if (!open_ || (!setup_.done() && !setup_.silent())) return false;
   while (serial_.available() > 0) {
     const int raw = serial_.read();
     if (raw < 0) {
       break;
+    }
+    // With a broken wire the module hears no command, but its labels still arrive.
+    if (setup_.silent()) {
+      setup_.receive(static_cast<uint8_t>(raw), millis());
+      if (!setup_.silent()) {
+        frames_.reset();
+        return false;
+      }
     }
     // A frame is reported only once its CR, LF or end-of-transmission terminator arrives.
     const auto event = frames_.feed(static_cast<uint8_t>(raw), millis());

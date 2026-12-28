@@ -38,10 +38,11 @@ bool HostScannerModule::working() const { return connected && !asleep && host_ta
 
 void HostScannerModule::receive(const uint8_t* bytes, std::size_t length) {
   const Guard guard(mutex);
-  if (!connected) return;
+  if (!connected || !hears) return;
   for (std::size_t index = 0; index < length; ++index) {
     const uint8_t byte = bytes[index];
     if (asleep && wakesInMs > 0) workingFrom_ = host_tasks::uptime() + wakesInMs;
+    if (asleep && reloadsOnWake) settings = saved;
     asleep = false;
     if (!working()) continue;
     if (ignoredBytes_ > 0) {
@@ -51,7 +52,7 @@ void HostScannerModule::receive(const uint8_t* bytes, std::size_t length) {
     command_.push_back(byte);
     if (command_[0] != 0x7E || (command_.size() == 2 && byte != 0x00)) command_.clear();
     if (command_.size() < kGm65ZoneCommandLength) continue;
-    execute(command_);
+    if (!loses || !loses()) execute(command_);
     command_.clear();
   }
 }
@@ -76,15 +77,15 @@ void HostScannerModule::execute(const std::vector<uint8_t>& command) {
     if (confirmsSaves) answer({0x00}, kSaveMs);
     return;
   }
-  if (address == refuses) {
-    answer({0x01}, kAnswerMs);
+  if (address == oddAddress) {
+    if (odd != Odd::SaysNothing) answer({static_cast<uint8_t>(odd == Odd::AnswersError ? 0x01 : 0x00)}, kAnswerMs);
     return;
   }
   if (address == kGm65FunctionZone) {
     asleep = value == kGm65DeepSleep;
   } else if (address == kAllTypes) {
     for (const uint16_t barcode : kBarcodeTypes) settings[barcode] = value == 0x02 ? 0x01 : 0x00;
-  } else if (address != keepsItsOwn) {
+  } else {
     settings[address] = value;
   }
   answer({0x00}, kAnswerMs);
@@ -96,7 +97,7 @@ void HostScannerModule::answer(const std::vector<uint8_t>& values, unsigned long
   const uint16_t crc = gm65Crc16(reply.data() + 2, reply.size() - 2);
   reply.push_back(static_cast<uint8_t>(crc >> 8U));
   reply.push_back(static_cast<uint8_t>(crc & 0xFFU));
-  if (!portOpen) return;
+  if (!portOpen || (loses && loses())) return;
   for (const uint8_t byte : reply) toChip_.emplace_back(host_tasks::uptime() + afterMs, byte);
 }
 

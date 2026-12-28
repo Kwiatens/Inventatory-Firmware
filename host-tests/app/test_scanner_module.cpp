@@ -10,6 +10,8 @@
 #include "InventatoryScanGm65Frame.h"
 #include "config/config.h"
 
+#include <random>
+
 using namespace inventatory_scan;
 
 namespace {
@@ -50,67 +52,134 @@ APP_TEST(test_app_one_wrong_setting_is_corrected_and_the_others_stay) {
   TEST_ASSERT_TRUE(right == hostBoard().scanner.saved);
 }
 
-// A clone may not know every setting. The mark stays, because nobody knows what the missing one changes.
-APP_TEST(test_app_a_module_that_refuses_a_setting_still_reads) {
-  for (const int refused : {0x0005, 0x0051, 0x0060}) {
+void standbyAndBack(Bench& bench) {
+  bench.hold("D", 2300);
+  bench.run(3000);
+  bench.hold("D", 2300);
+  bench.run(1500);
+}
+
+constexpr HostScannerModule::Odd kOddKinds[] = {HostScannerModule::Odd::AnswersError, HostScannerModule::Odd::KeepsItsOwn,
+                                                HostScannerModule::Odd::SaysNothing};
+
+APP_TEST(test_app_a_module_without_some_settings_still_reads) {
+  for (const auto odd : kOddKinds) {
+    for (const int address : {0x0005, 0x0051}) {
+      Bench bench;
+      auto& module = hostBoard().scanner;
+      module.odd = odd;
+      module.oddAddress = address;
+      module.saved[static_cast<uint16_t>(address)] = module.settings[static_cast<uint16_t>(address)] = 0x02;
+      bench.powerOnAndConnect();
+      bench.run(8000);
+      TEST_ASSERT_TRUE(reads(bench, "1234"));
+      TEST_ASSERT_EQUAL_HEX8(0x21, module.saved[0x0060]);
+      for (int round = 0; round < 3; ++round) {
+        standbyAndBack(bench);
+        bench.run(2000);
+        TEST_ASSERT_TRUE(reads(bench, "5678"));
+      }
+      // Every save wears out the module's flash.
+      TEST_ASSERT_EQUAL_INT(1, module.saves);
+      TEST_ASSERT_FALSE(bench.everShowed(kScannerFaultCode));
+    }
+  }
+}
+
+// Without these no label arrives, so somebody has to hear about it.
+APP_TEST(test_app_a_module_that_cannot_read_labels_gets_the_mark) {
+  for (const auto odd : kOddKinds) {
+    for (const int address : {0x0000, 0x003F, 0x0054, 0x0060}) {
+      Bench bench;
+      hostBoard().scanner.odd = odd;
+      hostBoard().scanner.oddAddress = address;
+      bench.powerOn();
+      TEST_ASSERT_TRUE_MESSAGE(bench.runUntil([&] { return bench.shows(kScannerFaultCode); }, 10000),
+                               std::to_string(address).c_str());
+    }
+  }
+}
+
+APP_TEST(test_app_a_module_that_knows_fewer_commands_still_reads) {
+  using Missing = void (*)(HostScannerModule&);
+  const Missing missing[] = {[](HostScannerModule& module) { module.sendsAllSettings = false; },
+                             [](HostScannerModule& module) { module.oddAddress = kGm65FunctionZone; }};
+  for (const Missing miss : missing) {
     Bench bench;
-    bench.powerOn();
+    bench.powerOnAndConnect();
     bench.run(5000);
-    hostBoard().scanner.saved[static_cast<uint16_t>(refused)] ^= 0x02U;
-    hostBoard().scanner.saved[0x003F] = 0x00;
-    hostBoard().scanner.refuses = refused;
+    miss(hostBoard().scanner);
     bench.cutPower();
     bench.powerOn();
-    bench.run(5000);
-    TEST_ASSERT_TRUE(bench.shows(kScannerFaultCode));
-    TEST_ASSERT_EQUAL_HEX8(0x01, hostBoard().scanner.saved[0x003F]);
-    // Without its tail no label ends, so nothing can help there.
-    if (refused != 0x0060) TEST_ASSERT_TRUE_MESSAGE(reads(bench, "1234"), std::to_string(refused).c_str());
-    TEST_ASSERT_LESS_OR_EQUAL_INT(2, hostBoard().scanner.saves);
-  }
-}
-
-APP_TEST(test_app_a_module_that_keeps_its_settings_secret_still_reads) {
-  Bench bench;
-  bench.powerOn();
-  bench.run(5000);
-  hostBoard().scanner.sendsAllSettings = false;
-  bench.cutPower();
-  bench.powerOn();
-  TEST_ASSERT_TRUE(bench.runUntil([&] { return reads(bench, "1234"); }, 5000));
-  TEST_ASSERT_TRUE(bench.shows(kScannerFaultCode));
-  // It's not asked again until the next wake.
-  bench.run(60000);
-  TEST_ASSERT_TRUE(reads(bench, "5678"));
-}
-
-// Every save wears out the module's flash.
-APP_TEST(test_app_a_setting_that_never_changes_is_not_saved_at_every_wake) {
-  Bench bench;
-  hostBoard().scanner.settings[0x0050] = 0x01;
-  hostBoard().scanner.saved[0x0050] = 0x01;
-  hostBoard().scanner.keepsItsOwn = 0x0050;
-  bench.powerOnAndConnect();
-  bench.run(5000);
-  TEST_ASSERT_EQUAL_INT(1, hostBoard().scanner.saves);
-  for (int round = 0; round < 3; ++round) {
-    bench.hold("D", 2300);
     bench.run(3000);
-    TEST_ASSERT_TRUE(hostBoard().scanner.asleep);
-    bench.hold("D", 2300);
-    TEST_ASSERT_TRUE(bench.runUntil([&] { return reads(bench, "1234"); }, 2000));
+    TEST_ASSERT_TRUE(reads(bench, "1234"));
+    // The lamp and the reading were switched off for the sleep.
+    standbyAndBack(bench);
+    bench.run(3000);
+    TEST_ASSERT_TRUE(reads(bench, "5678"));
   }
-  TEST_ASSERT_EQUAL_INT(1, hostBoard().scanner.saves);
-  TEST_ASSERT_FALSE(bench.everShowed(kScannerFaultCode));
 }
 
 APP_TEST(test_app_a_save_without_an_answer_is_not_repeated) {
+  for (const bool reloads : {false, true}) {
+    Bench bench;
+    hostBoard().scanner.confirmsSaves = false;
+    hostBoard().scanner.reloadsOnWake = reloads;
+    bench.powerOn();
+    bench.run(20000);
+    TEST_ASSERT_TRUE(reads(bench, "1234"));
+    TEST_ASSERT_EQUAL_INT(1, hostBoard().scanner.saves);
+  }
+}
+
+int timesReady() {
+  const std::string log = hostBoard().logText();
+  int count = 0;
+  for (std::size_t at = 0; (at = log.find("GM65 ready", at)) != std::string::npos; ++at) ++count;
+  return count;
+}
+
+// The module can't be set up, but it still has its settings from the last time.
+APP_TEST(test_app_labels_arrive_although_the_module_hears_nothing) {
+  NEEDS_THE_LOG();
   Bench bench;
-  hostBoard().scanner.confirmsSaves = false;
   bench.powerOn();
-  bench.run(20000);
-  TEST_ASSERT_TRUE(reads(bench, "1234"));
-  TEST_ASSERT_EQUAL_INT(1, hostBoard().scanner.saves);
+  bench.run(5000);
+  hostBoard().scanner.hears = false;
+  bench.cutPower();
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kScannerFaultCode); }, 10000));
+  for (const char* label : {"1234", "5678", "1235"}) TEST_ASSERT_TRUE(reads(bench, label));
+
+  const int before = timesReady();
+  hostBoard().scanner.hears = true;
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return timesReady() > before; }, 3000));
+  TEST_ASSERT_TRUE(reads(bench, "5679"));
+  TEST_ASSERT_FALSE(bench.shows(kScannerFaultCode));
+}
+
+APP_TEST(test_app_a_bad_wire_to_the_module_never_stops_the_reading) {
+  for (uint32_t seed = 1; seed <= 60; ++seed) {
+    Bench bench;
+    bench.powerOn();
+    bench.run(5000);
+    std::mt19937 random(seed);
+    // From 1 to 90 of 100 commands and answers get lost.
+    hostBoard().scanner.loses = [&] { return random() % 100 < seed * 3 / 2; };
+    bench.cutPower();
+    bench.powerOnAndConnect();
+    bench.run(5000);
+    const std::string which = std::to_string(seed);
+    // The setup gives up 15 s after the first answer.
+    const auto before = benchClockUs();
+    while (!reads(bench, "1234")) TEST_ASSERT_LESS_THAN_MESSAGE(17000000, benchClockUs() - before, which.c_str());
+
+    hostBoard().scanner.loses = nullptr;
+    standbyAndBack(bench);
+    TEST_ASSERT_TRUE_MESSAGE(reads(bench, "5678"), which.c_str());
+    TEST_ASSERT_FALSE_MESSAGE(bench.shows(kScannerFaultCode), which.c_str());
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, hostBoard().scanner.saves, which.c_str());
+  }
 }
 
 // A loose plug, for example. The module comes back with its old settings.

@@ -16,13 +16,15 @@ namespace {
 struct Setting {
   uint16_t address;
   uint8_t value;
+  // Without it no label arrives.
+  bool needed = false;
 };
 
 constexpr Setting kSettings[] = {
-    {kGm65LampZone, Gm65Setup::kReadingMode},  // Different after every sleep, see deepSleep(). Not worth a save.
+    {kGm65LampZone, Gm65Setup::kReadingMode, true},  // Different after every sleep, see deepSleep()
     {0x0005, 0x05},  // Read interval 0.5 s between reads (manual default 1.0 s)
     {0x0006, 0xFF},  // Single-read window 25.5 s before the module stops trying (manual default 5 s)
-    {0x000D, 0x00},  // Serial port output, no virtual keyboard
+    {0x000D, 0x00, true},  // Serial port output, no virtual keyboard
     {0x000E, 0x04},  // Decode success beep on, HID protocol features off
     {0x0013, 0x94},  // Same barcode not read again within 2.0 s of its last read
     {0x002E, 0x00},  // EAN13 off
@@ -34,7 +36,7 @@ constexpr Setting kSettings[] = {
     {0x0036, 0x00},  // Code39 off
     {0x0039, 0x00},  // Code93 off
     {0x003C, 0x00},  // Codabar off
-    {0x003F, 0x01},  // QR on
+    {0x003F, 0x01, true},  // QR on
     {0x0040, 0x00},  // Interleaved 2 of 5 off
     {0x0043, 0x00},  // Industrial 25 off
     {0x0046, 0x00},  // Matrix 2 of 5 off
@@ -43,12 +45,13 @@ constexpr Setting kSettings[] = {
     {0x004F, 0x00},  // RSS-14 off
     {0x0050, 0x00},  // RSS limited off
     {0x0051, 0x00},  // RSS expanded off
-    {0x0054, 0x01},  // Data Matrix on
+    {0x0054, 0x01, true},  // Data Matrix on
     {0x0055, 0x00},  // PDF417 off
-    {0x0060, 0x21},  // Raw serial output; bits 6-5 = 01 select CRLF, bit 0 allows the tail (GM65 manual)
+    {0x0060, 0x21, true},  // Raw serial output; bits 6-5 = 01 select CRLF, bit 0 allows the tail (GM65 manual)
 };
 constexpr std::size_t kSettingCount = sizeof(kSettings) / sizeof(kSettings[0]);
-static_assert(kSettingCount < 32, "wrong_ has one bit for each");
+static_assert(kSettingCount < 32, "a mask has one bit for each");
+constexpr uint32_t kAllSettings = (1U << kSettingCount) - 1U;
 static_assert(kSettings[0].address == kGm65LampZone, "kLampSetting is its bit");
 constexpr uint32_t kLampSetting = 1U;
 
@@ -67,17 +70,24 @@ constexpr uint32_t kWriteMs = 500;
 constexpr uint32_t kSaveMs = 1000;
 constexpr uint32_t kPauseMs = 20;
 constexpr uint32_t kFailingAfterMs = 5000;
-constexpr unsigned kMostLostReads = 3;
+// A new module gets all its settings in 1.5 s, and a slow clone needs about 7 s.
+constexpr uint32_t kLongestSetupMs = 15000;
+constexpr unsigned kMostReads = 4;
 
 constexpr uint8_t kReplyStart[] = {0x02, 0x00, 0x00};
 constexpr std::size_t kReplyHeader = 4;
 
-uint32_t lowestBit(uint32_t bits) { return bits & (~bits + 1U); }
-
-std::size_t indexOf(uint32_t bit) {
+std::size_t firstOf(uint32_t bits) {
   std::size_t index = 0;
-  while (bit >> index != 1U) ++index;
+  while ((bits >> index & 1U) == 0) ++index;
   return index;
+}
+
+bool anyNeeded(uint32_t bits) {
+  for (std::size_t index = 0; index < kSettingCount; ++index) {
+    if (kSettings[index].needed && (bits >> index & 1U) != 0) return true;
+  }
+  return false;
 }
 
 }  // namespace
@@ -87,11 +97,18 @@ void Gm65Setup::start(uint32_t nowMs) {
   step_ = Step::Wake;
   startedAt_ = nowMs;
   answeredAt_ = nowMs - kPauseMs;
+  missing_ = kAllSettings;
+  // It's off after every sleep, and it has to come back even if the module never sends its settings.
+  toSend_ = kLampSetting;
 }
+
+unsigned Gm65Setup::corrected() const { return __builtin_popcount(wasWrong_ & ~missing_); }
+
+unsigned Gm65Setup::missing() const { return __builtin_popcount(missing_); }
 
 uint32_t Gm65Setup::answerMs() const {
   switch (step_) {
-    case Step::Wake: return silent_ ? kFillerMs + kWakeMs : kWakeMs;
+    case Step::Wake: return hangs_ ? kFillerMs + kWakeMs : kWakeMs;
     case Step::Read: return kReadMs;
     case Step::Write: return kWriteMs;
     default: return kSaveMs;
@@ -100,47 +117,46 @@ uint32_t Gm65Setup::answerMs() const {
 
 std::size_t Gm65Setup::next(uint32_t nowMs, uint8_t (&command)[kLongestCommand]) {
   if (done()) return 0;
-  if (nowMs - startedAt_ >= kFailingAfterMs) failing_ = true;
+  if (!answered_ && nowMs - startedAt_ >= kFailingAfterMs) failing_ = true;
   if (waiting_) {
     if (nowMs - sentAt_ < answerMs()) return 0;
-    // No answer, or the module refused a setting. Both start from the beginning. But a clone may not know every command,
-    // and it still has to read labels, so nothing is tried forever once the module answers.
-    if (step_ == Step::Read && ++lostReads_ == kMostLostReads) {
-      step_ = Step::Done;
-      failing_ = true;
-      return 0;
-    }
-    if (step_ == Step::Write) {
-      const uint32_t setting = lowestBit(wrong_);
-      refused_ |= failedOnce_ & setting;
-      failedOnce_ |= setting;
-    }
-    // One save has to be enough, because every save wears out the module's flash.
-    if (step_ == Step::Save) wasWrong_ = 0;
-    written_ = 0;
-    silent_ = step_ == Step::Wake;
-    step_ = Step::Wake;
+    handleSilence();
   } else if (nowMs - answeredAt_ < kPauseMs) {
     return 0;
   }
+  if (answered_ && nowMs - startedAt_ >= kLongestSetupMs) finish();
+  if (done()) return 0;
   waiting_ = true;
   sentAt_ = nowMs;
   replyLength_ = 0;
 
   std::size_t filler = 0;
   if (step_ == Step::Wake) {
-    if (silent_) filler = kFillerBytes;
+    if (hangs_) filler = kFillerBytes;
     std::memset(command, kFiller, filler);
     gm65ZoneCommand(0x08, kGm65FunctionZone, kGm65Wake, command + filler);
   } else if (step_ == Step::Read) {
+    ++reads_;
     gm65ZoneCommand(0x07, 0x0000, kSettingsRead, command);
   } else if (step_ == Step::Write) {
-    const Setting& setting = kSettings[indexOf(lowestBit(wrong_))];
+    const Setting& setting = kSettings[firstOf(toSend_)];
     gm65ZoneCommand(0x08, setting.address, setting.value, command);
   } else {
+    saved_ = true;
     gm65ZoneCommand(0x09, 0x0000, 0x00, command);
   }
   return filler + kGm65ZoneCommandLength;
+}
+
+// The module may hang or start again, so it's woken first, and then the setup goes on where it was.
+void Gm65Setup::handleSilence() {
+  if (step_ == Step::Read && reads_ == kMostReads) {
+    finish();
+    return;
+  }
+  if (step_ == Step::Write) toSend_ &= toSend_ - 1U;
+  hangs_ = step_ == Step::Wake;
+  step_ = Step::Wake;
 }
 
 // Labels can come in between, so everything that does not look like an answer is skipped.
@@ -162,43 +178,47 @@ void Gm65Setup::receive(uint8_t byte, uint32_t nowMs) {
 }
 
 void Gm65Setup::handleReply(const uint8_t* values, std::size_t count, uint32_t nowMs) {
-  if (!waiting_) return;
-  if (step_ == Step::Read) {
-    // The module may still answer an earlier wake command.
-    if (count != kSettingsRead) return;
-    const bool changed = compare(values);
-    step_ = wrong_ != 0 ? Step::Write : changed ? Step::Save : Step::Done;
-  } else {
-    const bool accepted = count == 1 && values[0] == 0x00;
-    if (!accepted) return;
-    if (step_ == Step::Wake) {
-      step_ = Step::Read;
-    } else if (step_ == Step::Save) {
-      step_ = Step::Done;
-    } else {
-      written_ |= lowestBit(wrong_);
-      wrong_ &= wrong_ - 1U;
-      if (wrong_ == 0) step_ = wasWrong_ != 0 ? Step::Read : Step::Done;
-    }
+  // The module may still answer an earlier command.
+  if (!waiting_ || count != (step_ == Step::Read ? kSettingsRead : 1U)) return;
+  if (!answered_) {
+    answered_ = true;
+    failing_ = false;
+    startedAt_ = nowMs;
   }
   waiting_ = false;
   answeredAt_ = nowMs;
-  if (done()) failing_ = refused_ != 0;
+  if (step_ == Step::Read) {
+    compare(values);
+    return;
+  }
+  if (step_ == Step::Save) {
+    finish();
+    return;
+  }
+  // It doesn't matter if the module refused the command. It's awake, and the next read shows what it took.
+  if (step_ == Step::Write) toSend_ &= toSend_ - 1U;
+  step_ = toSend_ != 0 ? Step::Write : Step::Read;
 }
 
-bool Gm65Setup::compare(const uint8_t* values) {
-  uint32_t different = 0;
-  unsigned count = 0;
+void Gm65Setup::compare(const uint8_t* values) {
+  missing_ = 0;
   for (std::size_t index = 0; index < kSettingCount; ++index) {
-    if (values[kSettings[index].address] == kSettings[index].value) continue;
-    different |= 1U << index;
-    ++count;
+    if (values[kSettings[index].address] != kSettings[index].value) missing_ |= 1U << index;
   }
-  if (count > corrected_) corrected_ = count;
-  // The module may accept a setting and still keep its own, so that one is not sent again.
-  wrong_ = different & ~written_ & ~refused_;
-  wasWrong_ |= different & ~kLampSetting;
-  return (wasWrong_ & ~different) != 0;
+  wasWrong_ |= missing_;
+  if (missing_ != 0 && reads_ < kMostReads) {
+    toSend_ = missing_;
+    step_ = Step::Write;
+  } else if (corrected() > 0 && !saved_) {
+    step_ = Step::Save;
+  } else {
+    finish();
+  }
+}
+
+void Gm65Setup::finish() {
+  step_ = Step::Done;
+  failing_ = anyNeeded(missing_);
 }
 
 }  // namespace inventatory_scan

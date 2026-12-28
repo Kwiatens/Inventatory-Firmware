@@ -15,7 +15,7 @@ using namespace inventatory_scan;
 namespace {
 
 constexpr uint32_t kAnsweredAtMs = 40;
-constexpr uint8_t kReadCommand = 0x07;
+constexpr uint8_t kWriteCommand = 0x08;
 
 // The type of the next command after these bytes came for the first one. 0 when it still waits for an answer.
 uint8_t commandAfter(const std::vector<uint8_t>& bytes) {
@@ -38,7 +38,7 @@ std::vector<uint8_t> accepted() {
 }  // namespace
 
 void test_host_the_module_setup_goes_on_after_a_good_answer() {
-  TEST_ASSERT_EQUAL_HEX8(kReadCommand, commandAfter(accepted()));
+  TEST_ASSERT_EQUAL_HEX8(kWriteCommand, commandAfter(accepted()));
 }
 
 void test_host_a_damaged_answer_of_the_module_does_not_count() {
@@ -53,5 +53,5 @@ void test_host_a_damaged_answer_of_the_module_does_not_count() {
 void test_host_an_answer_that_is_too_long_is_dropped() {
   std::vector<uint8_t> bytes = {0x02, 0x00, 0x00, 0xFF};
   for (const uint8_t byte : accepted()) bytes.push_back(byte);
-  TEST_ASSERT_EQUAL_HEX8(kReadCommand, commandAfter(bytes));
+  TEST_ASSERT_EQUAL_HEX8(kWriteCommand, commandAfter(bytes));
 }

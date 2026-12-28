@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <string>
 #include <utility>
@@ -27,12 +28,19 @@ struct HostScannerModule {
   bool hangsOnBootText = false;
   // It takes this long to wake up, and misses what comes in the meantime.
   unsigned long wakesInMs = 0;
+  // The wire that brings the commands is broken. Its labels still arrive.
+  bool hears = true;
+  // Asked for every command and every answer. True loses it on the wire.
+  std::function<bool()> loses;
   // A clone may only know the command for a single setting.
   bool sendsAllSettings = true;
   bool confirmsSaves = true;
-  // Settings of a clone. It answers the first one with an error, and the second one never changes.
-  int refuses = -1;
-  int keepsItsOwn = -1;
+  // The manual says that a wake loads the saved settings. The module of the R1 keeps what it had.
+  bool reloadsOnWake = false;
+  // One setting that a clone doesn't have, and what it does when it gets it.
+  enum class Odd { AnswersError, KeepsItsOwn, SaysNothing };
+  Odd odd = Odd::AnswersError;
+  int oddAddress = -1;
 
   void receive(const uint8_t* bytes, std::size_t length);
   // A label in front of the module at this moment. Its settings decide whether it reads it, how the bytes end, and
