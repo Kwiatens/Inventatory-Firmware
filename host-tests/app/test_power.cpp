@@ -41,6 +41,15 @@ APP_TEST(test_app_powers_off_with_the_star_key_and_wakes_with_it) {
   EXPECT_TEXT("1234:+1 0042:+2", bench.pc.stock());
 }
 
+APP_TEST(test_app_joins_wifi_during_the_splash) {
+  Bench bench;
+  const int joins = WiFi.joinAttempts();
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("Ready to scan"); }, 3000));
+  TEST_ASSERT_TRUE(WiFi.isConnected());
+  TEST_ASSERT_EQUAL_INT(joins + 1, WiFi.joinAttempts());
+}
+
 APP_TEST(test_app_looks_for_the_wifi_where_it_was) {
   Bench bench;
   bench.powerOnAndConnect();

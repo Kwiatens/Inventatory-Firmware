@@ -83,10 +83,15 @@ void InventatoryScanApp::begin() {
   keypadInit();
   loadDeviceSettings();
   startBattery();
-  showSplash();
+  display_.showSplash();
+  const unsigned long splashAt = millis();
+  // Both fit into the first step of the splash, which is empty. Then the Wi-Fi joins while the splash goes on. When the
+  // network doesn't start here, beginNormalRuntime() tries again.
+  openQueue();
+  if (paired) link_.start();
+  holdSplash(splashAt);
   display_.showBoot({});
   display_.tick();
-  openQueue();
   if (!paired) {
     openPairing("BLE READY");
     return;
@@ -148,9 +153,7 @@ void InventatoryScanApp::startBattery() {
   }
 }
 
-void InventatoryScanApp::showSplash() {
-  display_.showSplash();
-  const unsigned long shownAt = millis();
+void InventatoryScanApp::holdSplash(unsigned long shownAt) {
   while (millis() - shownAt < kBootSplashHoldMs) {
     display_.tick();
     scanner_.service();

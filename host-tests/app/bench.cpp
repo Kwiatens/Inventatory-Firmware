@@ -114,7 +114,8 @@ void Bench::powerOnAndConnect() {
   powerOn();
   const int before = pc.requests();
   runUntil([&] { return pc.requests() > before; }, 10000);
-  run(500);
+  // The scanner module can take up to 2 s after its power came.
+  run(1000);
   forgetScreens();
 }
 
@@ -156,6 +157,8 @@ void Bench::boot(bool keepRtcMemory) {
   hostBoard().scanner.chipStarted(!hostBoard().held[GM65_TX_PIN]);
   image_.load(keepRtcMemory);
   forgetScreens();
+  // What the ROM and the Arduino core need before our code runs.
+  delay(300);
   step([&] { image_.setup(); });
 }
 

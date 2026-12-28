@@ -5,7 +5,7 @@
 #pragma once
 
 struct HostRtosFaults {
-  bool failNextTask = false;
+  int failNextTasks = 0;
   bool failNextMutex = false;
   // The next task starts this much later.
   unsigned long delayNextTaskMs = 0;

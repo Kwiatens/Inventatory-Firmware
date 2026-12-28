@@ -78,7 +78,7 @@ class InventatoryScanApp {
   void loadDeviceSettings();
   // Switches off again if the battery is too empty.
   void startBattery();
-  void showSplash();
+  void holdSplash(unsigned long shownAt);
   void openQueue();
   void handleScan(const String& code);
   bool readLabel(const String& raw, const String& trimmed, ScannedLabel& label);

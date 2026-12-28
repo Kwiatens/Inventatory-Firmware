@@ -249,10 +249,17 @@ APP_TEST(test_app_pairing_can_be_repeated_after_wifi_failed) {
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.requests() > 0; }));
 }
 
+APP_TEST(test_app_the_network_gets_a_second_try) {
+  Bench bench;
+  hostRtosFaults().failNextTasks = 1;
+  bench.powerOnAndConnect();
+  TEST_ASSERT_FALSE(bench.everShowed(kNetworkStartFailedCode));
+}
+
 // Too little memory for the network task. The scanner says so and asks for a pairing, which starts the network again.
 APP_TEST(test_app_pairing_again_helps_when_the_network_could_not_start) {
   Bench bench;
-  hostRtosFaults().failNextTask = true;
+  hostRtosFaults().failNextTasks = 2;
   bench.powerOn();
   bench.run(3000);
   TEST_ASSERT_TRUE(bench.shows(kNetworkStartFailedCode));
@@ -268,7 +275,7 @@ APP_TEST(test_app_pairing_again_helps_when_the_network_could_not_start) {
 // The pairing code comes back some seconds after the error, and must not cover a pairing that has begun by then.
 APP_TEST(test_app_the_code_after_a_network_error_does_not_cover_the_pairing) {
   Bench bench;
-  hostRtosFaults().failNextTask = true;
+  hostRtosFaults().failNextTasks = 2;
   bench.powerOn();
   bench.run(1000);
   // A failed try of the PC brings a new code at once.

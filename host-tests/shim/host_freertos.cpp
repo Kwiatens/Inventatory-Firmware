@@ -37,7 +37,10 @@ BaseType_t xSemaphoreTake(SemaphoreHandle_t semaphore, TickType_t ticks) {
 
 BaseType_t xTaskCreatePinnedToCore(void (*entry)(void*), const char*, uint32_t, void* context, int,
                                    TaskHandle_t* created, int) {
-  if (std::exchange(hostRtosFaults().failNextTask, false)) return pdFALSE;
+  if (hostRtosFaults().failNextTasks > 0) {
+    --hostRtosFaults().failNextTasks;
+    return pdFALSE;
+  }
   if (created != nullptr) *created = context;
   static void (*taskEntry)(void*);
   static unsigned long delayMs;

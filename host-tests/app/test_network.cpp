@@ -295,7 +295,7 @@ APP_TEST(test_link_says_once_that_wifi_was_joined) {
 
 APP_TEST(test_link_can_start_later_when_there_was_no_task) {
   Setting it;
-  hostRtosFaults().failNextTask = true;
+  hostRtosFaults().failNextTasks = 1;
   TEST_ASSERT_FALSE(it.link.start());
   TEST_ASSERT_FALSE(it.send("one"));
   // Nobody is there to answer, so nobody has to wait.
