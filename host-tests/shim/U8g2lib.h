@@ -35,10 +35,27 @@ struct HostPanel {
 };
 HostPanel& hostPanel();
 
-class U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI {
+// The few pieces of the C library that src/display/lcd.cpp uses to set the LCD up.
+enum { U8X8_PIN_SPI_CLOCK, U8X8_PIN_SPI_DATA, U8X8_PIN_CS, U8X8_PIN_DC, U8X8_PIN_RESET, U8X8_PIN_CNT };
+#define U8X8_MSG_BYTE_SEND 23
+struct u8x8_t {
+  uint8_t pins[U8X8_PIN_CNT] = {};
+};
+struct u8g2_t {
+  u8x8_t u8x8;
+};
+using HostLcdCallback = uint8_t (*)(u8x8_t*, uint8_t, uint8_t, void*);
+inline uint8_t u8x8_byte_arduino_4wire_sw_spi(u8x8_t*, uint8_t, uint8_t, void*) { return 1; }
+inline uint8_t u8x8_gpio_and_delay_arduino(u8x8_t*, uint8_t, uint8_t, void*) { return 1; }
+inline void u8g2_Setup_st7565_erc12864_alt_f(u8g2_t*, const void*, HostLcdCallback, HostLcdCallback) {}
+inline void u8x8_SetPin_4Wire_SW_SPI(u8x8_t* lcd, uint8_t clock, uint8_t data, uint8_t cs, uint8_t dc, uint8_t reset) {
+  const uint8_t pins[] = {clock, data, cs, dc, reset};
+  for (int i = 0; i < U8X8_PIN_CNT; ++i) lcd->pins[i] = pins[i];
+}
+
+class U8G2 {
  public:
-  U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI(const void*, uint8_t, uint8_t, uint8_t csPin, uint8_t, uint8_t)
-      : csPin_(csPin) {}
+  u8x8_t* getU8x8() { return &u8g2.u8x8; }
   void begin() { hostPanel().powerSave = false; }
   void setContrast(uint8_t) {}
   void setPowerSave(uint8_t on) { hostPanel().powerSave = on != 0; }
@@ -59,8 +76,18 @@ class U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI {
   void clearBuffer();
   void sendBuffer();
 
+ protected:
+  u8g2_t u8g2;
+
  private:
   int font_ = 0;
   std::string drawn_;
-  int csPin_;
+};
+
+// Versions up to 0.2.12 use it, and the update tests build those.
+class U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI : public U8G2 {
+ public:
+  U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI(const void*, uint8_t clock, uint8_t data, uint8_t cs, uint8_t dc, uint8_t reset) {
+    u8x8_SetPin_4Wire_SW_SPI(getU8x8(), clock, data, cs, dc, reset);
+  }
 };

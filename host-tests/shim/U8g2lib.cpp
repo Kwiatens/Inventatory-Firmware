@@ -44,53 +44,52 @@ HostPanel& hostPanel() {
   return panel;
 }
 
-using Lcd = U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI;
 
-void Lcd::setDrawColor(uint8_t color) { command("color %d\n", color); }
-void Lcd::setFont(const uint8_t* font) { font_ = font[0]; }
+void U8G2::setDrawColor(uint8_t color) { command("color %d\n", color); }
+void U8G2::setFont(const uint8_t* font) { font_ = font[0]; }
 
-int Lcd::getAscent() {
+int U8G2::getAscent() {
   static const int ascents[] = {8, 8, 10, 10, 13};
   return ascents[font_];
 }
 
-int Lcd::getStrWidth(const char* text) {
+int U8G2::getStrWidth(const char* text) {
   if (font_ == kDigitFont) return kDigitWidth * static_cast<int>(std::strlen(text));
   double width = 0;
   for (; *text != '\0'; ++text) width += g_char_w[font_][static_cast<unsigned char>(*text) & 127];
   return static_cast<int>(width + 0.5);
 }
 
-int Lcd::drawStr(int x, int y, const char* text) {
+int U8G2::drawStr(int x, int y, const char* text) {
   command("str %d %d %d %s\n", x, y, font_, text);
   drawn_.append(text).append("\n");
   return getStrWidth(text);
 }
 
-void Lcd::drawBox(int x, int y, int width, int height) { command("box %d %d %d %d\n", x, y, width, height); }
-void Lcd::drawRBox(int x, int y, int width, int height, int) { command("rbox %d %d %d %d\n", x, y, width, height); }
-void Lcd::drawFrame(int x, int y, int width, int height) { command("frame %d %d %d %d\n", x, y, width, height); }
+void U8G2::drawBox(int x, int y, int width, int height) { command("box %d %d %d %d\n", x, y, width, height); }
+void U8G2::drawRBox(int x, int y, int width, int height, int) { command("rbox %d %d %d %d\n", x, y, width, height); }
+void U8G2::drawFrame(int x, int y, int width, int height) { command("frame %d %d %d %d\n", x, y, width, height); }
 
-void Lcd::drawTriangle(int x0, int y0, int x1, int y1, int x2, int y2) {
+void U8G2::drawTriangle(int x0, int y0, int x1, int y1, int x2, int y2) {
   command("tri %d %d %d %d %d %d\n", x0, y0, x1, y1, x2, y2);
 }
 
-void Lcd::drawXBMP(int x, int y, int width, int height, const uint8_t* bits) {
+void U8G2::drawXBMP(int x, int y, int width, int height, const uint8_t* bits) {
   command("xbm %d %d %d %d", x, y, width, height);
   for (int index = 0; index < height * ((width + 7) / 8); ++index) command(" %d", bits[index]);
   command("\n");
 }
 
-void Lcd::clearBuffer() {
+void U8G2::clearBuffer() {
   command("clear\n");
   drawn_.clear();
 }
 
-void Lcd::sendBuffer() {
+void U8G2::sendBuffer() {
   command("send\n");
   auto& panel = hostPanel();
   ++panel.pictures;
-  if (panel.text == drawn_ || hostBoard().held[csPin_]) return;
+  if (panel.text == drawn_ || hostBoard().held[u8g2.u8x8.pins[U8X8_PIN_CS]]) return;
   panel.text = drawn_;
   panel.history.push_back(drawn_);
   if (panel.trace) std::printf("[%lu ms] screen: %s\n", host_tasks::now(), joined(drawn_).c_str());

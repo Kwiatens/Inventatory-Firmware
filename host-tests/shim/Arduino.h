@@ -271,6 +271,11 @@ inline uint32_t analogReadMilliVolts(int pin) { return hostBoard().pinMillivolts
 
 struct EspClass {
   [[noreturn]] void restart() { host_tasks::stopChip(host_tasks::ChipStop::Restart); }
+  // Jumps ahead, so a loop that waits for some cycles ends at once.
+  uint32_t getCycleCount() {
+    static uint32_t cycles = 0;
+    return cycles += 1000;
+  }
 };
 inline EspClass ESP;
 

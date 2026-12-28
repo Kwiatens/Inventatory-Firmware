@@ -14,6 +14,8 @@ void test_nvs_shim_namespaces_are_isolated();
 void test_nvs_shim_free_entries_track_writes();
 void test_nvs_shim_a_lost_page_looks_empty_until_the_partition_is_opened_again();
 void test_nvs_shim_a_late_write_shows_up_after_a_restart();
+void test_host_the_lcd_receives_every_byte_as_it_was_sent();
+void test_host_the_lcd_never_sees_data_change_while_the_clock_is_up();
 void runHostOutboxDurabilityTests();
 void runHostOutboxRecoveryTests();
 void runHostOutboxMigrationTests();
@@ -35,6 +37,8 @@ void runHostSuite() {
   RUN_TEST(test_nvs_shim_free_entries_track_writes);
   RUN_TEST(test_nvs_shim_a_lost_page_looks_empty_until_the_partition_is_opened_again);
   RUN_TEST(test_nvs_shim_a_late_write_shows_up_after_a_restart);
+  RUN_TEST(test_host_the_lcd_receives_every_byte_as_it_was_sent);
+  RUN_TEST(test_host_the_lcd_never_sees_data_change_while_the_clock_is_up);
   runHostOutboxDurabilityTests();
   runHostOutboxRecoveryTests();
   runHostOutboxMigrationTests();

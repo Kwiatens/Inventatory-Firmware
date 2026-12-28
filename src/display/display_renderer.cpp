@@ -48,8 +48,8 @@ constexpr int kTipRow = style::kMarkBodyRows / 2;
 }  // namespace
 
 DisplayRenderer::DisplayRenderer()
-    : lcd_(U8G2_R0, hardware::kLcdClockPin, hardware::kLcdDataPin,
-           hardware::kLcdCsPin, hardware::kLcdDcPin, hardware::kLcdResetPin) {}
+    : lcd_(hardware::kLcdClockPin, hardware::kLcdDataPin, hardware::kLcdCsPin, hardware::kLcdDcPin,
+           hardware::kLcdResetPin) {}
 
 void DisplayRenderer::begin() {
   lcd_.begin();
