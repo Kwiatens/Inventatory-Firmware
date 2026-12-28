@@ -41,6 +41,20 @@ APP_TEST(test_app_powers_off_with_the_star_key_and_wakes_with_it) {
   EXPECT_TEXT("1234:+1 0042:+2", bench.pc.stock());
 }
 
+APP_TEST(test_app_looks_for_the_wifi_where_it_was) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  TEST_ASSERT_EQUAL_INT32(0, WiFi.searchedFrom());
+
+  bench.hold("*", 5000);
+  bench.run(3000);
+  TEST_ASSERT_TRUE(bench.lastStop() == ChipStop::DeepSleep);
+  bench.press('*');
+  bench.run(3000);
+  TEST_ASSERT_EQUAL_INT32(6, WiFi.searchedFrom());
+  TEST_ASSERT_TRUE(WiFi.isConnected());
+}
+
 // The network task looks for the PC, 3 s at a time. Off waits for it, but not that long: 4 s of holding the key,
 // 2 s for the picture, and 1 s for the network.
 APP_TEST(test_app_powers_off_quickly_while_it_looks_for_the_pc) {

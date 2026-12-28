@@ -20,6 +20,7 @@ struct HostNetwork {
   std::string ssid = "bench";
   std::string password = "password";
   unsigned long joinMs = 300;
+  int32_t channel = 6;
 
   std::atomic<bool> mdnsFindsServer{true};
   std::string mdnsHostName = "inventatory.local";

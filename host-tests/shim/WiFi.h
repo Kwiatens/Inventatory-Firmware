@@ -24,8 +24,9 @@ class WiFiClass {
   void setAutoReconnect(bool) {}
   void persistent(bool) {}
   void setSleep(bool sleep) { sleeping_ = sleep; }
-  void begin(const char* ssid, const char* password) {
+  void begin(const char* ssid, const char* password, int32_t channel = 0) {
     ++joinAttempts_;
+    searchedFrom_ = channel;
     const HostNetwork& net = hostNetwork();
     const bool accepted = net.accessPointUp && net.ssid == ssid && net.password == password;
     joinedAt_ = accepted ? host_tasks::uptime() + net.joinMs : kNotJoined;
@@ -41,6 +42,7 @@ class WiFiClass {
   }
   bool isConnected() const { return status() == WL_CONNECTED; }
   int RSSI() const { return -50; }
+  int32_t channel() const { return hostNetwork().channel; }
   IPAddress localIP() const { return {192, 168, 1, 30}; }
   IPAddress subnetMask() const { return {255, 255, 255, 0}; }
   bool hostByName(const char*, IPAddress&) { return false; }
@@ -48,6 +50,7 @@ class WiFiClass {
   // For tests.
   void joinNow() { joinedAt_ = 0; }
   int joinAttempts() const { return joinAttempts_; }
+  int32_t searchedFrom() const { return searchedFrom_; }
   bool sleeping() const { return sleeping_; }
 
  private:
@@ -57,6 +60,7 @@ class WiFiClass {
   std::atomic<wifi_mode_t> mode_{WIFI_OFF};
   mutable std::atomic<unsigned long long> joinedAt_{kNotJoined};
   std::atomic<int> joinAttempts_{0};
+  std::atomic<int32_t> searchedFrom_{0};
   // As on the chip: it sleeps between packets until somebody says otherwise.
   std::atomic<bool> sleeping_{true};
 };

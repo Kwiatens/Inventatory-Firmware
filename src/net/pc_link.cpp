@@ -19,6 +19,9 @@ constexpr uint32_t kTaskStackBytes = 8192;
 constexpr unsigned long kTaskIntervalMs = 10;
 constexpr unsigned long kJoinIntervalInPauseMs = 2000UL;
 
+// Where the search for the Wi-Fi starts, because looking through all channels takes 2 s. 0 is unknown.
+RTC_DATA_ATTR int32_t rtcWifiChannel = 0;
+
 // Waits for done() for up to kStartTimeoutMs; true if it became true in time.
 template <typename Done>
 bool waitFor(Done done) {
@@ -149,7 +152,7 @@ void PcLink::leaveWifi() { WiFi.disconnect(false); }
 
 void PcLink::joinWifi() {
   lastJoinAt_ = millis();
-  WiFi.begin(pairing_.wifiSsid.c_str(), pairing_.wifiPassword.c_str());
+  WiFi.begin(pairing_.wifiSsid.c_str(), pairing_.wifiPassword.c_str(), rtcWifiChannel);
 }
 
 // From here on, everything runs in the task on core 0.
@@ -203,6 +206,7 @@ void PcLink::keepWifiJoined() {
   const bool connected = WiFi.isConnected();
   if (connected && !wifiWasConnected_) {
     wifiJoined_ = true;
+    rtcWifiChannel = WiFi.channel();
     // Keep provisioning details off the serial console.
     deviceLog.println("Local Wi-Fi connected");
   }
