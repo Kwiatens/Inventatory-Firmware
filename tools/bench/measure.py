@@ -157,7 +157,7 @@ class Bench:
             shown.append(next(ms for ms, text in story if "|Cancel" not in text and f"|{amount}|" in text))
             while len(self.pc.booked) == before and time.monotonic() - pressed < 10:
                 time.sleep(0.002)
-            booked.append((time.monotonic() - pressed) * 1000)
+            booked.append((self.pc.last_booked_at - pressed) * 1000)
             if len(self.pc.booked) != before + 1:
                 raise ScannerError("the scan was not booked once")
         return shown, booked

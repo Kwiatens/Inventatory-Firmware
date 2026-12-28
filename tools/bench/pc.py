@@ -3,6 +3,7 @@
 """A test PC for the bench build. It checks signatures and request numbers like Inventatory, books every scan once, and
 can be slow, silent or gone. It never touches a real inventory."""
 
+import atexit
 import collections
 import hmac
 import json
@@ -28,6 +29,7 @@ class Pc:
         self.names = {}
         # Event id: (type, code, value), in the order they were booked.
         self.booked = collections.OrderedDict()
+        self.last_booked_at = 0.0
         self.results = collections.deque()
         self.last_counter = 0
         self.requests = []
@@ -48,6 +50,8 @@ class Pc:
         self._announcement = subprocess.Popen(
             ["avahi-publish-service", "Inventatory bench", SERVICE, str(self.port)],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Without this it goes on after a script that failed, and the next one sees two PCs.
+        atexit.register(self._announcement.terminate)
 
     def close(self):
         self._open = False
@@ -147,6 +151,7 @@ class Pc:
             accepted.append(event["eventId"])
             if known is None:
                 self.booked[event["eventId"]] = scan
+                self.last_booked_at = time.monotonic()
                 self.results.append({
                     "resultId": "result-" + event["eventId"], "eventId": event["eventId"], "status": "completed",
                     "itemName": self.names.get(event["code"], event["code"]), "requestedDelta": event["value"],
