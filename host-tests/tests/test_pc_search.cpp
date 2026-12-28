@@ -28,6 +28,7 @@ void test_host_the_first_answer_ends_the_search() {
   TEST_ASSERT_LESS_THAN(200, millis() - before);
   TEST_ASSERT_EQUAL_STRING("192.168.1.20:8787", nameOf(pc).c_str());
   TEST_ASSERT_EQUAL_STRING("inventatory.local", pc.name.c_str());
+  TEST_ASSERT_EQUAL_STRING("_inventatory._tcp", hostNetwork().mdnsService.c_str());
 
   hostNetwork().mdnsFindsServer = false;
   TEST_ASSERT_FALSE(findPc(pc));

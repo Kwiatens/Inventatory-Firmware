@@ -7,6 +7,7 @@
 #include "bench.h"
 
 #include "InventatoryScanErrorCodes.h"
+#include "InventatoryScanGm65Frame.h"
 #include "config/config.h"
 
 using namespace inventatory_scan;
@@ -92,6 +93,13 @@ APP_TEST(test_app_a_label_during_the_start_does_not_confuse_the_setup) {
       TEST_ASSERT_TRUE_MESSAGE(hostBoard().scanner.saved == hostBoard().scanner.settings, when.c_str());
     }
   }
+}
+
+// The loop can be busy for a while, for example with a slow flash write.
+APP_TEST(test_app_the_longest_label_fits_into_the_uart) {
+  Bench bench;
+  bench.powerOn();
+  TEST_ASSERT_GREATER_OR_EQUAL_UINT32(kGm65MaxFrameBytes, hostBoard().uartRxBytes);
 }
 
 APP_TEST(test_app_the_module_is_ready_when_the_screen_says_so) {

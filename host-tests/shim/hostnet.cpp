@@ -27,10 +27,12 @@ void resetHostNetwork() {
   WiFi.joinNow();
 }
 
-esp_err_t mdns_query_ptr(const char*, const char*, uint32_t, std::size_t maxResults, mdns_result_t** results) {
+esp_err_t mdns_query_ptr(const char* service, const char* protocol, uint32_t, std::size_t maxResults,
+                         mdns_result_t** results) {
   constexpr unsigned long kFirstAnswerMs = 50;
   HostNetwork& net = hostNetwork();
   ++net.mdnsQueries;
+  net.mdnsService = std::string(service) + "." + protocol;
   auto answers = net.otherPcs;
   if (net.mdnsFindsServer) answers.emplace_back(net.serverAddress, net.serverPort);
   const bool endsEarly = answers.size() >= maxResults;

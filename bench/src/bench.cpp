@@ -272,10 +272,11 @@ int __wrap__ZN10WiFiClient7connectE9IPAddressti(WiFiClient* client, IPAddress ip
 
 esp_err_t __real_mdns_query_ptr(const char* service, const char* protocol, uint32_t timeout, size_t most,
                                 mdns_result_t** results);
-esp_err_t __wrap_mdns_query_ptr(const char*, const char* protocol, uint32_t timeout, size_t most,
+esp_err_t __wrap_mdns_query_ptr(const char* service, const char* protocol, uint32_t timeout, size_t most,
                                 mdns_result_t** results) {
   const uint32_t started = bench::nowUs();
-  const esp_err_t error = __real_mdns_query_ptr(bench::kServiceName, protocol, timeout, most, results);
+  const bool right = strcmp(service, "_inventatory") == 0;
+  const esp_err_t error = __real_mdns_query_ptr(right ? bench::kServiceName : service, protocol, timeout, most, results);
   uint16_t found = 0;
   for (const mdns_result_t* result = *results; result != nullptr; result = result->next) ++found;
   bench::note(Probe::Discovery, started, bench::nowUs() - started, found);

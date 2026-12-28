@@ -16,6 +16,8 @@
 
 struct HostBoard {
   uint32_t cpuMhz = 240;
+  // How much of a label fits in while the app is busy. Without setRxBufferSize() the core takes 256 bytes.
+  std::size_t uartRxBytes = 256;
   static constexpr int kPins = 49;
 
   HostBoard() { releasePins(); }

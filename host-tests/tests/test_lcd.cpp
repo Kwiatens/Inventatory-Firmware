@@ -11,6 +11,7 @@
 #include <soc/gpio_struct.h>
 #include <unity.h>
 
+#include <algorithm>
 #include <vector>
 
 using namespace inventatory_scan;
@@ -67,24 +68,27 @@ void test_host_the_lcd_never_sees_data_change_while_the_clock_is_up() {
   TEST_ASSERT_FALSE(changed);
 }
 
-// The LCD takes a bit when the clock goes up, and needs a moment for the data before and for the clock after it.
+// The LCD takes a bit when the clock goes up. The wires need a moment for the data before that, and the LCD for each half
+// of the clock. 60 cycles are 250 ns at 240 MHz.
 void test_host_the_lcd_gets_time_for_every_edge() {
+  constexpr uint32_t kHalfBit = 60;
   uint32_t lastEdge = 0;
-  bool clockWasUp = true;
-  int hurried = 0;
-  GPIO.levels = 0xFFFFFFFFU;
+  uint32_t shortest = UINT32_MAX;
+  bool clockWasUp = false;
+  bool first = true;
+  GPIO.levels = 0;
   GPIO.written = [&](uint32_t levels) {
     const bool clockUp = (levels >> kClock & 1U) != 0;
     if (clockUp == clockWasUp) return;
-    if (ESP.cycles == lastEdge) ++hurried;
+    if (!first) shortest = std::min(shortest, ESP.cycles - lastEdge);
+    first = false;
     lastEdge = ESP.cycles;
     clockWasUp = clockUp;
   };
   const auto sent = everyByte();
   sendLcdBytes(sent.data(), sent.size(), kClock, kData);
   GPIO.written = nullptr;
-  // The very first edge has nothing before it.
-  TEST_ASSERT_LESS_THAN(2, hurried);
+  TEST_ASSERT_GREATER_OR_EQUAL_UINT32(kHalfBit, shortest);
 }
 
 void test_host_only_the_bytes_for_the_lcd_go_past_u8g2() {
