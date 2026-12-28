@@ -40,8 +40,8 @@ constexpr uint8_t kGm65LampBits = 0x3CU;
 // Zone 0x0000 bits 1-0: read mode. 10 is continuous, the mode the scanner reads in; 00 is manual.
 constexpr uint8_t kGm65ReadModeBits = 0x03U;
 constexpr uint8_t kGm65ReadModeManual = 0x00U;
-// Function zone 0x00D9: 0xA5 is deep sleep, 0x00 wakes. A wake restarts the module,
-// which reloads its zone bits from flash.
+// Function zone 0x00D9: 0xA5 is deep sleep, 0x00 wakes. The manual says that a wake loads the zone bits from flash,
+// but the module in the R1 keeps the ones it had.
 constexpr uint16_t kGm65FunctionZone = 0x00D9U;
 constexpr uint8_t kGm65DeepSleep = 0xA5U;
 constexpr uint8_t kGm65Wake = 0x00U;
