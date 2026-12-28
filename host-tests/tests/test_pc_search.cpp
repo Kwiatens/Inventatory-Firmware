@@ -32,6 +32,7 @@ void test_host_the_first_answer_ends_the_search() {
   hostNetwork().mdnsFindsServer = false;
   TEST_ASSERT_FALSE(findPc(pc));
   TEST_ASSERT_FALSE(findNextPc(pc));
+  TEST_ASSERT_EQUAL_INT(0, hostNetwork().mdnsResults);
 }
 
 void test_host_every_pc_gets_its_turn() {
@@ -46,6 +47,18 @@ void test_host_every_pc_gets_its_turn() {
     seen.insert(nameOf(pc));
   }
   TEST_ASSERT_EQUAL_UINT32(4, seen.size());
+}
+
+// The answer with the port got lost, so there is nothing to connect to.
+void test_host_a_pc_without_a_port_is_left_out() {
+  resetHostNetwork();
+  hostNetwork().otherPcs = {{IPAddress(192, 168, 1, 99), 0}};
+  PcEndpoint pc;
+  TEST_ASSERT_FALSE(findPc(pc));
+  for (int search = 0; search < 3; ++search) {
+    TEST_ASSERT_TRUE(findNextPc(pc));
+    TEST_ASSERT_EQUAL_STRING("192.168.1.20:8787", nameOf(pc).c_str());
+  }
 }
 
 void test_host_the_only_pc_is_tried_again() {

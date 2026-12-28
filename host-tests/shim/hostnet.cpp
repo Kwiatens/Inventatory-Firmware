@@ -38,8 +38,11 @@ esp_err_t mdns_query_ptr(const char*, const char*, uint32_t, std::size_t maxResu
   delay(endsEarly ? std::min(kFirstAnswerMs, net.mdnsTakesMs) : net.mdnsTakesMs);
   *results = nullptr;
   for (const auto& [address, port] : answers) {
+    // A PC has both kinds of address.
     auto* ip = new mdns_ip_addr_t{{{{static_cast<uint32_t>(address)}}, ESP_IPADDR_TYPE_V4}, nullptr};
+    ip = new mdns_ip_addr_t{{{{0x000080FEU}}, ESP_IPADDR_TYPE_V6}, ip};
     *results = new mdns_result_t{*results, net.mdnsHostName.data(), port, ip};
+    ++net.mdnsResults;
   }
   return 0;
 }
@@ -47,8 +50,10 @@ esp_err_t mdns_query_ptr(const char*, const char*, uint32_t, std::size_t maxResu
 void mdns_query_results_free(mdns_result_t* results) {
   while (results != nullptr) {
     mdns_result_t* next = results->next;
+    delete results->addr->next;
     delete results->addr;
     delete results;
+    --hostNetwork().mdnsResults;
     results = next;
   }
 }

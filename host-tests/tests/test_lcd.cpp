@@ -6,6 +6,8 @@
 #include "config/hardware.h"
 #include "display/lcd.h"
 
+#include <Arduino.h>
+#include <U8g2lib.h>
 #include <soc/gpio_struct.h>
 #include <unity.h>
 
@@ -63,4 +65,36 @@ void test_host_the_lcd_never_sees_data_change_while_the_clock_is_up() {
   sendLcdBytes(sent.data(), sent.size(), kClock, kData);
   GPIO.written = nullptr;
   TEST_ASSERT_FALSE(changed);
+}
+
+// The LCD takes a bit when the clock goes up, and needs a moment for the data before and for the clock after it.
+void test_host_the_lcd_gets_time_for_every_edge() {
+  uint32_t lastEdge = 0;
+  bool clockWasUp = true;
+  int hurried = 0;
+  GPIO.levels = 0xFFFFFFFFU;
+  GPIO.written = [&](uint32_t levels) {
+    const bool clockUp = (levels >> kClock & 1U) != 0;
+    if (clockUp == clockWasUp) return;
+    if (ESP.cycles == lastEdge) ++hurried;
+    lastEdge = ESP.cycles;
+    clockWasUp = clockUp;
+  };
+  const auto sent = everyByte();
+  sendLcdBytes(sent.data(), sent.size(), kClock, kData);
+  GPIO.written = nullptr;
+  // The very first edge has nothing before it.
+  TEST_ASSERT_LESS_THAN(2, hurried);
+}
+
+void test_host_only_the_bytes_for_the_lcd_go_past_u8g2() {
+  constexpr uint8_t kSetDataOrCommand = 32;
+  Lcd lcd(kClock, kData, 1, 2, 3);
+  u8x8_t* wires = lcd.getU8x8();
+  hostLcdMessages.clear();
+  uint8_t bytes[] = {0xA5, 0x5A};
+  TEST_ASSERT_EQUAL_UINT8(1, wires->send(wires, U8X8_MSG_BYTE_SEND, sizeof(bytes), bytes));
+  TEST_ASSERT_TRUE(hostLcdMessages.empty());
+  TEST_ASSERT_EQUAL_UINT8(1, wires->send(wires, kSetDataOrCommand, 1, nullptr));
+  TEST_ASSERT_EQUAL_UINT32(1, hostLcdMessages.size());
 }

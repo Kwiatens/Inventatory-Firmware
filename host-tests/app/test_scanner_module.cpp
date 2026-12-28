@@ -7,6 +7,7 @@
 #include "bench.h"
 
 #include "InventatoryScanErrorCodes.h"
+#include "config/config.h"
 
 using namespace inventatory_scan;
 
@@ -78,16 +79,30 @@ APP_TEST(test_app_a_module_that_hangs_is_freed_before_anybody_notices) {
 }
 
 APP_TEST(test_app_a_label_during_the_start_does_not_confuse_the_setup) {
-  for (unsigned long moment = 0; moment < 1500; moment += 10) {
-    Bench bench;
-    bench.later(moment, [] { hostBoard().scanner.send("[)>\x1e\x02" "1234\r\n"); });
-    bench.powerOn();
-    bench.run(3000);
-    const std::string when = "label after " + std::to_string(moment) + " ms";
-    TEST_ASSERT_FALSE_MESSAGE(bench.shows("Code 1234"), when.c_str());
-    TEST_ASSERT_TRUE_MESSAGE(reads(bench, "5678"), when.c_str());
-    TEST_ASSERT_TRUE_MESSAGE(hostBoard().scanner.saved == hostBoard().scanner.settings, when.c_str());
+  // A label that starts like an answer, and an answer with an impossible length.
+  for (const std::string& bytes : {std::string("[)>\x1e\x02" "1234\r\n"), std::string("\x02\0\0\xff", 4)}) {
+    for (unsigned long moment = 0; moment < 1500; moment += 10) {
+      Bench bench;
+      bench.later(moment, [&] { hostBoard().scanner.send(bytes); });
+      bench.powerOn();
+      bench.run(2300);
+      const std::string when = std::to_string(bytes.size()) + " bytes after " + std::to_string(moment) + " ms";
+      TEST_ASSERT_FALSE_MESSAGE(bench.shows("Code 1234"), when.c_str());
+      TEST_ASSERT_TRUE_MESSAGE(reads(bench, "5678"), when.c_str());
+      TEST_ASSERT_TRUE_MESSAGE(hostBoard().scanner.saved == hostBoard().scanner.settings, when.c_str());
+    }
   }
+}
+
+APP_TEST(test_app_the_module_is_ready_when_the_screen_says_so) {
+  Bench bench;
+  bench.powerOn();
+  bench.run(3000);
+  bench.cutPower();
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("Ready to scan"); }, 3000));
+  bench.scan("1234");
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("Code 1234"); }, 50));
 }
 
 // The lamp and the reading take more current than the rest of the scanner.
@@ -97,6 +112,7 @@ APP_TEST(test_app_the_module_sleeps_in_standby_and_reads_right_after_it) {
   for (int time = 0; time < 5; ++time) {
     bench.hold("D", 2300);
     TEST_ASSERT_TRUE(hostBoard().scanner.asleep);
+    TEST_ASSERT_EQUAL_INT(HIGH, hostBoard().pinLevel[GM65_TX_PIN]);
     bench.run(60000);
     TEST_ASSERT_TRUE(hostBoard().scanner.asleep);
     bench.hold("D", 2300);

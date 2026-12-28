@@ -277,10 +277,8 @@ inline bool setCpuFrequencyMhz(uint32_t mhz) {
 struct EspClass {
   [[noreturn]] void restart() { host_tasks::stopChip(host_tasks::ChipStop::Restart); }
   // Jumps ahead, so a loop that waits for some cycles ends at once.
-  uint32_t getCycleCount() {
-    static uint32_t cycles = 0;
-    return cycles += 1000;
-  }
+  uint32_t getCycleCount() { return cycles += 1000; }
+  uint32_t cycles = 0;
 };
 inline EspClass ESP;
 
@@ -291,9 +289,12 @@ class HardwareSerial {
   void setRxBufferSize(size_t) {}
   void begin(unsigned long, int, int, int txPin) {
     txPin_ = txPin;
+    hostBoard().setPin(txPin_, HIGH);
     hostBoard().scanner.openPort();
   }
   void end() {
+    // Nobody drives the pin now, and a line like that wakes the module.
+    hostBoard().setPin(txPin_, LOW);
     hostBoard().scanner.closePort();
   }
   void setTimeout(unsigned long) {}

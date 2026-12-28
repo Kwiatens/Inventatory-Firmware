@@ -28,6 +28,8 @@ struct HostNetwork {
   unsigned long mdnsTakesMs = 0;
   // PCs that belong to somebody else, as address and port. They answer first, and refuse every request.
   std::vector<std::pair<IPAddress, uint16_t>> otherPcs;
+  // Search results that nobody has freed.
+  int mdnsResults = 0;
   IPAddress serverAddress{192, 168, 1, 20};
   uint16_t serverPort = 8787;
   std::atomic<bool> connectSucceeds{true};
