@@ -25,6 +25,14 @@ struct HostScannerModule {
   int saves = 0;
   // The boot text of the chip can leave the module waiting for 400 bytes that are not zero.
   bool hangsOnBootText = false;
+  // It takes this long to wake up, and misses what comes in the meantime.
+  unsigned long wakesInMs = 0;
+  // A clone may only know the command for a single setting.
+  bool sendsAllSettings = true;
+  bool confirmsSaves = true;
+  // Settings of a clone. It answers the first one with an error, and the second one never changes.
+  int refuses = -1;
+  int keepsItsOwn = -1;
 
   void receive(const uint8_t* bytes, std::size_t length);
   // A label in front of the module at this moment. Its settings decide whether it reads it, how the bytes end, and

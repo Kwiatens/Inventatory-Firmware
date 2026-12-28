@@ -22,9 +22,9 @@ class Gm65Setup {
   std::size_t next(uint32_t nowMs, uint8_t (&command)[kLongestCommand]);
   void receive(uint8_t byte, uint32_t nowMs);
 
-  // The module answers and has the right settings.
+  // The module answers and has every setting that it takes, so it can read labels.
   bool done() const { return step_ == Step::Done; }
-  // It takes too long. next() goes on trying, so done() can still come.
+  // Before done(): it takes too long, and next() goes on trying. After done(): some settings may be missing.
   bool failing() const { return failing_; }
   // How many settings were wrong.
   unsigned corrected() const { return corrected_; }
@@ -37,18 +37,25 @@ class Gm65Setup {
 
   uint32_t answerMs() const;
   void handleReply(const uint8_t* values, std::size_t count, uint32_t nowMs);
+  // True when the module has taken over a setting that was wrong before.
+  bool compare(const uint8_t* values);
 
   Step step_ = Step::Done;
   bool waiting_ = false;
   // It did not answer the first wake command.
   bool silent_ = false;
-  bool save_ = false;
   bool failing_ = false;
+  unsigned lostReads_ = 0;
   uint32_t startedAt_ = 0;
   uint32_t sentAt_ = 0;
   uint32_t answeredAt_ = 0;
-  // One bit for each setting that the module still has to get.
+  // One bit for each setting: still to send, accepted since the last wake command, wrong at some time since start(),
+  // no good answer once, and no good answer twice.
   uint32_t wrong_ = 0;
+  uint32_t written_ = 0;
+  uint32_t wasWrong_ = 0;
+  uint32_t failedOnce_ = 0;
+  uint32_t refused_ = 0;
   unsigned corrected_ = 0;
   uint8_t reply_[kLongestReply]{};
   std::size_t replyLength_ = 0;

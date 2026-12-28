@@ -49,6 +49,8 @@ constexpr Setting kSettings[] = {
 };
 constexpr std::size_t kSettingCount = sizeof(kSettings) / sizeof(kSettings[0]);
 static_assert(kSettingCount < 32, "wrong_ has one bit for each");
+static_assert(kSettings[0].address == kGm65LampZone, "kLampSetting is its bit");
+constexpr uint32_t kLampSetting = 1U;
 
 // The start of the chip prints on the module's line, and that can hang the module. It then waits for about 400 bytes
 // that are not zero, whatever they say.
@@ -65,13 +67,16 @@ constexpr uint32_t kWriteMs = 500;
 constexpr uint32_t kSaveMs = 1000;
 constexpr uint32_t kPauseMs = 20;
 constexpr uint32_t kFailingAfterMs = 5000;
+constexpr unsigned kMostLostReads = 3;
 
 constexpr uint8_t kReplyStart[] = {0x02, 0x00, 0x00};
 constexpr std::size_t kReplyHeader = 4;
 
-std::size_t firstOf(uint32_t bits) {
+uint32_t lowestBit(uint32_t bits) { return bits & (~bits + 1U); }
+
+std::size_t indexOf(uint32_t bit) {
   std::size_t index = 0;
-  while ((bits >> index & 1U) == 0) ++index;
+  while (bit >> index != 1U) ++index;
   return index;
 }
 
@@ -98,7 +103,21 @@ std::size_t Gm65Setup::next(uint32_t nowMs, uint8_t (&command)[kLongestCommand])
   if (nowMs - startedAt_ >= kFailingAfterMs) failing_ = true;
   if (waiting_) {
     if (nowMs - sentAt_ < answerMs()) return 0;
-    // No answer, or the module refused a setting. Both start from the beginning.
+    // No answer, or the module refused a setting. Both start from the beginning. But a clone may not know every command,
+    // and it still has to read labels, so nothing is tried forever once the module answers.
+    if (step_ == Step::Read && ++lostReads_ == kMostLostReads) {
+      step_ = Step::Done;
+      failing_ = true;
+      return 0;
+    }
+    if (step_ == Step::Write) {
+      const uint32_t setting = lowestBit(wrong_);
+      refused_ |= failedOnce_ & setting;
+      failedOnce_ |= setting;
+    }
+    // One save has to be enough, because every save wears out the module's flash.
+    if (step_ == Step::Save) wasWrong_ = 0;
+    written_ = 0;
     silent_ = step_ == Step::Wake;
     step_ = Step::Wake;
   } else if (nowMs - answeredAt_ < kPauseMs) {
@@ -116,7 +135,7 @@ std::size_t Gm65Setup::next(uint32_t nowMs, uint8_t (&command)[kLongestCommand])
   } else if (step_ == Step::Read) {
     gm65ZoneCommand(0x07, 0x0000, kSettingsRead, command);
   } else if (step_ == Step::Write) {
-    const Setting& setting = kSettings[firstOf(wrong_)];
+    const Setting& setting = kSettings[indexOf(lowestBit(wrong_))];
     gm65ZoneCommand(0x08, setting.address, setting.value, command);
   } else {
     gm65ZoneCommand(0x09, 0x0000, 0x00, command);
@@ -147,16 +166,8 @@ void Gm65Setup::handleReply(const uint8_t* values, std::size_t count, uint32_t n
   if (step_ == Step::Read) {
     // The module may still answer an earlier wake command.
     if (count != kSettingsRead) return;
-    wrong_ = 0;
-    unsigned wrongCount = 0;
-    for (std::size_t index = 0; index < kSettingCount; ++index) {
-      if (values[kSettings[index].address] == kSettings[index].value) continue;
-      wrong_ |= 1U << index;
-      ++wrongCount;
-      if (kSettings[index].address != kGm65LampZone) save_ = true;
-    }
-    if (wrongCount > corrected_) corrected_ = wrongCount;
-    step_ = wrong_ == 0 ? Step::Done : Step::Write;
+    const bool changed = compare(values);
+    step_ = wrong_ != 0 ? Step::Write : changed ? Step::Save : Step::Done;
   } else {
     const bool accepted = count == 1 && values[0] == 0x00;
     if (!accepted) return;
@@ -165,13 +176,29 @@ void Gm65Setup::handleReply(const uint8_t* values, std::size_t count, uint32_t n
     } else if (step_ == Step::Save) {
       step_ = Step::Done;
     } else {
+      written_ |= lowestBit(wrong_);
       wrong_ &= wrong_ - 1U;
-      if (wrong_ == 0) step_ = save_ ? Step::Save : Step::Done;
+      if (wrong_ == 0) step_ = wasWrong_ != 0 ? Step::Read : Step::Done;
     }
   }
   waiting_ = false;
   answeredAt_ = nowMs;
-  if (done()) failing_ = false;
+  if (done()) failing_ = refused_ != 0;
+}
+
+bool Gm65Setup::compare(const uint8_t* values) {
+  uint32_t different = 0;
+  unsigned count = 0;
+  for (std::size_t index = 0; index < kSettingCount; ++index) {
+    if (values[kSettings[index].address] == kSettings[index].value) continue;
+    different |= 1U << index;
+    ++count;
+  }
+  if (count > corrected_) corrected_ = count;
+  // The module may accept a setting and still keep its own, so that one is not sent again.
+  wrong_ = different & ~written_ & ~refused_;
+  wasWrong_ |= different & ~kLampSetting;
+  return (wasWrong_ & ~different) != 0;
 }
 
 }  // namespace inventatory_scan

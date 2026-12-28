@@ -50,6 +50,82 @@ APP_TEST(test_app_one_wrong_setting_is_corrected_and_the_others_stay) {
   TEST_ASSERT_TRUE(right == hostBoard().scanner.saved);
 }
 
+// A clone may not know every setting. The mark stays, because nobody knows what the missing one changes.
+APP_TEST(test_app_a_module_that_refuses_a_setting_still_reads) {
+  for (const int refused : {0x0005, 0x0051, 0x0060}) {
+    Bench bench;
+    bench.powerOn();
+    bench.run(5000);
+    hostBoard().scanner.saved[static_cast<uint16_t>(refused)] ^= 0x02U;
+    hostBoard().scanner.saved[0x003F] = 0x00;
+    hostBoard().scanner.refuses = refused;
+    bench.cutPower();
+    bench.powerOn();
+    bench.run(5000);
+    TEST_ASSERT_TRUE(bench.shows(kScannerFaultCode));
+    TEST_ASSERT_EQUAL_HEX8(0x01, hostBoard().scanner.saved[0x003F]);
+    // Without its tail no label ends, so nothing can help there.
+    if (refused != 0x0060) TEST_ASSERT_TRUE_MESSAGE(reads(bench, "1234"), std::to_string(refused).c_str());
+    TEST_ASSERT_LESS_OR_EQUAL_INT(2, hostBoard().scanner.saves);
+  }
+}
+
+APP_TEST(test_app_a_module_that_keeps_its_settings_secret_still_reads) {
+  Bench bench;
+  bench.powerOn();
+  bench.run(5000);
+  hostBoard().scanner.sendsAllSettings = false;
+  bench.cutPower();
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return reads(bench, "1234"); }, 5000));
+  TEST_ASSERT_TRUE(bench.shows(kScannerFaultCode));
+  // It's not asked again until the next wake.
+  bench.run(60000);
+  TEST_ASSERT_TRUE(reads(bench, "5678"));
+}
+
+// Every save wears out the module's flash.
+APP_TEST(test_app_a_setting_that_never_changes_is_not_saved_at_every_wake) {
+  Bench bench;
+  hostBoard().scanner.settings[0x0050] = 0x01;
+  hostBoard().scanner.saved[0x0050] = 0x01;
+  hostBoard().scanner.keepsItsOwn = 0x0050;
+  bench.powerOnAndConnect();
+  bench.run(5000);
+  TEST_ASSERT_EQUAL_INT(1, hostBoard().scanner.saves);
+  for (int round = 0; round < 3; ++round) {
+    bench.hold("D", 2300);
+    bench.run(3000);
+    TEST_ASSERT_TRUE(hostBoard().scanner.asleep);
+    bench.hold("D", 2300);
+    TEST_ASSERT_TRUE(bench.runUntil([&] { return reads(bench, "1234"); }, 2000));
+  }
+  TEST_ASSERT_EQUAL_INT(1, hostBoard().scanner.saves);
+  TEST_ASSERT_FALSE(bench.everShowed(kScannerFaultCode));
+}
+
+APP_TEST(test_app_a_save_without_an_answer_is_not_repeated) {
+  Bench bench;
+  hostBoard().scanner.confirmsSaves = false;
+  bench.powerOn();
+  bench.run(20000);
+  TEST_ASSERT_TRUE(reads(bench, "1234"));
+  TEST_ASSERT_EQUAL_INT(1, hostBoard().scanner.saves);
+}
+
+// A loose plug, for example. The module comes back with its old settings.
+APP_TEST(test_app_the_module_gets_its_settings_although_its_power_fails) {
+  for (unsigned long moment = 0; moment < 3000; moment += 60) {
+    Bench bench;
+    bench.powerOn();
+    bench.run(moment);
+    hostBoard().scanner.losePower();
+    bench.run(6000);
+    TEST_ASSERT_TRUE_MESSAGE(reads(bench, "1234"), std::to_string(moment).c_str());
+    TEST_ASSERT_EQUAL_HEX8_MESSAGE(0x94, hostBoard().scanner.settings[0x0013], std::to_string(moment).c_str());
+  }
+}
+
 APP_TEST(test_app_the_keys_work_while_the_module_is_silent) {
   Bench bench;
   hostBoard().scanner.connected = false;

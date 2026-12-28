@@ -36,14 +36,13 @@ void Gm65Scanner::service() {
   if (!open_ || setup_.done()) return;
   const bool wasFailing = setup_.failing();
   while (!setup_.done() && serial_.available() > 0) setup_.receive(static_cast<uint8_t>(serial_.read()), millis());
-  if (setup_.done()) {
-    deviceLog.printf("GM65 ready after %lu ms, %u settings corrected\r\n", millis() - wokenAt_, setup_.corrected());
-    return;
-  }
   uint8_t command[Gm65Setup::kLongestCommand];
   const std::size_t length = setup_.next(millis(), command);
   if (length > 0) serial_.write(command, length);
-  if (setup_.failing() && !wasFailing) deviceLog.println("GM65 does not answer or refuses its settings; still trying");
+  if (setup_.failing() && !wasFailing) deviceLog.println("GM65 does not answer or refuses a setting");
+  if (setup_.done()) {
+    deviceLog.printf("GM65 ready after %lu ms, %u settings corrected\r\n", millis() - wokenAt_, setup_.corrected());
+  }
 }
 
 bool Gm65Scanner::failing() const {

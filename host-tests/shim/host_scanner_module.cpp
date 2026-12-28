@@ -19,6 +19,8 @@ constexpr unsigned long kAnswerMs = 25;
 constexpr unsigned long kSettingsAnswerMs = 180;
 constexpr unsigned long kSaveMs = 340;
 constexpr unsigned long kSilentAfterBootTextMs = 800;
+// Not measured. It has to start first, like after the boot text.
+constexpr unsigned long kSilentAfterPowerLossMs = 800;
 constexpr int kHangBytes = 400;
 
 // Writing it switches all barcode types at once, and it always reads as 04.
@@ -39,6 +41,7 @@ void HostScannerModule::receive(const uint8_t* bytes, std::size_t length) {
   if (!connected) return;
   for (std::size_t index = 0; index < length; ++index) {
     const uint8_t byte = bytes[index];
+    if (asleep && wakesInMs > 0) workingFrom_ = host_tasks::uptime() + wakesInMs;
     asleep = false;
     if (!working()) continue;
     if (ignoredBytes_ > 0) {
@@ -58,6 +61,7 @@ void HostScannerModule::execute(const std::vector<uint8_t>& command) {
   const auto address = static_cast<uint16_t>(command[4] << 8U | command[5]);
   const uint8_t value = command[6];
   if (type == 0x07U) {
+    if (value > 1 && !sendsAllSettings) return;
     std::vector<uint8_t> values;
     for (uint16_t offset = 0; offset < value; ++offset) {
       const auto at = static_cast<uint16_t>(address + offset);
@@ -69,14 +73,18 @@ void HostScannerModule::execute(const std::vector<uint8_t>& command) {
   if (type == 0x09U) {
     saved = settings;
     ++saves;
-    answer({0x00}, kSaveMs);
+    if (confirmsSaves) answer({0x00}, kSaveMs);
+    return;
+  }
+  if (address == refuses) {
+    answer({0x01}, kAnswerMs);
     return;
   }
   if (address == kGm65FunctionZone) {
     asleep = value == kGm65DeepSleep;
   } else if (address == kAllTypes) {
     for (const uint16_t barcode : kBarcodeTypes) settings[barcode] = value == 0x02 ? 0x01 : 0x00;
-  } else {
+  } else if (address != keepsItsOwn) {
     settings[address] = value;
   }
   answer({0x00}, kAnswerMs);
@@ -155,6 +163,8 @@ void HostScannerModule::losePower() {
   const Guard guard(mutex);
   settings = saved;
   asleep = false;
+  workingFrom_ = host_tasks::uptime() + kSilentAfterPowerLossMs;
+  command_.clear();
   ignoredBytes_ = 0;
   lastText_.clear();
 }
