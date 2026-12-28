@@ -145,6 +145,31 @@ APP_TEST(test_app_a_lost_answer_does_not_count_a_scan_twice) {
   EXPECT_TEXT("", bench.queue());
 }
 
+APP_TEST(test_app_finds_the_pc_as_soon_as_wifi_is_there) {
+  Bench bench;
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 1500));
+}
+
+// Somebody else in the network has Inventatory too, and that PC answers first.
+APP_TEST(test_app_goes_on_to_its_own_pc) {
+  Bench bench;
+  hostNetwork().otherPcs = {{IPAddress(192, 168, 1, 7), 8787}, {IPAddress(192, 168, 1, 30), 8787}};
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 60000));
+  bench.scanAndPress("1234", "A");
+  bench.run(3000);
+  EXPECT_TEXT("1234:+1", bench.pc.stock());
+
+  // It stays with that one, also after a standby.
+  const int searches = hostNetwork().mdnsQueries;
+  bench.hold("D", 2300);
+  bench.run(5000);
+  bench.hold("D", 2300);
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 3000));
+  TEST_ASSERT_EQUAL_INT(searches, hostNetwork().mdnsQueries);
+}
+
 // Inventatory waits up to 3 s for its database, for example while it saves a large inventory.
 APP_TEST(test_app_a_slow_pc_is_not_offline) {
   Bench bench;

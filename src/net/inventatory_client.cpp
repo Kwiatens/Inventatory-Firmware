@@ -23,8 +23,8 @@ constexpr unsigned long kAnswerTimeoutMs = 4000U;
 // Connect and send timeout, in milliseconds. WiFiClient::setTimeout() takes seconds on this core, so the
 // old setTimeout(250) let a host that drops SYNs hold the network worker for minutes.
 constexpr int32_t kTcpConnectTimeoutMs = 1500;
-// Any host can answer mDNS. After this many exchanges in a row without an authenticated response the
-// endpoint is dropped and mDNS is asked again, so a host that won one answer does not keep the device.
+// Any host can answer mDNS. After this many exchanges in a row without an answer the
+// endpoint is dropped and the next one gets its turn, so a host that won one answer does not keep the device.
 constexpr uint8_t kMaxFailedExchangesPerEndpoint = 3;
 constexpr std::size_t kRequestHeaderBytes = 400;
 
@@ -75,13 +75,12 @@ bool parseContentLength(const String& value, std::size_t& length) {
 }  // namespace
 
 bool InventatoryClient::begin(const InventatoryClientConfig& config) {
+  // After a standby the PC is still where it was. Another pairing can mean another PC.
+  if (config.token != config_.token) endpointValid_ = false;
   config_ = config;
-  endpointValid_ = false;
-  endpointIp_ = IPAddress(0, 0, 0, 0);
-  endpointPort_ = 0;
-  endpointName_ = "";
+  endpointFailed_ = false;
   mdnsStarted_ = false;
-  lastResolveAttempt_ = 0;
+  searchedAt_ = 0;
   failedExchanges_ = 0;
 
   if (config_.deviceId.length() == 0 || !isValidTransportToken(config_.token) ||
@@ -106,89 +105,69 @@ bool InventatoryClient::connected() {
   return WiFi.status() == WL_CONNECTED;
 }
 
-bool InventatoryClient::resolveEndpoint(bool force) {
-  if (!connected()) {
-    endpointValid_ = false;
-    return false;
-  }
-
-  if (endpointValid_ && !force) {
-    return true;
-  }
-
-  if (!force && millis() - lastResolveAttempt_ < ENDPOINT_RESOLVE_RETRY_INTERVAL_MS) {
-    return false;
-  }
-  lastResolveAttempt_ = millis();
+bool InventatoryClient::findEndpoint() {
+  if (!connected()) return false;
+  if (endpointValid_) return true;
+  const unsigned long now = millis();
+  if (searchedAt_ != 0 && now - searchedAt_ < ENDPOINT_RESOLVE_RETRY_INTERVAL_MS) return false;
+  searchedAt_ = now;
 
   if (!mdnsStarted_) {
     mdnsStarted_ = MDNS.begin(config_.deviceId.c_str());
-    if (!mdnsStarted_) {
-      deviceLog.println("Inventatory endpoint: failed to start mDNS client");
-    }
+    if (!mdnsStarted_) deviceLog.println("Inventatory endpoint: failed to start mDNS client");
   }
-
-  const auto count = MDNS.queryService(MDNS_SERVICE, MDNS_PROTOCOL);
-  if (count > 0) {
-    endpointIp_ = MDNS.IP(0);
-    endpointPort_ = MDNS.port(0);
-    endpointName_ = MDNS.hostname(0);
-    // An unusable name falls back to the address in the Host header.
-    if (!isSafeHttpHostName(endpointName_.c_str(), endpointName_.length())) endpointName_ = "";
-    endpointValid_ = endpointPort_ != 0U;
-    if (endpointValid_) {
-      deviceLog.print("Inventatory endpoint: discovered ");
-      deviceLog.print(endpointIp_);
-      deviceLog.print(':');
-      deviceLog.println(endpointPort_);
-    }
-    return endpointValid_;
+  endpointValid_ = endpointFailed_ ? findNextPc(endpoint_) : findPc(endpoint_);
+  if (endpointValid_) {
+    deviceLog.print("Inventatory endpoint: discovered ");
+  } else if (useFallback()) {
+    deviceLog.print("Inventatory endpoint: fallback ");
+  } else {
+    deviceLog.println("Inventatory endpoint: no PC found");
+    return false;
   }
+  deviceLog.print(endpoint_.ip);
+  deviceLog.print(':');
+  deviceLog.println(endpoint_.port);
+  return true;
+}
 
-  if (config_.fallbackPort != 0U && config_.fallbackHost.length() > 0) {
-    IPAddress ip;
-    if (WiFi.hostByName(config_.fallbackHost.c_str(), ip)) {
-      endpointIp_ = ip;
-      endpointPort_ = config_.fallbackPort;
-      endpointName_ = config_.fallbackHost.c_str();
-      endpointValid_ = true;
-      deviceLog.print("Inventatory endpoint: fallback ");
-      deviceLog.print(endpointIp_);
-      deviceLog.print(':');
-      deviceLog.println(endpointPort_);
-      return true;
-    }
+bool InventatoryClient::useFallback() {
+  if (config_.fallbackPort == 0U || config_.fallbackHost.length() == 0) return false;
+  endpointValid_ = WiFi.hostByName(config_.fallbackHost.c_str(), endpoint_.ip);
+  if (!endpointValid_) {
     deviceLog.print("Inventatory endpoint: could not resolve fallback host ");
     deviceLog.println(config_.fallbackHost.c_str());
+    return false;
   }
+  endpoint_.port = config_.fallbackPort;
+  endpoint_.name = config_.fallbackHost;
+  return true;
+}
 
+// The next search takes another PC, if there is one.
+void InventatoryClient::dropEndpoint() {
   endpointValid_ = false;
-  deviceLog.print("Inventatory endpoint: no _");
-  deviceLog.print(MDNS_SERVICE);
-  deviceLog.print("._");
-  deviceLog.print(MDNS_PROTOCOL);
-  deviceLog.println(" service found");
-  return false;
+  endpointFailed_ = true;
+  failedExchanges_ = 0;
 }
 
 bool InventatoryClient::connectToResolved() {
-  if (!resolveEndpoint()) {
+  if (!findEndpoint()) {
     lastFailure_ = "no endpoint";
     return false;
   }
   client_.stop();
-  if (client_.connect(endpointIp_, endpointPort_, kTcpConnectTimeoutMs)) {
+  if (client_.connect(endpoint_.ip, endpoint_.port, kTcpConnectTimeoutMs)) {
     // Needs a live socket; setting it in begin() logs a harmless EBADF warning on a fresh boot.
     client_.setNoDelay(true);
     return true;
   }
   lastFailure_ = "TCP connect failed";
   deviceLog.print("Inventatory endpoint: TCP connection failed to ");
-  deviceLog.print(endpointIp_);
+  deviceLog.print(endpoint_.ip);
   deviceLog.print(':');
-  deviceLog.println(endpointPort_);
-  endpointValid_ = false;
-  failedExchanges_ = 0;
+  deviceLog.println(endpoint_.port);
+  dropEndpoint();
   return false;
 }
 
@@ -216,12 +195,12 @@ bool InventatoryClient::sendJson(const char* path, const String& body, int& http
     return false;
   }
 
-  const String hostHeader = endpointName_.length() > 0 ? endpointName_ : endpointIp_.toString();
+  const String hostHeader = endpoint_.name.length() > 0 ? endpoint_.name : endpoint_.ip.toString();
   // In one piece, because every write is a packet of its own on the air.
   String request;
   request.reserve(kRequestHeaderBytes + body.length());
   request += String("POST ") + path + " HTTP/1.1\r\n";
-  request += "Host: " + hostHeader + ":" + String(endpointPort_) + "\r\n";
+  request += "Host: " + hostHeader + ":" + String(endpoint_.port) + "\r\n";
   request += String("User-Agent: Inventatory-Scanner-R1/") + kFirmwareVersion + "\r\n";
   request += "X-Inventatory-Protocol: " + String(kInventatoryScanProtocolVersion) + "\r\n";
   request += "X-Inventatory-Device: " + config_.deviceId + "\r\n";
@@ -241,10 +220,10 @@ bool InventatoryClient::sendJson(const char* path, const String& body, int& http
   const bool authenticated = sent && readResponse(httpStatus, responseBody, counter);
   if (authenticated) {
     failedExchanges_ = 0;
+    endpointFailed_ = false;
   } else if (++failedExchanges_ >= kMaxFailedExchangesPerEndpoint) {
     deviceLog.println("Inventatory endpoint: no authenticated response; asking mDNS again");
-    endpointValid_ = false;
-    failedExchanges_ = 0;
+    dropEndpoint();
   }
   return authenticated;
 }
@@ -351,6 +330,8 @@ bool InventatoryClient::readResponse(int& httpStatus, String& responseBody, uint
     httpStatus = 0;
     responseBody.clear();
     lastFailure_ = "reply MAC or counter wrong";
+    // This is somebody else's PC, so there's no point in asking it again.
+    failedExchanges_ = kMaxFailedExchangesPerEndpoint;
     return false;
   }
   if (parsedStatus < 100) {

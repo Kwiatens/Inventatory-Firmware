@@ -16,6 +16,9 @@ void test_nvs_shim_a_lost_page_looks_empty_until_the_partition_is_opened_again()
 void test_nvs_shim_a_late_write_shows_up_after_a_restart();
 void test_host_the_lcd_receives_every_byte_as_it_was_sent();
 void test_host_the_lcd_never_sees_data_change_while_the_clock_is_up();
+void test_host_the_first_answer_ends_the_search();
+void test_host_every_pc_gets_its_turn();
+void test_host_the_only_pc_is_tried_again();
 void runHostOutboxDurabilityTests();
 void runHostOutboxRecoveryTests();
 void runHostOutboxMigrationTests();
@@ -39,6 +42,9 @@ void runHostSuite() {
   RUN_TEST(test_nvs_shim_a_late_write_shows_up_after_a_restart);
   RUN_TEST(test_host_the_lcd_receives_every_byte_as_it_was_sent);
   RUN_TEST(test_host_the_lcd_never_sees_data_change_while_the_clock_is_up);
+  RUN_TEST(test_host_the_first_answer_ends_the_search);
+  RUN_TEST(test_host_every_pc_gets_its_turn);
+  RUN_TEST(test_host_the_only_pc_is_tried_again);
   runHostOutboxDurabilityTests();
   runHostOutboxRecoveryTests();
   runHostOutboxMigrationTests();

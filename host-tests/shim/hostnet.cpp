@@ -5,6 +5,7 @@
 
 #include "ESPmDNS.h"
 #include "WiFi.h"
+#include "mdns.h"
 
 #include <algorithm>
 #include <memory>
@@ -26,13 +27,42 @@ void resetHostNetwork() {
   WiFi.joinNow();
 }
 
-bool WiFiClient::connect(IPAddress, uint16_t, int32_t timeoutMs) {
+esp_err_t mdns_query_ptr(const char*, const char*, uint32_t, std::size_t maxResults, mdns_result_t** results) {
+  constexpr unsigned long kFirstAnswerMs = 50;
+  HostNetwork& net = hostNetwork();
+  ++net.mdnsQueries;
+  auto answers = net.otherPcs;
+  if (net.mdnsFindsServer) answers.emplace_back(net.serverAddress, net.serverPort);
+  const bool endsEarly = answers.size() >= maxResults;
+  if (endsEarly) answers.resize(maxResults);
+  delay(endsEarly ? std::min(kFirstAnswerMs, net.mdnsTakesMs) : net.mdnsTakesMs);
+  *results = nullptr;
+  for (const auto& [address, port] : answers) {
+    auto* ip = new mdns_ip_addr_t{{{{static_cast<uint32_t>(address)}}, ESP_IPADDR_TYPE_V4}, nullptr};
+    *results = new mdns_result_t{*results, net.mdnsHostName.data(), port, ip};
+  }
+  return 0;
+}
+
+void mdns_query_results_free(mdns_result_t* results) {
+  while (results != nullptr) {
+    mdns_result_t* next = results->next;
+    delete results->addr;
+    delete results;
+    results = next;
+  }
+}
+
+bool WiFiClient::connect(IPAddress address, uint16_t port, int32_t timeoutMs) {
   HostNetwork& net = hostNetwork();
   net.lastConnectTimeoutMs = timeoutMs;
   net.request.clear();
   net.response.clear();
   net.readPos = 0;
   net.responded = false;
+  net.toOtherPc = std::any_of(net.otherPcs.begin(), net.otherPcs.end(), [&](const auto& pc) {
+    return static_cast<uint32_t>(pc.first) == static_cast<uint32_t>(address) && pc.second == port;
+  });
   if (net.connectSucceeds && WiFi.isConnected()) return true;
   delay(std::min<unsigned long>(net.connectFailsAfterMs, static_cast<unsigned long>(timeoutMs)));
   return false;
@@ -48,7 +78,7 @@ int WiFiClient::available() {
   HostNetwork& net = hostNetwork();
   if (!net.responded && net.responder) {
     net.responded = true;
-    net.response = net.responder(net.request);
+    net.response = net.toOtherPc ? "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n" : net.responder(net.request);
     net.answerAt = host_tasks::uptime() + net.answerAfterMs;
   }
   if (host_tasks::uptime() < net.answerAt) return 0;

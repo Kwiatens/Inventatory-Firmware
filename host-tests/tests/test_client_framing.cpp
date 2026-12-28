@@ -47,7 +47,7 @@ void test_client_looks_for_the_pc_again_after_a_failed_connection();
 void test_client_refuses_when_wifi_is_down();
 void test_client_gives_every_request_a_higher_counter();
 void test_client_connects_with_a_millisecond_timeout();
-void test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges();
+void test_client_asks_mdns_again_when_the_pc_is_wrong_or_silent();
 void test_client_firmware_request_carries_a_full_binary_chunk();
 void test_client_gives_up_on_a_silent_server();
 void test_client_does_not_wait_for_an_answer_to_a_cut_request();
@@ -495,8 +495,8 @@ void test_client_connects_with_a_millisecond_timeout() {
   TEST_ASSERT_EQUAL_INT32(1500, hostNetwork().lastConnectTimeoutMs);
 }
 
-void test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges() {
-  // A host that won an mDNS answer and never signs a reply is dropped after three exchanges.
+void test_client_asks_mdns_again_when_the_pc_is_wrong_or_silent() {
+  // A host that signs its reply wrong or not at all is dropped at once, and a silent one after three exchanges.
   resetNetwork();
   InventatoryClient client;
   SetupStateStore store;
@@ -517,7 +517,7 @@ void test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges() {
     return client.postSync(String("{}"), httpStatus, responseBody);
   };
   hostNetwork().responder = unsigned_reply;
-  for (int attempt = 0; attempt < 3; ++attempt) TEST_ASSERT_FALSE(exchange());
+  TEST_ASSERT_FALSE(exchange());
   TEST_ASSERT_EQUAL_INT(1, hostNetwork().mdnsQueries);
   // The resolve retry interval passes; the next exchange queries mDNS again and reaches the real server.
   delay(6000UL);
@@ -527,13 +527,15 @@ void test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges() {
   };
   TEST_ASSERT_TRUE(exchange());
   TEST_ASSERT_EQUAL_INT(2, hostNetwork().mdnsQueries);
-  // A signed reply resets the count: two more failures keep the endpoint.
-  hostNetwork().responder = unsigned_reply;
-  TEST_ASSERT_FALSE(exchange());
-  TEST_ASSERT_FALSE(exchange());
+  hostNetwork().responder = nullptr;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    delay(6000UL);
+    TEST_ASSERT_FALSE(exchange());
+    TEST_ASSERT_EQUAL_INT(2, hostNetwork().mdnsQueries);
+  }
   delay(6000UL);
   TEST_ASSERT_FALSE(exchange());
-  TEST_ASSERT_EQUAL_INT(2, hostNetwork().mdnsQueries);
+  TEST_ASSERT_EQUAL_INT(3, hostNetwork().mdnsQueries);
 }
 
 void test_client_firmware_request_carries_a_full_binary_chunk() {
@@ -594,7 +596,7 @@ void runHostClientFramingTests() {
   RUN_TEST(test_client_refuses_when_wifi_is_down);
   RUN_TEST(test_client_gives_every_request_a_higher_counter);
   RUN_TEST(test_client_connects_with_a_millisecond_timeout);
-  RUN_TEST(test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges);
+  RUN_TEST(test_client_asks_mdns_again_when_the_pc_is_wrong_or_silent);
   RUN_TEST(test_client_firmware_request_carries_a_full_binary_chunk);
   RUN_TEST(test_client_gives_up_on_a_silent_server);
   RUN_TEST(test_client_does_not_wait_for_an_answer_to_a_cut_request);

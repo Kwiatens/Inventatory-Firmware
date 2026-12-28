@@ -12,11 +12,11 @@
 #include "config/version.h"
 
 #include <Arduino.h>
-#include <ESPmDNS.h>
 #include <Preferences.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#include <mdns.h>
 
 #include <cstdlib>
 #include <cstring>
@@ -30,7 +30,7 @@ constexpr std::size_t kUsbSendBytes = 4096;
 constexpr std::size_t kUsbReceiveBytes = 2300;
 constexpr std::size_t kEventsPerAnswer = 40;
 // A test inventory announces itself under this name, so the scanner never finds the real one.
-char gServiceName[] = "inventatory-bench";
+constexpr char kServiceName[] = "_inventatory-bench";
 
 // What the link takes from the heap. The normal firmware has this much more.
 std::size_t gHeapUsed = 0;
@@ -264,12 +264,16 @@ int __wrap__ZN10WiFiClient7connectE9IPAddressti(WiFiClient* client, IPAddress ip
   return connected;
 }
 
-int __real__ZN13MDNSResponder12queryServiceEPcS0_(MDNSResponder* mdns, char* service, char* protocol);
-int __wrap__ZN13MDNSResponder12queryServiceEPcS0_(MDNSResponder* mdns, char*, char* protocol) {
+esp_err_t __real_mdns_query_ptr(const char* service, const char* protocol, uint32_t timeout, size_t most,
+                                mdns_result_t** results);
+esp_err_t __wrap_mdns_query_ptr(const char*, const char* protocol, uint32_t timeout, size_t most,
+                                mdns_result_t** results) {
   const uint32_t started = bench::nowUs();
-  const int found = __real__ZN13MDNSResponder12queryServiceEPcS0_(mdns, bench::gServiceName, protocol);
-  bench::note(Probe::Discovery, started, bench::nowUs() - started, static_cast<uint16_t>(found));
-  return found;
+  const esp_err_t error = __real_mdns_query_ptr(bench::kServiceName, protocol, timeout, most, results);
+  uint16_t found = 0;
+  for (const mdns_result_t* result = *results; result != nullptr; result = result->next) ++found;
+  bench::note(Probe::Discovery, started, bench::nowUs() - started, found);
+  return error;
 }
 
 bool __real__ZN16inventatory_scan15SetupStateStore23reserveTransportCounterERy(SetupStateStore* store,

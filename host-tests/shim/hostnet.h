@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 struct HostNetwork {
   // The access point. The scanner joins it with WiFi.begin(), after joinMs.
@@ -21,8 +23,10 @@ struct HostNetwork {
 
   std::atomic<bool> mdnsFindsServer{true};
   std::string mdnsHostName = "inventatory.local";
-  // A real query blocks its caller for the whole 3 s, whoever answers.
+  // How long the chip looks for PCs. A search for only one ends with the first answer.
   unsigned long mdnsTakesMs = 0;
+  // PCs that belong to somebody else, as address and port. They answer first, and refuse every request.
+  std::vector<std::pair<IPAddress, uint16_t>> otherPcs;
   IPAddress serverAddress{192, 168, 1, 20};
   uint16_t serverPort = 8787;
   std::atomic<bool> connectSucceeds{true};
@@ -41,6 +45,7 @@ struct HostNetwork {
   std::string response;
   std::size_t readPos = 0;
   bool responded = false;
+  bool toOtherPc = false;
   unsigned long long answerAt = 0;
   long lastConnectTimeoutMs = -1;
   int mdnsQueries = 0;
