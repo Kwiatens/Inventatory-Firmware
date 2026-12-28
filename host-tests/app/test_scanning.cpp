@@ -170,6 +170,18 @@ APP_TEST(test_app_goes_on_to_its_own_pc) {
   TEST_ASSERT_EQUAL_INT(searches, hostNetwork().mdnsQueries);
 }
 
+// Between two searches it waits for 5 s, and the search itself ends with the first answer.
+APP_TEST(test_app_finds_a_pc_that_was_restarted_without_a_long_search) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.pcRunning(false);
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return !bench.shows("PC connected"); }, 60000));
+  // While nobody answers, each search takes its 3 s.
+  bench.run(20000);
+  bench.pcRunning(true);
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 7000));
+}
+
 // Inventatory waits up to 3 s for its database, for example while it saves a large inventory.
 APP_TEST(test_app_a_slow_pc_is_not_offline) {
   Bench bench;
@@ -926,6 +938,7 @@ APP_TEST(test_app_comes_to_rest_with_an_older_pc) {
 
 // Switched on with a label in view, the module can send the end of it before it answers.
 APP_TEST(test_app_the_end_of_a_label_after_power_on_opens_nothing) {
+  NEEDS_THE_LOG();
   for (unsigned long ms = 0; ms < 1000; ms += 25) {
     Bench bench;
     bench.later(ms, [] {

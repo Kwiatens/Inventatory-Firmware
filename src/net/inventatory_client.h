@@ -48,8 +48,8 @@ class InventatoryClient {
   WiFiClient client_;
   PcEndpoint endpoint_;
   bool endpointValid_ = false;
-  // The last one did not work.
-  bool endpointFailed_ = false;
+  // True until the PC has signed an answer. If it never does, the next search goes on to another one.
+  bool wrongPc_ = false;
   bool mdnsStarted_ = false;
   // 0 searches at once.
   unsigned long searchedAt_ = 0;

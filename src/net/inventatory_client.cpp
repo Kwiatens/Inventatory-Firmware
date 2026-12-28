@@ -75,10 +75,8 @@ bool parseContentLength(const String& value, std::size_t& length) {
 }  // namespace
 
 bool InventatoryClient::begin(const InventatoryClientConfig& config) {
-  // After a standby the PC is still where it was. Another pairing can mean another PC.
-  if (config.token != config_.token) endpointValid_ = false;
+  // It keeps the PC, which is still where it was before a standby.
   config_ = config;
-  endpointFailed_ = false;
   mdnsStarted_ = false;
   searchedAt_ = 0;
   failedExchanges_ = 0;
@@ -92,7 +90,8 @@ bool InventatoryClient::begin(const InventatoryClientConfig& config) {
   WiFi.setAutoConnect(false);
   WiFi.setAutoReconnect(false);
   WiFi.persistent(false);
-  // Only an exchange with the PC wakes it, which saves battery.
+  // Only an exchange with the PC wakes it. Awake it drains the battery, and its current can disturb the display and the
+  // module, which hang on the same regulator.
   WiFi.setSleep(true);
   return true;
 }
@@ -116,8 +115,9 @@ bool InventatoryClient::findEndpoint() {
     mdnsStarted_ = MDNS.begin(config_.deviceId.c_str());
     if (!mdnsStarted_) deviceLog.println("Inventatory endpoint: failed to start mDNS client");
   }
-  endpointValid_ = endpointFailed_ ? findNextPc(endpoint_) : findPc(endpoint_);
+  endpointValid_ = wrongPc_ ? findNextPc(endpoint_) : findPc(endpoint_);
   if (endpointValid_) {
+    wrongPc_ = true;
     deviceLog.print("Inventatory endpoint: discovered ");
   } else if (useFallback()) {
     deviceLog.print("Inventatory endpoint: fallback ");
@@ -144,10 +144,8 @@ bool InventatoryClient::useFallback() {
   return true;
 }
 
-// The next search takes another PC, if there is one.
 void InventatoryClient::dropEndpoint() {
   endpointValid_ = false;
-  endpointFailed_ = true;
   failedExchanges_ = 0;
 }
 
@@ -220,7 +218,7 @@ bool InventatoryClient::sendJson(const char* path, const String& body, int& http
   const bool authenticated = sent && readResponse(httpStatus, responseBody, counter);
   if (authenticated) {
     failedExchanges_ = 0;
-    endpointFailed_ = false;
+    wrongPc_ = false;
   } else if (++failedExchanges_ >= kMaxFailedExchangesPerEndpoint) {
     deviceLog.println("Inventatory endpoint: no authenticated response; asking mDNS again");
     dropEndpoint();

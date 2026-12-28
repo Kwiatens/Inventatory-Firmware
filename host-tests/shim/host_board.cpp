@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <iterator>
+#include <stdexcept>
 
 using namespace inventatory_scan;
 
@@ -53,6 +54,8 @@ void HostBoard::log(const char* text, std::size_t length) {
 }
 
 std::string HostBoard::logText() const {
+  // A test that waits for a line would never end.
+  if (host_tasks::parallel()) throw std::logic_error("the log is off while both cores run, see NEEDS_THE_LOG()");
   const std::lock_guard<std::mutex> lock(logMutex_);
   return logText_;
 }

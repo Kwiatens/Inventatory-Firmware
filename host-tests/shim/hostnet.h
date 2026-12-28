@@ -49,7 +49,7 @@ struct HostNetwork {
   bool toOtherPc = false;
   unsigned long long answerAt = 0;
   long lastConnectTimeoutMs = -1;
-  int mdnsQueries = 0;
+  std::atomic<int> mdnsQueries{0};
 };
 
 HostNetwork& hostNetwork();
