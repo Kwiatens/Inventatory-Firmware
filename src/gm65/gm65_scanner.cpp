@@ -38,7 +38,6 @@ void Gm65Scanner::service() {
   while (!setup_.done() && serial_.available() > 0) setup_.receive(static_cast<uint8_t>(serial_.read()), millis());
   if (setup_.done()) {
     deviceLog.printf("GM65 ready after %lu ms, %u settings corrected\r\n", millis() - wokenAt_, setup_.corrected());
-    if (setup_.cutLabel()) frames_.skipRest(millis());
     return;
   }
   uint8_t command[Gm65Setup::kLongestCommand];

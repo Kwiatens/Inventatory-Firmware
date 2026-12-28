@@ -27,7 +27,7 @@ void InventatoryScanApp::showNews() {
     case PcSync::Lookup::None:
       break;
     case PcSync::Lookup::Found:
-      if (state_ == State::AwaitQuantity) scan_.foundName = news.partName;
+      scan_.foundName = news.partName;
       display_.updateQuantityLookup(news.partName, QuantityLookupState::Found);
       break;
     case PcSync::Lookup::NotFound:

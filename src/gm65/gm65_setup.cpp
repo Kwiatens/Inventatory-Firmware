@@ -127,10 +127,7 @@ std::size_t Gm65Setup::next(uint32_t nowMs, uint8_t (&command)[kLongestCommand])
 // Labels can come in between, so everything that does not look like an answer is skipped.
 void Gm65Setup::receive(uint8_t byte, uint32_t nowMs) {
   if (replyLength_ < sizeof(kReplyStart) && byte != kReplyStart[replyLength_]) replyLength_ = 0;
-  if (replyLength_ == 0 && byte != kReplyStart[0]) {
-    cutLabel_ = !gm65IsFrameTerminator(byte);
-    return;
-  }
+  if (replyLength_ == 0 && byte != kReplyStart[0]) return;
   reply_[replyLength_++] = byte;
   if (replyLength_ < kReplyHeader) return;
   const std::size_t count = reply_[3];

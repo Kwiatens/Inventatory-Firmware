@@ -21,7 +21,6 @@ void test_gm65_empty_terminators_report_nothing();
 void test_gm65_partial_frame_is_dropped_after_an_idle_gap();
 void test_gm65_a_tail_that_never_comes_does_not_swallow_the_next_label();
 void test_gm65_a_tail_read_late_is_still_dropped();
-void test_gm65_a_label_from_the_start_up_leaves_no_tail();
 void test_gm65_reads_labels_weeks_after_the_start();
 void test_gm65_a_gap_below_the_timeout_keeps_the_whole_label();
 void test_gm65_a_busy_loop_keeps_the_whole_label();
@@ -127,15 +126,6 @@ void test_gm65_a_tail_read_late_is_still_dropped() {
   TEST_ASSERT_EQUAL_UINT32(0, frames.frameLength());
 }
 
-void test_gm65_a_label_from_the_start_up_leaves_no_tail() {
-  frames.skipRest(0);
-  feedText(frames, "1234", 1, 1);
-  TEST_ASSERT_TRUE(frames.feed('\r', 5) == Gm65FrameAssembler::Event::None);
-  feedText(frames, "5678", 6, 1);
-  TEST_ASSERT_TRUE(frames.feed('\r', 10) == Gm65FrameAssembler::Event::Frame);
-  TEST_ASSERT_TRUE(frameIs(frames, "5678"));
-}
-
 // The time since the last start is a 32-bit number. Read as a signed one, it says "not yet" after 24.8 days.
 void test_gm65_reads_labels_weeks_after_the_start() {
   constexpr uint32_t kDayMs = 24U * 60U * 60U * 1000U;
@@ -143,8 +133,10 @@ void test_gm65_reads_labels_weeks_after_the_start() {
     for (const bool polled : {false, true}) {
       frames.reset();
       if (polled) {
-        frames.skipRest(5000);
-        frames.expire(6000);
+        // Something cut a label, and its rest never came.
+        feedText(frames, "AB", 5000, 1);
+        frames.expire(5100);
+        frames.expire(6200);
       }
       const uint32_t now = 5000U + days * kDayMs;
       feedText(frames, "1234", now, 1);
@@ -344,7 +336,6 @@ void registerGm65FrameTests() {
   RUN_TEST(test_gm65_partial_frame_is_dropped_after_an_idle_gap);
   RUN_TEST(test_gm65_a_tail_that_never_comes_does_not_swallow_the_next_label);
   RUN_TEST(test_gm65_a_tail_read_late_is_still_dropped);
-  RUN_TEST(test_gm65_a_label_from_the_start_up_leaves_no_tail);
   RUN_TEST(test_gm65_reads_labels_weeks_after_the_start);
   RUN_TEST(test_gm65_a_gap_below_the_timeout_keeps_the_whole_label);
   RUN_TEST(test_gm65_a_busy_loop_keeps_the_whole_label);

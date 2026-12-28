@@ -26,8 +26,6 @@ class Gm65Setup {
   bool done() const { return step_ == Step::Done; }
   // It takes too long. next() goes on trying, so done() can still come.
   bool failing() const { return failing_; }
-  // A label had begun before the last answer, so its rest can still come.
-  bool cutLabel() const { return cutLabel_; }
   // How many settings were wrong.
   unsigned corrected() const { return corrected_; }
 
@@ -46,7 +44,6 @@ class Gm65Setup {
   bool silent_ = false;
   bool save_ = false;
   bool failing_ = false;
-  bool cutLabel_ = false;
   uint32_t startedAt_ = 0;
   uint32_t sentAt_ = 0;
   uint32_t answeredAt_ = 0;
