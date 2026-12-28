@@ -206,12 +206,12 @@ def verify_signature(public_key, header, signature):
         return result.returncode == 0
 
 
-def build_package(key_path, image, product, hardware, version, security_counter, passin=None):
+def build_package(key_path, image, product, hardware, version, security_counter, passin=None, bench=False):
     if len(image) == 0 or len(image) > MAX_IMAGE_BYTES:
         raise SignError(f"the image must be 1 to {MAX_IMAGE_BYTES} bytes, it is {len(image)}")
     if image[0] != ESP_IMAGE_MAGIC:
         raise SignError("this is not an ESP32 app image (first byte is not 0xE9); sign firmware.bin")
-    if BENCH_MARK in image:
+    if BENCH_MARK in image and not bench:
         raise SignError("this is the bench build, and it must not reach a scanner in use; sign the normal firmware.bin")
     public_key = public_key_from_private(key_path, passin)
     header = build_header(public_key, product, hardware, version, security_counter, len(image),

@@ -15,11 +15,15 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import sign_firmware as sf  # noqa: E402
 from ota_serve import request_mac, response_mac  # noqa: E402
 
 SYNC_PATH = "/api/v1/device/sync"
+FIRMWARE_PATH = "/api/v1/device/firmware/"
 SERVICE = "_inventatory-bench._tcp"
 RESULTS_PER_ANSWER = 4
+# The type of a scan of an Inventatory label. A supplier's bag has another one.
+LABEL_SCAN = "inventory.adjust"
 
 
 class Pc:
@@ -40,6 +44,10 @@ class Pc:
         self.delay = 0.0
         self.lose_answers = False
         self.silent = False
+        # A signed update to offer, how much of it the scanner has, and what it said about it.
+        self.package = None
+        self.sent_bytes = 0
+        self.update_states = []
 
         self._listener = socket.create_server(("0.0.0.0", port))
         self.port = self._listener.getsockname()[1]
@@ -125,20 +133,33 @@ class Pc:
             if counter <= self.last_counter:
                 self.problems.append(f"request number {counter} after {self.last_counter}")
                 status, reply = 409, {"success": False, "message": "refused"}
+            elif path.startswith(FIRMWARE_PATH) and self.package:
+                self.last_counter = counter
+                status, reply = 200, self._firmware(path[len(FIRMWARE_PATH):], json.loads(body))
             elif path != SYNC_PATH:
                 status, reply = 404, {"success": False, "message": "refused"}
             else:
                 self.last_counter = counter
                 status, reply = 200, self._sync(json.loads(body))
                 self.requests.append((arrived, len(body), len(json.loads(body).get("events", []))))
-        text = json.dumps(reply, separators=(",", ":")).encode()
+        text = reply if isinstance(reply, bytes) else json.dumps(reply, separators=(",", ":")).encode()
         if self.delay:
             time.sleep(self.delay)
         if self.lose_answers:
             return None
         return (f"HTTP/1.1 {status} X\r\nX-Inventatory-Protocol: 1\r\nX-Inventatory-Counter: {counter}\r\n"
                 f"X-Inventatory-Mac: {response_mac(self.token, counter, status, text)}\r\n"
-                f"Content-Type: application/json\r\nContent-Length: {len(text)}\r\n\r\n").encode() + text
+                f"Content-Type: application/{'octet-stream' if isinstance(reply, bytes) else 'json'}\r\nContent-Length: {len(text)}\r\n\r\n").encode() + text
+
+    def _firmware(self, what, request):
+        if what == "offer":
+            return {"available": True, "package": self.package[:sf.PREFIX_BYTES].hex()}
+        if what == "chunk":
+            image = self.package[sf.PREFIX_BYTES:]
+            self.sent_bytes = request["offset"] + request["length"]
+            return image[request["offset"]:self.sent_bytes]
+        self.update_states.append((request["state"], request.get("error", "")))
+        return {}
 
     def _sync(self, request):
         for acknowledged in request.get("resultAcks", []):
@@ -160,7 +181,7 @@ class Pc:
                     "itemName": self.names.get(event["code"], event["code"]), "requestedDelta": event["value"],
                     "appliedDelta": event["value"], "quantity": 10, "message": ""})
         reply = {"protocolVersion": 1, "requestId": request["requestId"], "acceptedEventIds": accepted,
-                 "pendingCount": len(self.results), "pendingSeconds": 0,
+                 "pendingCount": len(self.results), "pendingSeconds": 0, "firmwareOffer": self.package is not None,
                  "results": list(self.results)[:RESULTS_PER_ANSWER]}
         lookup = request.get("lookup")
         if lookup:

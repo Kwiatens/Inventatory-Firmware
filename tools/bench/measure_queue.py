@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from measure import BATTERY_FULL_MV, BATTERY_PIN  # noqa: E402
-from pc import Pc  # noqa: E402
+from pc import LABEL_SCAN, Pc  # noqa: E402
 from scanner import Scanner, ScannerError  # noqa: E402
 
 
@@ -78,7 +78,8 @@ def main():
               f"{len(pc.requests) - requests_before} requests")
         print(f"memory before {memory}\nmemory after  {scanner.memory()}")
         print(f"flash writes: {scanner.totals()['flash']}")
-        if pc.stock() != dict(wanted) or pc.problems:
+        kinds = {kind for kind, _, _ in pc.booked.values()}
+        if len(pc.booked) != options.scans or kinds != {LABEL_SCAN} or pc.stock() != dict(wanted) or pc.problems:
             sys.exit(f"Wrong stock or refused requests: {pc.problems[:5]}")
         print("The stock is right.")
     finally:

@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from measure import BATTERY_FULL_MV, BATTERY_PIN  # noqa: E402
-from pc import Pc  # noqa: E402
+from pc import LABEL_SCAN, Pc  # noqa: E402
 from scanner import Scanner, ScannerError  # noqa: E402
 
 # esp_reset_reason() of a crash, the watchdogs and a supply that broke down.
@@ -45,6 +45,7 @@ class Story:
     # What a person does.
 
     def scan(self):
+        """Leaves the amount open. It's below zero when B has to take the parts away."""
         code, amount = str(self.next_code), self.random.randint(2, 99)
         self.next_code += 1
         for _ in range(6):
@@ -58,17 +59,19 @@ class Story:
         for digit in str(amount):
             self.scanner.press(digit)
         if not self._see(lambda text: f"|{amount}|" in text, 1.0):
+            self.problems.append(f"{code}: typed {amount}, the screen says {self._shown_amount()}")
             amount = self._shown_amount()
-        return code, amount
+        return code, amount if self.random.random() < 0.7 else -amount
 
     def book(self, code, amount):
         self.maybe[code] = amount
+        key = "A" if amount > 0 else "B"
         for _ in range(5):
-            self.scanner.press("A")
+            self.scanner.press(key)
             if self._see(lambda text: f"Code {code}" not in text or "|Cancel" not in text, 1.0):
                 break
         else:
-            raise ScannerError(f"A does nothing, the screen says '{self.scanner.text()}'")
+            raise ScannerError(f"{key} does nothing, the screen says '{self.scanner.text()}'")
         self.stored[code] = self.maybe.pop(code)
 
     # What goes wrong.
@@ -86,8 +89,11 @@ class Story:
     def reset_while_storing(self):
         code, amount = self.scan()
         self.maybe[code] = amount
-        self.scanner.ask("keys A 130")
+        self.scanner.ask(f"keys {'A' if amount > 0 else 'B'} 130")
         time.sleep(self.random.uniform(0, 0.06))
+        # What the screen has called stored must not get lost.
+        if f"Code {code}" not in self.scanner.text():
+            self.stored[code] = self.maybe.pop(code)
         self.scanner.reset()
         self._started()
 
@@ -195,10 +201,13 @@ class Story:
         """Everything that was stored is there once, and nothing else."""
         self._wait_until_sent()
         times, stock = collections.Counter(), collections.Counter()
-        for event, (_, code, amount) in self.pc.booked.items():
-            if event not in self.old:
-                times[code] += 1
-                stock[code] += amount
+        for event, (kind, code, amount) in self.pc.booked.items():
+            if event in self.old:
+                continue
+            times[code] += 1
+            stock[code] += amount
+            if kind != LABEL_SCAN:
+                self.problems.append(f"{code}: booked as {kind}")
         for code, amount in self.stored.items():
             if times[code] != 1 or stock[code] != amount:
                 self.problems.append(f"{code}: booked {times[code]} times, {stock[code]} instead of {amount}")

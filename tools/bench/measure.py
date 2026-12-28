@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pc import Pc  # noqa: E402
+from pc import LABEL_SCAN, Pc  # noqa: E402
 from scanner import Scanner, ScannerError, passed  # noqa: E402
 
 BATTERY_PIN = 1
@@ -151,6 +151,7 @@ class Bench:
             amount = str(index % 9 + 1)
             self.press(amount, lambda text: f"|{amount}|" in text)
             before = len(self.pc.booked)
+            wanted = (LABEL_SCAN, "1234", int(amount))
             pressed = time.monotonic()
             story = self.story("keys", lambda: self.scanner.press("A"),
                                lambda text: f"|{amount}|" in text and "|Cancel" not in text)
@@ -158,8 +159,8 @@ class Bench:
             while len(self.pc.booked) == before and time.monotonic() - pressed < 10:
                 time.sleep(0.002)
             booked.append((self.pc.last_booked_at - pressed) * 1000)
-            if len(self.pc.booked) != before + 1:
-                raise ScannerError("the scan was not booked once")
+            if len(self.pc.booked) != before + 1 or next(reversed(self.pc.booked.values())) != wanted:
+                raise ScannerError(f"{wanted} was not booked once: {list(self.pc.booked.values())[before:]}")
         return shown, booked
 
     def at_rest(self, seconds):
@@ -217,14 +218,7 @@ def main():
     try:
         scanner.wait_until_up()
         scanner.millivolts(BATTERY_PIN, BATTERY_FULL_MV)
-        # The module does not wake at every start, see SCN-01.
-        for _ in range(5):
-            time.sleep(8)
-            if "SCN-01" not in scanner.text():
-                break
-            scanner.reset()
-            scanner.wait_until_up()
-            scanner.millivolts(BATTERY_PIN, BATTERY_FULL_MV)
+        time.sleep(8)
         bench = Bench(scanner, pc)
         if "|Cancel" in scanner.text():
             bench.cancel()
@@ -236,6 +230,10 @@ def main():
             print(f"{name:26} {before.get(name, '')}  {values}", flush=True)
         if pc.problems:
             sys.exit(f"The PC had to refuse something: {pc.problems[:5]}")
+        booked = len(pc.booked)
+        time.sleep(3)
+        if len(pc.booked) != booked:
+            sys.exit("A scan arrived twice.")
         if options.save:
             options.save.write_text(json.dumps({"commit": commit, "values": result}, indent=1))
     finally:

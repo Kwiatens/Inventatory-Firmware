@@ -10,8 +10,8 @@ its libraries, and only in the environment `bench` (`platformio.ini`). A release
 ## Before the first time
 
 Everything the bench build stores is behind the normal firmware in flash (`partitions.csv`). Only the partition table is
-replaced, so the pairing, the waiting scans and the normal firmware stay on the scanner. Still, make a full copy first.
-The installer needs it to put the table back, and refuses to work with the copy of another scanner:
+replaced, so the pairing, the waiting scans and the normal firmware stay on the scanner. Still, make a full copy first,
+for the day when more than that goes wrong. The installer wants to see it, and checks that it's from this scanner:
 
 ```sh
 esptool.py --chip esp32s3 read_flash 0 0x1000000 flash.bin
@@ -23,19 +23,30 @@ The copy holds your Wi-Fi password and the pairing. Keep it private.
 
 ```sh
 pio run -e bench
-python3 tools/bench/install.py --copy flash.bin install
+python3 tools/bench/install.py install --copy flash.bin
+python3 tools/bench/install.py pair --copy flash.bin --token-file token
 python3 tools/bench/measure.py --token-file token --save before.json
 python3 tools/bench/measure_queue.py --token-file token --scans 128
 python3 tools/bench/stories.py --token-file token --scans 500
-python3 tools/bench/install.py --copy flash.bin restore
+python3 tools/bench/install.py restore
 ```
 
-`token` is a file with 64 hex digits that you make up. `Scanner.pair()` in `tools/bench/scanner.py` gives the scanner
-the same token and the Wi-Fi settings, once after `install`.
+`token` is a file with 64 hex digits that you make up. It pairs the bench build with the test PC, while the real pairing
+stays where it is.
 
 `stories.py` scans parts while it resets the scanner, switches it off, cuts the Wi-Fi or makes the PC slow, in random
 order. At the end every scan has to be booked once. Run it before a release and after every change to the queue, the
 network or the scanner module.
+
+`updates.py` updates the scanner over Wi-Fi and disturbs that too. It needs a signing key, so make one only for this, and
+give it to the bench builds without putting it into a file of the repository:
+
+```sh
+python3 tools/sign_firmware.py keygen --out test.key
+export PLATFORMIO_BUILD_FLAGS='-D INVENTATORY_OTA_KEY_0="\"04...\""'
+```
+
+Then make two builds with different version numbers, install one, and pass the other one to `updates.py`.
 
 The scripts need `pyserial`, which PlatformIO brings along, and `avahi-publish-service`.
 
