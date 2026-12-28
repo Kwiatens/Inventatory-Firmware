@@ -36,6 +36,9 @@ constexpr char kServiceName[] = "_inventatory-bench";
 // What the link takes from the heap. The normal firmware has this much more.
 std::size_t gHeapUsed = 0;
 
+// The app draws the first number of a new queue at this moment too, before the radio makes it really random.
+uint32_t gRandomAtStart = 0;
+
 Link gLink;
 char gText[2100];
 
@@ -122,9 +125,10 @@ bool run(const Command& command) {
   const char* arguments = command.arguments;
   gText[0] = '\0';
   if (is("hello")) {
-    snprintf(gText, sizeof(gText), "firmware=%s uptime=%lu reset=%d wifi=%d mhz=%lu",
+    snprintf(gText, sizeof(gText), "firmware=%s uptime=%lu reset=%d wifi=%d mhz=%lu random=%lu",
              inventatory_scan::kFirmwareVersion, millis(), static_cast<int>(esp_reset_reason()),
-             WiFi.isConnected() ? 1 : 0, static_cast<unsigned long>(getCpuFrequencyMhz()));
+             WiFi.isConnected() ? 1 : 0, static_cast<unsigned long>(getCpuFrequencyMhz()),
+             static_cast<unsigned long>(gRandomAtStart));
     return true;
   }
   if (is("label")) {
@@ -238,6 +242,7 @@ void initVariant() {
 
 void __real__ZN16inventatory_scan18InventatoryScanApp5beginEv(InventatoryScanApp* app);
 void __wrap__ZN16inventatory_scan18InventatoryScanApp5beginEv(InventatoryScanApp* app) {
+  bench::gRandomAtStart = esp_random();
   bench::start();
   __real__ZN16inventatory_scan18InventatoryScanApp5beginEv(app);
 }
