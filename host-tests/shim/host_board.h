@@ -15,6 +15,7 @@
 #include <utility>
 
 struct HostBoard {
+  uint32_t cpuMhz = 240;
   static constexpr int kPins = 49;
 
   HostBoard() { releasePins(); }

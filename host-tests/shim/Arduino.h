@@ -269,6 +269,11 @@ inline int digitalRead(int pin) { return hostBoard().rowIsLow(pin) ? LOW : HIGH;
 inline void analogSetPinAttenuation(int, int) {}
 inline uint32_t analogReadMilliVolts(int pin) { return hostBoard().pinMillivolts[pin]; }
 
+inline bool setCpuFrequencyMhz(uint32_t mhz) {
+  hostBoard().cpuMhz = mhz;
+  return true;
+}
+
 struct EspClass {
   [[noreturn]] void restart() { host_tasks::stopChip(host_tasks::ChipStop::Restart); }
   // Jumps ahead, so a loop that waits for some cycles ends at once.

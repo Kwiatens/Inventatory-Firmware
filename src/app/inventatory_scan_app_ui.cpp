@@ -14,6 +14,10 @@ namespace inventatory_scan {
 
 namespace {
 
+constexpr uint32_t kFullClockMhz = 240;
+// Saves battery. 80 is the lowest that Wi-Fi and USB work with.
+constexpr uint32_t kStandbyClockMhz = 80;
+
 // Moves a setting along its options, stopping at the first and the last.
 template <typename Option>
 Option stepOption(Option current, int step, int count) {
@@ -35,6 +39,7 @@ void InventatoryScanApp::enterStandby() {
   powerMode_ = PowerMode::Standby;
   sync_.goOffline();
   display_.setStandby(true);
+  setCpuFrequencyMhz(kStandbyClockMhz);
   deviceLog.println("Standby mode active. Hold D again to wake.");
 }
 
@@ -43,6 +48,7 @@ void InventatoryScanApp::exitStandby() {
     return;
   }
 
+  setCpuFrequencyMhz(kFullClockMhz);
   deviceLog.println("Waking from standby mode.");
   // Waking from an energy-saving sleep restarts the sequence.
   if (energyPhase_ == EnergyPhase::Asleep) energyPhase_ = EnergyPhase::Awake;

@@ -152,6 +152,7 @@ void Bench::later(unsigned long ms, std::function<void()> action) {
 
 void Bench::boot(bool keepRtcMemory) {
   ++boots_;
+  hostBoard().cpuMhz = 240;
   hostFirmwareSlots().boot();
   host_nvs::closePartitions();
   hostBoard().scanner.chipStarted(!hostBoard().held[GM65_TX_PIN]);

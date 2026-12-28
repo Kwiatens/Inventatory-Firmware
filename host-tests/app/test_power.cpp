@@ -192,9 +192,11 @@ APP_TEST(test_app_standby_stops_wifi_and_wakes_into_a_working_scanner) {
   bench.run(60000);
   TEST_ASSERT_EQUAL_INT(requests, bench.pc.requests());
   TEST_ASSERT_EQUAL_INT(pictures, hostPanel().pictures);
+  TEST_ASSERT_EQUAL_UINT32(80, hostBoard().cpuMhz);
 
   bench.hold("D", 2500);
   TEST_ASSERT_TRUE(bench.shows("Ready to scan"));
+  TEST_ASSERT_EQUAL_UINT32(240, hostBoard().cpuMhz);
   bench.scanAndPress("1234", "A");
   bench.run(20000);
   EXPECT_TEXT("1234:+1", bench.pc.stock());

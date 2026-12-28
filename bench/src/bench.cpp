@@ -122,8 +122,9 @@ bool run(const Command& command) {
   const char* arguments = command.arguments;
   gText[0] = '\0';
   if (is("hello")) {
-    snprintf(gText, sizeof(gText), "firmware=%s uptime=%lu reset=%d wifi=%d", inventatory_scan::kFirmwareVersion,
-             millis(), static_cast<int>(esp_reset_reason()), WiFi.isConnected() ? 1 : 0);
+    snprintf(gText, sizeof(gText), "firmware=%s uptime=%lu reset=%d wifi=%d mhz=%lu",
+             inventatory_scan::kFirmwareVersion, millis(), static_cast<int>(esp_reset_reason()),
+             WiFi.isConnected() ? 1 : 0, static_cast<unsigned long>(getCpuFrequencyMhz()));
     return true;
   }
   if (is("label")) {
