@@ -37,9 +37,8 @@ class InventatoryClient {
 
  private:
   bool connectToResolved();
-  bool sendJson(const char* path, const String& body, int& httpStatus, String& responseBody,
-                unsigned long responseTimeoutMs);
-  bool readResponse(int& httpStatus, String& responseBody, uint64_t counter, unsigned long timeoutMs);
+  bool sendJson(const char* path, const String& body, int& httpStatus, String& responseBody);
+  bool readResponse(int& httpStatus, String& responseBody, uint64_t counter);
 
   InventatoryClientConfig config_;
   WiFiClient client_;

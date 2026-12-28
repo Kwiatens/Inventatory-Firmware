@@ -145,6 +145,22 @@ APP_TEST(test_app_a_lost_answer_does_not_count_a_scan_twice) {
   EXPECT_TEXT("", bench.queue());
 }
 
+// Inventatory waits up to 3 s for its database, for example while it saves a large inventory.
+APP_TEST(test_app_a_slow_pc_is_not_offline) {
+  Bench bench;
+  bench.pc.nameItem("1234", "RES 10K");
+  bench.powerOnAndConnect();
+  hostNetwork().answerAfterMs = 3500;
+  const int before = bench.pc.requests();
+  bench.scanAndPress("1234", "7A");
+  bench.run(12000);
+  TEST_ASSERT_TRUE(bench.everShowedAmount(7, "RES 10K"));
+  TEST_ASSERT_FALSE(bench.everShowed("PC offline"));
+  EXPECT_TEXT("1234:+7", bench.pc.stock());
+  EXPECT_TEXT("", bench.queue());
+  TEST_ASSERT_LESS_THAN(6, bench.pc.requests() - before);
+}
+
 APP_TEST(test_app_a_scan_stays_until_the_pc_takes_exactly_that_one) {
   Bench bench;
   bench.powerOnAndConnect();

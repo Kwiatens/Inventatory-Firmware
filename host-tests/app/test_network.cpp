@@ -114,7 +114,7 @@ APP_TEST(test_link_answers_although_the_pc_is_silent) {
   it.startAndConnect();
   it.pc.set([](FakePc::Behaviour& pc) { pc.silent = true; });
   TEST_ASSERT_TRUE(it.send("one"));
-  host_tasks::sleep(1000);
+  host_tasks::sleep(5000);
   PcLink::Answer answer;
   TEST_ASSERT_TRUE(it.link.takeAnswer(answer));
   TEST_ASSERT_FALSE(answer.received);

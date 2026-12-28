@@ -18,9 +18,8 @@ namespace inventatory_scan {
 
 namespace {
 
-constexpr unsigned long kHttpResponseTimeoutMs = 600U;
-// A firmware chunk is up to 8 KiB, and the desktop may read it from disk first.
-constexpr unsigned long kFirmwareResponseTimeoutMs = 3000U;
+// Inventatory itself waits up to 3 s for its database before it answers.
+constexpr unsigned long kAnswerTimeoutMs = 4000U;
 // Connect and send timeout, in milliseconds. WiFiClient::setTimeout() takes seconds on this core, so the
 // old setTimeout(250) let a host that drops SYNs hold the network worker for minutes.
 constexpr int32_t kTcpConnectTimeoutMs = 1500;
@@ -193,8 +192,7 @@ bool InventatoryClient::connectToResolved() {
   return false;
 }
 
-bool InventatoryClient::sendJson(const char* path, const String& body, int& httpStatus, String& responseBody,
-                                 unsigned long responseTimeoutMs) {
+bool InventatoryClient::sendJson(const char* path, const String& body, int& httpStatus, String& responseBody) {
   httpStatus = 0;
   responseBody.clear();
   lastFailure_ = "";
@@ -240,7 +238,7 @@ bool InventatoryClient::sendJson(const char* path, const String& body, int& http
     client_.stop();
     lastFailure_ = "request cut short";
   }
-  const bool authenticated = sent && readResponse(httpStatus, responseBody, counter, responseTimeoutMs);
+  const bool authenticated = sent && readResponse(httpStatus, responseBody, counter);
   if (authenticated) {
     failedExchanges_ = 0;
   } else if (++failedExchanges_ >= kMaxFailedExchangesPerEndpoint) {
@@ -251,8 +249,7 @@ bool InventatoryClient::sendJson(const char* path, const String& body, int& http
   return authenticated;
 }
 
-bool InventatoryClient::readResponse(int& httpStatus, String& responseBody, uint64_t counter,
-                                     unsigned long timeoutMs) {
+bool InventatoryClient::readResponse(int& httpStatus, String& responseBody, uint64_t counter) {
   httpStatus = 0;
   responseBody.clear();
   String response;
@@ -260,7 +257,7 @@ bool InventatoryClient::readResponse(int& httpStatus, String& responseBody, uint
   response.reserve(kMaxHttpResponseBytes);
   int headerEnd = -1;
   const auto started = millis();
-  while (millis() - started < timeoutMs) {
+  while (millis() - started < kAnswerTimeoutMs) {
     while (client_.available() > 0) {
       const int raw = client_.read();
       if (raw < 0) {
@@ -300,7 +297,7 @@ bool InventatoryClient::readResponse(int& httpStatus, String& responseBody, uint
   }
 
   client_.stop();
-  const bool timedOut = millis() - started >= timeoutMs;
+  const bool timedOut = millis() - started >= kAnswerTimeoutMs;
 
   if (headerEnd < 0) {
     lastFailure_ = timedOut ? "no answer in time" : "connection closed before the header";
@@ -366,11 +363,11 @@ bool InventatoryClient::readResponse(int& httpStatus, String& responseBody, uint
 }
 
 bool InventatoryClient::postSync(const String& payload, int& httpStatus, String& responseBody) {
-  return sendJson("/api/v1/device/sync", payload, httpStatus, responseBody, kHttpResponseTimeoutMs);
+  return sendJson("/api/v1/device/sync", payload, httpStatus, responseBody);
 }
 
 bool InventatoryClient::postFirmware(const char* path, const String& body, int& httpStatus, String& responseBody) {
-  return sendJson(path, body, httpStatus, responseBody, kFirmwareResponseTimeoutMs);
+  return sendJson(path, body, httpStatus, responseBody);
 }
 
 }  // namespace inventatory_scan

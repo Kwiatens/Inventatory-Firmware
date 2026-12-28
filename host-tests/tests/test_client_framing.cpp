@@ -49,7 +49,7 @@ void test_client_gives_every_request_a_higher_counter();
 void test_client_connects_with_a_millisecond_timeout();
 void test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges();
 void test_client_firmware_request_carries_a_full_binary_chunk();
-void test_client_gives_up_on_a_silent_server_within_a_second();
+void test_client_gives_up_on_a_silent_server();
 void test_client_does_not_wait_for_an_answer_to_a_cut_request();
 void test_client_keeps_an_unsafe_host_name_out_of_the_request();
 
@@ -354,20 +354,19 @@ void test_client_times_out_on_a_silent_server() {
   String responseBody;
   TEST_ASSERT_FALSE(client.postSync(String("{}"), httpStatus, responseBody));
   TEST_ASSERT_EQUAL_INT(0, httpStatus);
-  // The response wait is 600 ms on the fake clock.
-  TEST_ASSERT_TRUE(millis() - before >= 600UL);
+  TEST_ASSERT_TRUE(millis() - before >= 4000UL);
 }
 
-// The worker does nothing else meanwhile: power off, standby and an update wait for it.
-void test_client_gives_up_on_a_silent_server_within_a_second() {
+// The worker does nothing else meanwhile, and a new pairing waits for it.
+void test_client_gives_up_on_a_silent_server() {
   resetNetwork();
   int httpStatus = -1;
   std::string body;
   const unsigned long before = millis();
   ResponseSpec late;
-  hostNetwork().answerAfterMs = 5000;
+  hostNetwork().answerAfterMs = 6000;
   TEST_ASSERT_FALSE(syncWith(late, httpStatus, body));
-  TEST_ASSERT_LESS_THAN_UINT32(1000, millis() - before);
+  TEST_ASSERT_LESS_THAN_UINT32(5000, millis() - before);
 }
 
 void test_client_does_not_wait_for_an_answer_to_a_cut_request() {
@@ -597,7 +596,7 @@ void runHostClientFramingTests() {
   RUN_TEST(test_client_connects_with_a_millisecond_timeout);
   RUN_TEST(test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges);
   RUN_TEST(test_client_firmware_request_carries_a_full_binary_chunk);
-  RUN_TEST(test_client_gives_up_on_a_silent_server_within_a_second);
+  RUN_TEST(test_client_gives_up_on_a_silent_server);
   RUN_TEST(test_client_does_not_wait_for_an_answer_to_a_cut_request);
   RUN_TEST(test_client_keeps_an_unsafe_host_name_out_of_the_request);
 }
