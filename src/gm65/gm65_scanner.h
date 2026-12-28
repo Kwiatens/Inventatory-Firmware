@@ -1,9 +1,12 @@
+// Inventatory Scan R1
+// The GM65 scanner module: starts it, reads its labels and puts it to sleep.
+//
 // SPDX-FileCopyrightText: 2026 Paweł Kwiatkowski
 // SPDX-License-Identifier: GPL-3.0-only
-
 #pragma once
 
 #include "InventatoryScanGm65Frame.h"
+#include "gm65/gm65_setup.h"
 
 #include <Arduino.h>
 #include <cstddef>
@@ -12,39 +15,28 @@ namespace inventatory_scan {
 
 class Gm65Scanner {
  public:
-  bool begin(uint32_t baudRate = 9600);
-  void end();
-  bool suspend();
-  bool resume();
-  // Lamps off and module in deep sleep. Call just before the chip sleeps, or before a standby.
-  void deepSleep();
+  // Opens the port and starts to wake the module. service() does the rest.
+  void wake();
+  // Call it on every pass of the loop until the module is ready, which takes a moment.
+  void service();
   bool poll(String& code);
   void flushInput();
-  bool active() const;
+  // Lamps off, module in deep sleep, port closed. Call it before the chip sleeps and before a standby.
+  void deepSleep();
+  // The module should be reading labels by now, but it doesn't answer or refuses its settings.
+  bool failing() const;
 
  private:
-  // Opens the UART, wakes the module (it may be in deep sleep after a chip power-off or a standby), and applies
-  // the boot profile. False if it does not wake or the profile is not acknowledged.
-  bool start();
-  void openPort();
-  // Returns false when the module does not answer after the wake.
-  bool wakeModule();
-  void logZones(const char* label);
-  bool applyBootProfile();
-  bool writeZoneBit(uint16_t address, uint8_t value);
-  bool writeZoneByte(uint8_t type, uint16_t address, uint8_t value, unsigned long ackTimeoutMs);
-  bool readZoneBit(uint16_t address, uint8_t& value);
-  size_t readReply(uint8_t* reply, size_t length, unsigned long timeoutMs);
+  bool sendAndConfirm(uint8_t address, uint8_t value);
   void drainRx();
+  void closePort();
 
   HardwareSerial serial_{1};
+  Gm65Setup setup_;
   Gm65FrameAssembler frames_;
-  uint32_t baudRate_ = 9600;
-  bool active_ = false;
-  // Boot profile acknowledged and saved; the module keeps it while powered.
-  bool profileApplied_ = false;
-  // True after deepSleep, until the module is woken again. Resume then wakes it and applies the profile again.
-  bool moduleAsleep_ = false;
+  bool open_ = false;
+  // For the log.
+  uint32_t wokenAt_ = 0;
 };
 
 }  // namespace inventatory_scan

@@ -16,7 +16,7 @@ int main() {
   hostPanel().commands = stdout;
   // Later than any screen times out, as on a scanner that has been on for a while.
   delay(10000);
-  { SCREEN("boot splash"); d.playBootSplash(1200); }
+  { SCREEN("boot splash"); d.showSplash(); run(d, 1200); }
   { SCREEN("ready"); d.showReady(); tick(d); }
   { SCREEN("ready update"); d.setUpdateAvailable(true); d.showReady(); tick(d); }
   { SCREEN("ready after change"); d.showReady(); d.showResult(res("completed", "FIXED IND 33UH 2.2A 65 MOHM SMD", "", "", 3, 25)); run(d, 4000); }
@@ -85,7 +85,7 @@ int main() {
   { SCREEN("setup failed"); d.showSetup(123456, "WIFI FAILED"); tick(d); }
   { SCREEN("ota"); d.showOta("UPDATING", 42); tick(d, 100); }
   { SCREEN("ota restarting"); d.showOta("RESTARTING", 100); tick(d, 100); }
-  { SCREEN("boot error"); d.showBoot("Scanner error", "SCN-01"); tick(d); }
+  { SCREEN("boot error"); d.showBoot("Bluetooth error", "SYS-02"); tick(d); }
   { SCREEN("battery card"); d.showBatteryCard(true, false, 76, "Full: 1h 05m", 2500); tick(d, 800); }
   { SCREEN("low battery"); d.showCountdownWarning("Battery low", "Dock to charge", "Powering off in 42 s", 42, 70); tick(d); }
   { SCREEN("card done"); d.showBatteryCard(true, true, 96, "Fully charged", 2500); tick(d, 800); }

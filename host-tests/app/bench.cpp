@@ -121,7 +121,7 @@ void Bench::powerOnAndConnect() {
 void Bench::cutPower() {
   stop();
   // The module and the pins lose their power too.
-  hostBoard().scanner = {};
+  hostBoard().scanner.losePower();
   freePins();
   lastStop_ = ChipStop::PowerCut;
 }
@@ -134,8 +134,7 @@ void Bench::stop() {
   freeHostSemaphores();
   resetHostBluetooth();
   hostBoard().releasePins();
-  hostBoard().scanner.portOpen = false;
-  hostBoard().scanner.toChip.clear();
+  hostBoard().scanner.closePort();
   WiFi.disconnect(true);
 }
 
@@ -154,6 +153,7 @@ void Bench::boot(bool keepRtcMemory) {
   ++boots_;
   hostFirmwareSlots().boot();
   host_nvs::closePartitions();
+  hostBoard().scanner.chipStarted(!hostBoard().held[GM65_TX_PIN]);
   image_.load(keepRtcMemory);
   forgetScreens();
   step([&] { image_.setup(); });
@@ -171,7 +171,7 @@ void Bench::step(Step step) {
 void Bench::chipStopped(ChipStop why) {
   stop();
   lastStop_ = why;
-  if (why == ChipStop::PowerCut) hostBoard().scanner = {};
+  if (why == ChipStop::PowerCut) hostBoard().scanner.losePower();
   if (why != ChipStop::DeepSleep) freePins();
   if (why == ChipStop::Restart || why == ChipStop::Rollback) {
     hostSetResetReason(ESP_RST_SW);

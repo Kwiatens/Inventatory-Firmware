@@ -748,15 +748,6 @@ void test_scan_preemption_policy() {
   TEST_ASSERT_FALSE(scanMayInterruptUi(false, false, false, false, true));
 }
 
-void test_scanner_fault_warning_policy() {
-  // A scanner that is not running is a fault, except in standby, where it is off on purpose.
-  TEST_ASSERT_TRUE(scannerFaultShown(false, false));
-  TEST_ASSERT_FALSE(scannerFaultShown(false, true));
-  TEST_ASSERT_FALSE(scannerFaultShown(true, false));
-  TEST_ASSERT_FALSE(scannerFaultShown(true, true));
-  TEST_ASSERT_EQUAL_STRING("SCN-01", kScannerFaultCode);
-}
-
 void test_error_code_catalogue_is_well_formed_and_unique() {
   // Codes are LLL-DD and unique, numbered 01, 02, ... with no gap per area.
   const char* const codes[] = {
@@ -1455,7 +1446,6 @@ void setup() {
   RUN_TEST(test_queue_bar_pixels_and_steps);
   RUN_TEST(test_event_id_precedes_sequence);
   RUN_TEST(test_scan_preemption_policy);
-  RUN_TEST(test_scanner_fault_warning_policy);
   RUN_TEST(test_error_code_catalogue_is_well_formed_and_unique);
   RUN_TEST(test_fault_rotation_takes_turns);
   RUN_TEST(test_mark_layout);

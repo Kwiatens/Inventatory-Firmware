@@ -19,9 +19,8 @@ class DisplayController {
   // Call it after showReady(). Without a PC the screen then shows the amount that was saved.
   void noteStored(const String& item, int delta);
   void noteDiscarded() { queueSync_.noteRejected(); }
+  // tick() draws the mark growing.
   void showSplash();
-  // Splash for holdMs; the mark blooms in first and the LCD keeps refreshing.
-  void playBootSplash(unsigned long holdMs);
   // Start-up stage; an error code replaces "See USB serial" under it.
   void showBoot(const String& stage, const String& code = String());
   // Soft power-off warning: a countdown bar overlay that drains by itself.
@@ -150,8 +149,7 @@ class DisplayController {
   bool updateAvailable_ = false;
   bool queueUnreadable_ = false;
   bool batteryUnreadable_ = false;
-  // The boot mark's bloom stage while the splash plays; the full mark otherwise.
-  int bootBloomStage_ = kBootBloomStages;
+  unsigned long splashShownAt_ = 0;
 };
 
 }  // namespace inventatory_scan

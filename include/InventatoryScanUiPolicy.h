@@ -157,11 +157,6 @@ constexpr bool scanMayInterruptUi(bool setupMode, bool standby, bool otaActive,
   return !setupMode && !standby && !otaActive && !destructiveConfirmation && !printing;
 }
 
-// Standby turns the scanner off on purpose, so it is not a fault.
-constexpr bool scannerFaultShown(bool standby, bool scannerActive) {
-  return !standby && !scannerActive;
-}
-
 // Several problems take turns on the Ready and fault screens, every kFaultRotateMs.
 constexpr uint32_t kFaultRotateMs = 3000UL;
 

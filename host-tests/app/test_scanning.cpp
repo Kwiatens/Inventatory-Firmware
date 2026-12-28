@@ -865,14 +865,15 @@ APP_TEST(test_app_comes_to_rest_with_an_older_pc) {
   TEST_ASSERT_INT_WITHIN(1, 4, bench.pc.requests() - before);
 }
 
-// Switched on with a label in view, the module can send the end of it first.
+// Switched on with a label in view, the module can send the end of it before it answers.
 APP_TEST(test_app_the_end_of_a_label_after_power_on_opens_nothing) {
-  for (const unsigned long ms : {0UL, 50UL, 100UL, 200UL}) {
+  for (unsigned long ms = 0; ms < 1000; ms += 25) {
     Bench bench;
+    bench.later(ms, [] {
+      if (hostBoard().logText().find("GM65 ready") == std::string::npos) hostBoard().scanner.send("0234\r\n");
+    });
     bench.powerOn();
-    bench.run(ms);
-    bench.sendFromModule("0234\r\n");
-    bench.run(1000);
+    bench.run(2000);
     TEST_ASSERT_FALSE_MESSAGE(bench.everShowed("0234"), std::to_string(ms).c_str());
     bench.scan("1234");
     bench.run(1000);
@@ -886,8 +887,8 @@ APP_TEST(test_app_the_end_of_a_label_after_a_wake_opens_nothing) {
   bench.hold("D", 2500);
   bench.run(2000);
   // The scanner wakes after 1.8 s of holding.
-  bench.hold("D", 1850);
-  bench.sendFromModule("0234\r\n");
+  bench.later(1850, [] { hostBoard().scanner.send("0234\r\n"); });
+  bench.hold("D", 2000);
   bench.run(1000);
   TEST_ASSERT_FALSE(bench.everShowed("0234"));
   bench.scan("1234");

@@ -99,9 +99,7 @@ APP_TEST(test_app_starts_without_its_scanner_module_and_says_so) {
   Bench bench;
   hostBoard().scanner.connected = false;
   bench.powerOn();
-  TEST_ASSERT_TRUE(bench.everShowed("Scanner error"));
-  bench.run(1000);
-  TEST_ASSERT_TRUE(bench.shows(kScannerFaultCode));
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kScannerFaultCode); }, 10000));
   bench.press('#');
   TEST_ASSERT_TRUE(bench.shows("Scanner not replying"));
   bench.press('C');

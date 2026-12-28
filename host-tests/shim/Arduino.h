@@ -286,14 +286,13 @@ class HardwareSerial {
   void setRxBufferSize(size_t) {}
   void begin(unsigned long, int, int, int txPin) {
     txPin_ = txPin;
-    hostBoard().scanner.portOpen = true;
+    hostBoard().scanner.openPort();
   }
   void end() {
-    hostBoard().scanner.portOpen = false;
-    hostBoard().scanner.toChip.clear();
+    hostBoard().scanner.closePort();
   }
   void setTimeout(unsigned long) {}
-  int available() { return static_cast<int>(hostBoard().scanner.toChip.size()); }
+  int available() { return hostBoard().scanner.available(); }
   int read() { return hostBoard().scanner.readByte(); }
   size_t write(const uint8_t* bytes, size_t length) {
     if (!hostBoard().held[txPin_]) hostBoard().scanner.receive(bytes, length);

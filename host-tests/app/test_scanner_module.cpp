@@ -1,0 +1,144 @@
+// Inventatory Scan R1
+// Tests how the scanner module starts, goes to sleep and comes back.
+//
+// SPDX-FileCopyrightText: 2026 Paweł Kwiatkowski
+// SPDX-License-Identifier: GPL-3.0-only
+#include "app_test.h"
+#include "bench.h"
+
+#include "InventatoryScanErrorCodes.h"
+
+using namespace inventatory_scan;
+
+namespace {
+
+bool reads(Bench& bench, const std::string& label) {
+  bench.forgetScreens();
+  bench.scan(label);
+  const bool shown = bench.runUntil([&] { return bench.shows("Code " + label); }, 500);
+  if (shown) bench.press('C');
+  return shown;
+}
+
+// The settings are saved in the module, so the next start only has to look at them.
+APP_TEST(test_app_a_new_module_gets_its_settings_once) {
+  Bench bench;
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return reads(bench, "1234"); }, 5000));
+  TEST_ASSERT_EQUAL_INT(1, hostBoard().scanner.saves);
+  const auto settings = hostBoard().scanner.saved;
+
+  bench.cutPower();
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return reads(bench, "1234"); }, 2000));
+  TEST_ASSERT_EQUAL_INT(1, hostBoard().scanner.saves);
+  TEST_ASSERT_TRUE(settings == hostBoard().scanner.settings);
+}
+
+APP_TEST(test_app_one_wrong_setting_is_corrected_and_the_others_stay) {
+  Bench bench;
+  bench.powerOn();
+  bench.run(3000);
+  const auto right = hostBoard().scanner.saved;
+  // Somebody scanned the code "QR codes off" from the module's manual.
+  hostBoard().scanner.saved[0x003F] = 0x00;
+  bench.cutPower();
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return reads(bench, "1234"); }, 5000));
+  TEST_ASSERT_TRUE(right == hostBoard().scanner.saved);
+}
+
+APP_TEST(test_app_the_keys_work_while_the_module_is_silent) {
+  Bench bench;
+  hostBoard().scanner.connected = false;
+  bench.powerOn();
+  bench.press('C');
+  TEST_ASSERT_TRUE(bench.shows("Menu"));
+}
+
+APP_TEST(test_app_a_module_that_comes_back_works_without_a_restart) {
+  Bench bench;
+  hostBoard().scanner.connected = false;
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kScannerFaultCode); }, 10000));
+  bench.run(60000);
+  hostBoard().scanner.connected = true;
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return !bench.shows(kScannerFaultCode); }, 3000));
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return reads(bench, "1234"); }, 1000));
+  TEST_ASSERT_EQUAL_INT(1, bench.boots());
+}
+
+// It needs 400 bytes, and the firmware's own commands have too few of them.
+APP_TEST(test_app_a_module_that_hangs_is_freed_before_anybody_notices) {
+  Bench bench;
+  hostBoard().scanner.hangsOnBootText = true;
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return reads(bench, "1234"); }, 5000));
+  TEST_ASSERT_FALSE(bench.everShowed(kScannerFaultCode));
+}
+
+APP_TEST(test_app_a_label_during_the_start_does_not_confuse_the_setup) {
+  for (unsigned long moment = 0; moment < 1500; moment += 10) {
+    Bench bench;
+    bench.later(moment, [] { hostBoard().scanner.send("[)>\x1e\x02" "1234\r\n"); });
+    bench.powerOn();
+    bench.run(3000);
+    const std::string when = "label after " + std::to_string(moment) + " ms";
+    TEST_ASSERT_FALSE_MESSAGE(bench.shows("Code 1234"), when.c_str());
+    TEST_ASSERT_TRUE_MESSAGE(reads(bench, "5678"), when.c_str());
+    TEST_ASSERT_TRUE_MESSAGE(hostBoard().scanner.saved == hostBoard().scanner.settings, when.c_str());
+  }
+}
+
+// The lamp and the reading take more current than the rest of the scanner.
+APP_TEST(test_app_the_module_sleeps_in_standby_and_reads_right_after_it) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  for (int time = 0; time < 5; ++time) {
+    bench.hold("D", 2300);
+    TEST_ASSERT_TRUE(hostBoard().scanner.asleep);
+    bench.run(60000);
+    TEST_ASSERT_TRUE(hostBoard().scanner.asleep);
+    bench.hold("D", 2300);
+    TEST_ASSERT_TRUE(bench.runUntil([&] { return reads(bench, "1234"); }, 1500));
+  }
+  // The module's flash wears out like every other.
+  TEST_ASSERT_EQUAL_INT(1, hostBoard().scanner.saves);
+}
+
+APP_TEST(test_app_standby_and_power_off_end_quickly_without_the_module) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  hostBoard().scanner.connected = false;
+  const auto before = benchClockUs();
+  bench.hold("D", 2300);
+  bench.run(10);
+  TEST_ASSERT_LESS_THAN(3000000, benchClockUs() - before);
+  bench.run(1000);
+  bench.hold("D", 2300);
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kScannerFaultCode); }, 10000));
+  bench.hold("*", 5000);
+  bench.run(2000);
+  TEST_ASSERT_FALSE(bench.isOn());
+}
+
+// The scanner is switched off again before the module was ready.
+APP_TEST(test_app_the_module_sleeps_after_a_power_off_at_any_moment_of_the_start) {
+  for (unsigned long moment = 0; moment < 1500; moment += 100) {
+    Bench bench;
+    bench.powerOn();
+    bench.run(3000);
+    bench.hold("*", 5000);
+    bench.run(3000);
+    TEST_ASSERT_FALSE(bench.isOn());
+    TEST_ASSERT_TRUE(hostBoard().scanner.asleep);
+    bench.press('*');
+    bench.run(moment);
+    bench.hold("*", 5000);
+    bench.run(3000);
+    TEST_ASSERT_FALSE(bench.isOn());
+    TEST_ASSERT_TRUE_MESSAGE(hostBoard().scanner.asleep, std::to_string(moment).c_str());
+  }
+}
+
+}  // namespace

@@ -67,6 +67,7 @@ void InventatoryScanApp::begin() {
   deviceLog.println("Inventatory Scanner R1 booting");
   // A wake from power off leaves the scanner, LCD and backlight pins held; nothing reaches them until released.
   releaseDeepSleepPins();
+  scanner_.wake();
   link_.begin(DEVICE_ID);
   ProvisionedSettings pairing;
   const bool paired = setupStore_.open(pairing);
@@ -79,11 +80,10 @@ void InventatoryScanApp::begin() {
   backlight_.setLit(true);
   lastUserActivityAt_ = millis();
   battery_.begin();
-  display_.playBootSplash(kBootSplashHoldMs);
   keypadInit();
   loadDeviceSettings();
   startBattery();
-  startScanner();
+  showSplash();
   display_.showBoot({});
   display_.tick();
   openQueue();
@@ -148,14 +148,14 @@ void InventatoryScanApp::startBattery() {
   }
 }
 
-void InventatoryScanApp::startScanner() {
-  if (!scanner_.begin(9600)) {
-    deviceLog.println("Scanner initialization failed; verify the GM65 connection and profile.");
-    display_.showBoot("Scanner error", kScannerFaultCode);
+void InventatoryScanApp::showSplash() {
+  display_.showSplash();
+  const unsigned long shownAt = millis();
+  while (millis() - shownAt < kBootSplashHoldMs) {
     display_.tick();
-    delay(2000);
+    scanner_.service();
+    delay(5);
   }
-  scanner_.flushInput();
 }
 
 void InventatoryScanApp::openQueue() {
@@ -186,8 +186,9 @@ void InventatoryScanApp::loop() {
   serviceBattery();
   serviceEnergySaving();
   serviceBacklight();
+  scanner_.service();
   // Fault mark on every screen, setup included, while the scanner is not running.
-  display_.setScannerFault(scannerFaulted());
+  display_.setScannerFault(scanner_.failing());
   if (setupMode_) {
     InventatoryKeyEvent event;
     while (keypadPoll(event)) handleKey(event);

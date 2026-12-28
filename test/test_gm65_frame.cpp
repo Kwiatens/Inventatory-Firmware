@@ -128,17 +128,11 @@ void test_gm65_a_tail_read_late_is_still_dropped() {
 }
 
 void test_gm65_a_label_from_the_start_up_leaves_no_tail() {
-  frames.reset();
-  frames.settle(0);
-  frames.reset();
-  feedText(frames, "AB", kGm65SettleMs - 2U, 1);
-  feedText(frames, "1234", kGm65SettleMs, 1);
-  TEST_ASSERT_TRUE(frames.feed('\r', kGm65SettleMs + 4U) == Gm65FrameAssembler::Event::None);
-
-  frames.settle(1000);
-  feedText(frames, "C\r", 1000, 1);
-  feedText(frames, "5678", 1000U + kGm65SettleMs, 1);
-  TEST_ASSERT_TRUE(frames.feed('\r', 1004U + kGm65SettleMs) == Gm65FrameAssembler::Event::Frame);
+  frames.skipRest(0);
+  feedText(frames, "1234", 1, 1);
+  TEST_ASSERT_TRUE(frames.feed('\r', 5) == Gm65FrameAssembler::Event::None);
+  feedText(frames, "5678", 6, 1);
+  TEST_ASSERT_TRUE(frames.feed('\r', 10) == Gm65FrameAssembler::Event::Frame);
   TEST_ASSERT_TRUE(frameIs(frames, "5678"));
 }
 
@@ -147,8 +141,11 @@ void test_gm65_reads_labels_weeks_after_the_start() {
   constexpr uint32_t kDayMs = 24U * 60U * 60U * 1000U;
   for (uint32_t days = 20U; days <= 50U; days += 5U) {
     for (const bool polled : {false, true}) {
-      frames.settle(5000);
-      if (polled) frames.expire(6000);
+      frames.reset();
+      if (polled) {
+        frames.skipRest(5000);
+        frames.expire(6000);
+      }
       const uint32_t now = 5000U + days * kDayMs;
       feedText(frames, "1234", now, 1);
       TEST_ASSERT_TRUE(frames.feed('\r', now + 4U) == Gm65FrameAssembler::Event::Frame);

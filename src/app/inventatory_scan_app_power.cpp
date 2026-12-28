@@ -302,8 +302,6 @@ void InventatoryScanApp::serviceDockPowerOff(unsigned long now) {
     return;
   }
   dockStandby_ = true;
-  // The scanner goes to deep sleep with its lamps off, as a power-off does. Standby alone only closes its port.
-  scanner_.deepSleep();
   enterStandby();
 }
 
@@ -407,8 +405,6 @@ void InventatoryScanApp::startEnergySleepWarning() {
 void InventatoryScanApp::enterEnergySleep() {
   deviceLog.println("Energy saving: idle for the set time, entering standby.");
   dismissEnergyWarning();
-  // The scanner goes to deep sleep with its lamps off, as a power-off does. Standby alone only closes its port.
-  scanner_.deepSleep();
   enterStandby();
   energyPhase_ = EnergyPhase::Asleep;
   sleepStartedAt_ = millis();
