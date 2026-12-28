@@ -1,0 +1,194 @@
+# SPDX-FileCopyrightText: 2026 Paweł Kwiatkowski
+# SPDX-License-Identifier: GPL-3.0-only
+"""Controls a scanner with the bench build over USB: labels, keys, the screen and the stopwatch."""
+
+import binascii
+import collections
+import threading
+import time
+
+LINE_START = 0x01
+
+# The same order as Probe in bench/src/bench_meter.h.
+PROBES = ("label", "keys", "loop", "frame", "request", "connect", "discovery", "counter", "flash")
+
+Event = collections.namedtuple("Event", "probe started took detail")
+Total = collections.namedtuple("Total", "count sum longest")
+
+
+class ScannerError(Exception):
+    pass
+
+
+def frame(text):
+    data = text.encode()
+    return b"\x01" + data + b"*%04X\n" % binascii.crc_hqx(data, 0xFFFF)
+
+
+class LineSplitter:
+    """Takes the scanner's answers out of its log. One can arrive in the middle of a log line."""
+
+    def __init__(self):
+        self.answer = None
+        self.log = bytearray()
+
+    def feed(self, data):
+        answers, lines = [], []
+        for byte in data:
+            if byte == LINE_START:
+                self.answer = bytearray()
+            elif self.answer is not None:
+                if byte != 0x0A:
+                    self.answer.append(byte)
+                    continue
+                text, star, checksum = bytes(self.answer).rpartition(b"*")
+                self.answer = None
+                if star and checksum == b"%04X" % binascii.crc_hqx(text, 0xFFFF):
+                    answers.append(text.decode("utf-8", "replace"))
+            elif byte == 0x0A:
+                lines.append(self.log.decode("utf-8", "replace").rstrip("\r"))
+                self.log.clear()
+            else:
+                self.log.append(byte)
+        return answers, lines
+
+
+class Scanner:
+    def __init__(self, port="/dev/ttyACM0"):
+        import serial  # only needed with a real scanner
+
+        self.port = serial.Serial(port, 115200, timeout=0.01)
+        self.log = []
+        self._splitter = LineSplitter()
+        self._answers = {}
+        self._news = threading.Condition()
+        self._next = int(time.time()) % 1000000 * 100
+        self._open = True
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
+
+    def close(self):
+        self._open = False
+        self._reader.join()
+        self.port.close()
+
+    def _read(self):
+        while self._open:
+            answers, lines = self._splitter.feed(self.port.read(4096))
+            if not answers and not lines:
+                continue
+            now = time.monotonic()
+            with self._news:
+                for answer in answers:
+                    number, _, rest = answer.partition(" ")
+                    self._answers[number] = rest
+                self.log += [(now, line) for line in lines]
+                self._news.notify_all()
+
+    def ask(self, command, wait=0.5, tries=6):
+        self._next += 1
+        number = str(self._next)
+        for _ in range(tries):
+            self.port.write(frame(f"{number} {command}"))
+            with self._news:
+                if self._news.wait_for(lambda: number in self._answers, wait):
+                    outcome, _, text = self._answers.pop(number).partition(" ")
+                    if outcome != "ok":
+                        raise ScannerError(f"refused: {command.split()[0]}")
+                    return text
+        raise ScannerError(f"no answer: {command.split()[0]}")
+
+    def _values(self, command):
+        return dict(pair.split("=", 1) for pair in self.ask(command).split())
+
+    def hello(self):
+        return self._values("hello")
+
+    def memory(self):
+        return {name: int(value) for name, value in self._values("memory").items()}
+
+    def label(self, text):
+        """The module ends every label with CR LF."""
+        self.ask("label " + (text.encode() + b"\r\n").hex())
+
+    def module(self, data, wait=0.3, baud=9600):
+        """Sends raw bytes to the scanner module and returns what it answers. The app must not be scanning."""
+        self.ask("frommodule")
+        self.ask(f"tomodule {baud} {data.hex()}", wait=3)
+        time.sleep(wait)
+        return bytes.fromhex(self.ask("frommodule"))
+
+    def press(self, key, ms=130):
+        self.ask(f"keys {key} {ms}")
+        time.sleep((ms + 60) / 1000)
+
+    def text(self):
+        return bytes.fromhex(self.ask("text")).decode("utf-8", "replace")
+
+    def wait_for_text(self, wanted, limit=10.0):
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            shown = self.text()
+            if wanted in shown:
+                return shown
+            time.sleep(0.02)
+        raise ScannerError(f"'{wanted}' never came, the screen says '{self.text()}'")
+
+    def picture(self):
+        """64 rows of 128 pixels, 1 is dark."""
+        data = bytes.fromhex(self.ask("picture"))
+        return [[data[y // 8 * 128 + x] >> (y % 8) & 1 for x in range(128)] for y in range(64)]
+
+    def clear(self):
+        self.ask("clear")
+
+    def totals(self):
+        parts = [Total(*map(int, part.split(","))) for part in self.ask("totals").split()]
+        return dict(zip(PROBES, parts))
+
+    def events(self):
+        """Everything since the last call, oldest first. Fails when some were lost."""
+        events = []
+        while True:
+            lost, *parts = self.ask("events").split()
+            if lost != "0":
+                raise ScannerError(f"{lost} events lost, fetch them more often")
+            if not parts:
+                return events
+            for part in parts:
+                probe, started, took, detail = map(int, part.split(","))
+                events.append(Event(PROBES[probe], started, took, detail))
+
+    def millivolts(self, pin, value):
+        self.ask(f"millivolts {pin} {value}")
+
+    def pair(self, ssid, password, token):
+        self.ask(f"pair {ssid.encode().hex()} {password.encode().hex()} {token}", wait=3, tries=1)
+        self.restart()
+
+    def restart(self):
+        try:
+            self.ask("restart", tries=1)
+        except ScannerError:
+            pass
+
+    def reset(self):
+        """Pulls the reset pin, in the middle of whatever the chip is doing."""
+        self.port.dtr = False
+        self.port.rts = True
+        time.sleep(0.05)
+        self.port.rts = False
+
+    def wait_until_up(self, limit=20.0):
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            try:
+                return self.ask("hello", wait=0.1, tries=1)
+            except ScannerError:
+                continue
+        raise ScannerError("the scanner did not start")
+
+
+def passed(later, earlier):
+    """Microseconds between two of the scanner's times. Its clock starts again at 0 after 71 minutes."""
+    return (later - earlier) & 0xFFFFFFFF

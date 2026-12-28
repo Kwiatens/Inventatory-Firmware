@@ -1,0 +1,8 @@
+# Everything the bench build writes is behind 0x700000, so the normal firmware, its pairing and its scans stay on the
+# scanner. Only this table replaces the normal one, and tools/bench/install.py puts that one back.
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x700000, 0x5000,
+otadata,  data, ota,     0x70e000, 0x2000,
+outbox,   data, nvs,     0x710000, 0x40000,
+app0,     app,  ota_0,   0x800000, 0x300000,
+app1,     app,  ota_1,   0xb00000, 0x300000,
