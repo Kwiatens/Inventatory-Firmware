@@ -25,6 +25,7 @@ void test_host_the_only_pc_is_tried_again();
 void test_host_the_module_setup_goes_on_after_a_good_answer();
 void test_host_a_damaged_answer_of_the_module_does_not_count();
 void test_host_an_answer_that_is_too_long_is_dropped();
+void test_host_a_late_answer_does_not_count_as_the_settings();
 void runHostOutboxDurabilityTests();
 void runHostOutboxRecoveryTests();
 void runHostOutboxMigrationTests();
@@ -57,6 +58,7 @@ void runHostSuite() {
   RUN_TEST(test_host_the_module_setup_goes_on_after_a_good_answer);
   RUN_TEST(test_host_a_damaged_answer_of_the_module_does_not_count);
   RUN_TEST(test_host_an_answer_that_is_too_long_is_dropped);
+  RUN_TEST(test_host_a_late_answer_does_not_count_as_the_settings);
   runHostOutboxDurabilityTests();
   runHostOutboxRecoveryTests();
   runHostOutboxMigrationTests();

@@ -15,6 +15,7 @@ using namespace inventatory_scan;
 namespace {
 
 constexpr uint32_t kAnsweredAtMs = 40;
+constexpr uint8_t kReadCommand = 0x07;
 constexpr uint8_t kWriteCommand = 0x08;
 
 // The type of the next command after these bytes came for the first one. 0 when it still waits for an answer.
@@ -47,6 +48,22 @@ void test_host_a_damaged_answer_of_the_module_does_not_count() {
     answer[index] ^= 0x10U;
     TEST_ASSERT_EQUAL_HEX8(0, commandAfter(answer));
   }
+}
+
+// The module was woken twice, so it answers twice.
+void test_host_a_late_answer_does_not_count_as_the_settings() {
+  Gm65Setup setup;
+  uint8_t command[Gm65Setup::kLongestCommand] = {};
+  uint32_t now = 0;
+  setup.start(now);
+  // Wake, lamp, and then it asks for the settings.
+  for (const uint8_t type : {kWriteCommand, kWriteCommand, kReadCommand}) {
+    now += 30;
+    TEST_ASSERT_GREATER_THAN(0, setup.next(now, command));
+    TEST_ASSERT_EQUAL_HEX8(type, command[2]);
+    for (const uint8_t byte : accepted()) setup.receive(byte, now + 5);
+  }
+  TEST_ASSERT_EQUAL_UINT32(0, setup.next(now + 30, command));
 }
 
 // It would not fit, and waiting for its end would swallow the real answer.
