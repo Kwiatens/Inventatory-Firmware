@@ -20,6 +20,8 @@ void sendToModule(const uint8_t* bytes, std::size_t length, uint32_t baud);
 // What the module sent since the last call, up to the limit. After a failed start the firmware does not listen, so this
 // also takes what is still waiting in the port.
 std::size_t heardFromModule(uint8_t* bytes, std::size_t limit);
+// A module with power keeps its line high, also against a pull-down.
+bool moduleHasPower();
 // What the ADC reads on this pin from now on, in millivolts. A negative value gives the pin back.
 bool setMillivolts(int pin, int millivolts);
 

@@ -118,6 +118,9 @@ class Scanner:
         time.sleep(wait)
         return bytes.fromhex(self.ask("frommodule"))
 
+    def module_has_power(self):
+        return self.ask("modulepower") == "1"
+
     def press(self, key, ms=130):
         self.ask(f"keys {key} {ms}")
         time.sleep((ms + 60) / 1000)

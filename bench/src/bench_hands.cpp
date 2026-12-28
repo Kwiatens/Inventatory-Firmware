@@ -129,6 +129,15 @@ static bool keyClosedOnRow(uint8_t pin) {
   return false;
 }
 
+bool moduleHasPower() {
+  const auto line = static_cast<gpio_num_t>(GM65_RX_PIN);
+  gpio_set_pull_mode(line, GPIO_PULLDOWN_ONLY);
+  delay(5);
+  const bool high = gpio_get_level(line) == 1;
+  gpio_set_pull_mode(line, GPIO_PULLUP_ONLY);
+  return high;
+}
+
 bool setMillivolts(int pin, int millivolts) {
   if (pin < 1 || pin >= static_cast<int>(kPins)) return false;
   gMillivolts[pin] = millivolts;

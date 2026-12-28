@@ -143,6 +143,10 @@ bool run(const Command& command) {
     hexOf(bytes, heardFromModule(bytes, sizeof(bytes)), gText);
     return true;
   }
+  if (is("modulepower")) {
+    snprintf(gText, sizeof(gText), "%d", moduleHasPower() ? 1 : 0);
+    return true;
+  }
   if (is("keys")) {
     char keys[17] = {};
     unsigned long ms = 0;
