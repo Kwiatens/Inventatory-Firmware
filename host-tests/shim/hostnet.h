@@ -48,6 +48,8 @@ struct HostNetwork {
   std::function<std::string(const std::string& request)> responder;
   // When the answer arrives, counted from the request.
   unsigned long answerAfterMs = 0;
+  // The answer comes in two packets. This many bytes are in the first one, and the other one comes 50 ms later.
+  std::size_t firstPacket = SIZE_MAX;
 
   // The last connection, for tests of the client itself.
   std::string request;

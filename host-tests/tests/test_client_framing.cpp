@@ -48,6 +48,7 @@ void test_client_refuses_when_wifi_is_down();
 void test_client_gives_every_request_a_higher_counter();
 void test_client_connects_with_a_millisecond_timeout();
 void test_client_connects_again_after_a_lost_packet();
+void test_client_waits_for_the_second_packet_of_an_answer();
 void test_client_does_not_wait_for_the_pc_to_hang_up();
 void test_client_asks_mdns_again_when_the_pc_is_wrong_or_silent();
 void test_client_firmware_request_carries_a_full_binary_chunk();
@@ -517,6 +518,20 @@ void test_client_connects_again_after_a_lost_packet() {
   TEST_ASSERT_LESS_THAN_UINT32(1600, millis() - before);
 }
 
+void test_client_waits_for_the_second_packet_of_an_answer() {
+  std::size_t length = 2;
+  for (std::size_t firstPacket = 1; firstPacket < length; ++firstPacket) {
+    resetNetwork();
+    hostNetwork().firstPacket = firstPacket;
+    ResponseSpec spec;
+    int httpStatus = -1;
+    std::string body;
+    TEST_ASSERT_TRUE_MESSAGE(syncWith(spec, httpStatus, body), std::to_string(firstPacket).c_str());
+    length = hostNetwork().response.size();
+  }
+  TEST_ASSERT_GREATER_THAN(100, length);
+}
+
 void test_client_does_not_wait_for_the_pc_to_hang_up() {
   resetNetwork();
   hostNetwork().hangsUp = false;
@@ -630,6 +645,7 @@ void runHostClientFramingTests() {
   RUN_TEST(test_client_gives_every_request_a_higher_counter);
   RUN_TEST(test_client_connects_with_a_millisecond_timeout);
   RUN_TEST(test_client_connects_again_after_a_lost_packet);
+  RUN_TEST(test_client_waits_for_the_second_packet_of_an_answer);
   RUN_TEST(test_client_does_not_wait_for_the_pc_to_hang_up);
   RUN_TEST(test_client_asks_mdns_again_when_the_pc_is_wrong_or_silent);
   RUN_TEST(test_client_firmware_request_carries_a_full_binary_chunk);

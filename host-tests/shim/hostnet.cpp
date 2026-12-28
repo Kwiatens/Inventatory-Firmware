@@ -94,7 +94,9 @@ int WiFiClient::available() {
     net.answerAt = host_tasks::uptime() + net.answerAfterMs;
   }
   if (host_tasks::uptime() < net.answerAt) return 0;
-  return static_cast<int>(net.response.size() - net.readPos);
+  const std::size_t arrived =
+      host_tasks::uptime() < net.answerAt + 50 ? std::min(net.firstPacket, net.response.size()) : net.response.size();
+  return static_cast<int>(arrived - std::min(net.readPos, arrived));
 }
 
 int WiFiClient::read() {
