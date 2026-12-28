@@ -354,6 +354,8 @@ void InventatoryScanApp::powerOffWithNotice(const String& title, const String& d
   const unsigned long until = millis() + kBatteryNoticeMs;
   while (static_cast<long>(until - millis()) > 0) {
     display_.tick();
+    // It has to be ready before it can go to sleep.
+    scanner_.service();
     delay(20);
   }
   powerOffForBattery();

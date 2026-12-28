@@ -241,4 +241,32 @@ APP_TEST(test_app_the_module_sleeps_after_a_power_off_at_any_moment_of_the_start
   }
 }
 
+// An empty battery is the worst moment to leave the module and its lamp on.
+APP_TEST(test_app_the_module_sleeps_when_the_battery_is_too_low_to_start) {
+  for (const bool hangs : {false, true}) {
+    Bench bench;
+    hostBoard().scanner.hangsOnBootText = hangs;
+    bench.batteryMillivolts(3000);
+    bench.powerOn();
+    TEST_ASSERT_TRUE(bench.runUntil([&] { return !bench.isOn(); }, 15000));
+    TEST_ASSERT_TRUE_MESSAGE(hostBoard().scanner.asleep, hangs ? "hangs" : "works");
+  }
+}
+
+APP_TEST(test_app_the_module_sleeps_when_the_battery_gets_empty_in_standby) {
+  for (const unsigned long wakesInMs : {0UL, 100UL, 300UL}) {
+    Bench bench;
+    hostBoard().scanner.wakesInMs = wakesInMs;
+    bench.powerOnAndConnect();
+    bench.run(3000);
+    bench.hold("D", 2300);
+    bench.run(3000);
+    bench.batteryMillivolts(3000);
+    TEST_ASSERT_TRUE(bench.runUntil([&] { return !bench.isOn(); }, 200000));
+    TEST_ASSERT_TRUE_MESSAGE(hostBoard().scanner.asleep, std::to_string(wakesInMs).c_str());
+    const uint8_t mode = hostBoard().scanner.settings[kGm65LampZone];
+    TEST_ASSERT_EQUAL_HEX8_MESSAGE(gm65SleepZoneValue(0xD6), mode, std::to_string(wakesInMs).c_str());
+  }
+}
+
 }  // namespace
