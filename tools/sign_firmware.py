@@ -46,6 +46,8 @@ KEY_ID_BYTES = 8
 MAX_IMAGE_BYTES = 0x190000
 # First byte of an ESP32 app image.
 ESP_IMAGE_MAGIC = 0xE9
+# A text that every bench build has in it (bench/src/bench.cpp). Such a build does what it's told over USB.
+BENCH_MARK = b"_inventatory-bench"
 # Order of the P-256 group, for the low-S form and the DER range check.
 P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 
@@ -209,6 +211,8 @@ def build_package(key_path, image, product, hardware, version, security_counter,
         raise SignError(f"the image must be 1 to {MAX_IMAGE_BYTES} bytes, it is {len(image)}")
     if image[0] != ESP_IMAGE_MAGIC:
         raise SignError("this is not an ESP32 app image (first byte is not 0xE9); sign firmware.bin")
+    if BENCH_MARK in image:
+        raise SignError("this is the bench build, and it must not reach a scanner in use; sign the normal firmware.bin")
     public_key = public_key_from_private(key_path, passin)
     header = build_header(public_key, product, hardware, version, security_counter, len(image),
                           hashlib.sha256(image).digest())
