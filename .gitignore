@@ -13,3 +13,9 @@ host-tests/build/
 
 # Python bytecode from the tools
 __pycache__/
+
+# A copy of a scanner's flash has the Wi-Fi password in it, and a signing key is as private
+*.bin
+*.key
+*.ota
+/token
