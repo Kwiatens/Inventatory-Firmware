@@ -208,6 +208,19 @@ APP_TEST(test_app_half_a_label_is_never_another_part) {
   }
 }
 
+APP_TEST(test_app_only_one_label_is_lost_when_the_setup_gives_up) {
+  NEEDS_THE_LOG();
+  Bench bench;
+  startWithoutHearing(bench);
+  // The setup takes labels until it gives up after 5 s.
+  while (hostBoard().logText().find("GM65 does not answer") == std::string::npos) {
+    hostBoard().scanner.send("1234\r\n");
+    bench.run(5);
+  }
+  bench.run(200);
+  TEST_ASSERT_TRUE(reads(bench, "5678"));
+}
+
 APP_TEST(test_app_a_bad_wire_to_the_module_never_stops_the_reading) {
   for (uint32_t seed = 1; seed <= 60; ++seed) {
     Bench bench;

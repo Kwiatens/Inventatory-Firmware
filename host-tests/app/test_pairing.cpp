@@ -34,6 +34,39 @@ APP_TEST(test_app_pairs_with_the_code_on_the_screen) {
   TEST_ASSERT_TRUE(bench.shows("Ready to scan"));
 }
 
+// Labels that come while it pairs are ignored. Half of one must not turn into another part.
+APP_TEST(test_app_a_label_at_the_end_of_the_pairing_is_whole_or_ignored) {
+  NEEDS_THE_LOG();
+  const auto start = [](Bench& bench) {
+    bench.unpair();
+    bench.powerOn();
+    bench.run(3000);
+  };
+  unsigned long takes = 0;
+  {
+    Bench bench;
+    start(bench);
+    const unsigned long before = millis();
+    TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+    while (hostBoard().logText().find("credentials staged") == std::string::npos) bench.run(1);
+    takes = millis() - before;
+  }
+  for (unsigned long moment = takes - 30; moment < takes + 5; ++moment) {
+    Bench bench;
+    start(bench);
+    // One digit in each millisecond, like at 9600 baud.
+    bench.later(moment, [] {
+      for (const char digit : std::string("56781234\r\n")) {
+        hostBoard().scanner.send(std::string(1, digit));
+        host_tasks::sleep(1);
+      }
+    });
+    TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+    bench.run(5000);
+    TEST_ASSERT_FALSE_MESSAGE(bench.everShowed("Code 1234"), std::to_string(moment).c_str());
+  }
+}
+
 APP_TEST(test_app_power_cut_while_pairing) {
   for (long long write = 0;; ++write) {
     Bench bench;

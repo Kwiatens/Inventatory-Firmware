@@ -20,6 +20,7 @@ class Gm65Scanner {
   // Call it on every pass of the loop until the module is ready, which takes a moment.
   void service();
   bool poll(String& code);
+  // Ignores every label that has come so far.
   void flushInput();
   // Lamps off, module in deep sleep, port closed. Call it before the chip sleeps and before a standby.
   void deepSleep();
@@ -37,6 +38,8 @@ class Gm65Scanner {
   bool open_ = false;
   // For the log.
   uint32_t wokenAt_ = 0;
+  // The last byte that went to the setup and not to the label reader.
+  uint8_t lastSetupByte_ = 0;
   uint32_t lastSetupByteAt_ = 0;
 };
 

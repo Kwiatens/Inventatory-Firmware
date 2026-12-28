@@ -36,8 +36,9 @@ void Gm65Scanner::service() {
   if (!open_ || setup_.done()) return;
   const bool wasFailing = setup_.failing();
   while (!setup_.letsLabelsThrough() && serial_.available() > 0) {
-    setup_.receive(static_cast<uint8_t>(serial_.read()), millis());
+    lastSetupByte_ = static_cast<uint8_t>(serial_.read());
     lastSetupByteAt_ = millis();
+    setup_.receive(lastSetupByte_, lastSetupByteAt_);
   }
   const bool answered = setup_.letsLabelsThrough();
   uint8_t command[Gm65Setup::kLongestCommand];
@@ -45,7 +46,9 @@ void Gm65Scanner::service() {
   if (length > 0) serial_.write(command, length);
   // It gave up waiting, and that can be in the middle of a label.
   const bool gaveUp = !answered && setup_.letsLabelsThrough();
-  if (gaveUp && millis() - lastSetupByteAt_ < kGm65FrameIdleTimeoutMs) frames_.skipTail(millis());
+  const bool labelOpen =
+      millis() - lastSetupByteAt_ < kGm65FrameIdleTimeoutMs && !gm65IsFrameTerminator(lastSetupByte_);
+  if (gaveUp && labelOpen) frames_.skipTail(millis());
   if (setup_.failing() && !wasFailing) deviceLog.println("GM65 does not answer or refuses a setting that it needs");
   if (setup_.done()) {
     deviceLog.printf("GM65 ready after %lu ms, %u settings corrected, %u missing\r\n", millis() - wokenAt_,
@@ -96,8 +99,9 @@ bool Gm65Scanner::poll(String& code) {
 }
 
 void Gm65Scanner::flushInput() {
-  drainRx();
-  frames_.reset();
+  if (!setup_.letsLabelsThrough()) return;
+  // The reader has to see these too. Otherwise the end of a label that is still coming could be another part.
+  while (serial_.available() > 0) frames_.feed(static_cast<uint8_t>(serial_.read()), millis());
 }
 
 void Gm65Scanner::deepSleep() {
