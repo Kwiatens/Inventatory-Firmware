@@ -75,7 +75,7 @@ The Bluetooth stack has its own task while pairing runs. It hands over one pairi
 
 1. `Gm65Scanner::poll()` puts the bytes of a label together. `handleScan()` decides what it is, opens the amount, and calls `PcSync::startLookup()` for the name.
 2. A, or B to take stock away, calls `queueEvent()`. The scan is in flash with its own id before the screen says so. Without the PC the journey rests here.
-3. `PcSync::sendWhenDue()` sends up to four of the oldest scans, every second while something waits and every five seconds otherwise. `PcLink` carries it to core 0, and the client signs it.
+3. `PcSync::sendWhenDue()` sends up to four of the oldest scans, every second while something waits and every five seconds otherwise. When five requests in a row got no answer, it asks every six seconds. `PcLink` carries it to core 0, and the client signs it.
 4. The PC names the ids it took. `PcSync::takeNews()` takes exactly those off the queue, oldest first and without gaps. A lost answer costs nothing: the same ids go out again, and the PC knows them.
 5. The PC sends the result of a scan until the scanner acknowledges it, and the scanner does that once it was on the screen. Results of scans made without the PC are only counted, unless something was wrong with one.
 

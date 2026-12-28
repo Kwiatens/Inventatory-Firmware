@@ -389,7 +389,8 @@ APP_TEST(test_app_failing_flash_while_an_update_is_confirmed_keeps_the_scans_and
     bench.powerOn();
     bench.run(29000);
     flash.start();
-    bench.run(3000);
+    // Long enough for the next try to reach the PC, which reads the waiting scans.
+    bench.run(7000);
     flash.stop(bench);
     startAndSync(bench);
     expectBothScansBookedOnce(bench);

@@ -3,6 +3,7 @@
 
 #include "net/pc_sync.h"
 
+#include "config/config.h"
 #include "config/version.h"
 #include "log/device_log.h"
 
@@ -14,6 +15,12 @@ namespace {
 
 constexpr unsigned long kBusyIntervalMs = 1000UL;
 constexpr unsigned long kIdleIntervalMs = 5000UL;
+// Bad Wi-Fi can lose everything for a few seconds. After these tries the PC is probably off, and every further one
+// costs battery.
+constexpr uint8_t kQuickTries = 5;
+// Has to be longer than ENDPOINT_RESOLVE_RETRY_INTERVAL_MS, or only every second try looks for the PC.
+constexpr unsigned long kPcOffIntervalMs = 6000UL;
+static_assert(kPcOffIntervalMs > ENDPOINT_RESOLVE_RETRY_INTERVAL_MS);
 // The user waits in front of "Printing" this long when the PC is gone, and a PC that is back sooner still says how the
 // print ended.
 constexpr unsigned long kPrintRetryWindowMs = 10000UL;
@@ -37,9 +44,14 @@ void PcSync::sendWhenDue(const char* mode, bool labelsOnScreen) {
     return;
   }
   // Also after every pause: the task joins again.
-  if (link_.takeWifiJoined()) sendSoon();
-  const bool hurry = moreToSend() || (labelsOnScreen && !labels_.received);
-  const unsigned long interval = hurry ? kBusyIntervalMs : kIdleIntervalMs;
+  if (link_.takeWifiJoined()) {
+    unanswered_ = 0;
+    sendSoon();
+  }
+  const bool hurry = unanswered_ > 0 || moreToSend() || (labelsOnScreen && !labels_.received);
+  // The user waits in front of a print, and it ends with the next failed request.
+  const bool pcIsOff = unanswered_ >= kQuickTries && print_.requestId.length() == 0;
+  const unsigned long interval = pcIsOff ? kPcOffIntervalMs : hurry ? kBusyIntervalMs : kIdleIntervalMs;
   if (link_.requestOpen() || (lastSentAt_ != 0 && millis() - lastSentAt_ < interval)) return;
   if (outbox_.loaded() && outbox_.deviceId() != link_.deviceId()) {
     useDeviceIdOfQueue();
@@ -84,6 +96,7 @@ std::size_t PcSync::readOldestScans(DeviceEventRecord* events) const {
 bool PcSync::takeNews(News& news) {
   PcLink::Answer answer;
   if (!link_.takeAnswer(answer)) return false;
+  unanswered_ = answer.received ? 0 : static_cast<uint8_t>(min<int>(unanswered_ + 1, kQuickTries));
 
   if (!answer.received || answer.status != 200) {
     noteNoAnswer(answer, news);

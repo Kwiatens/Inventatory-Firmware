@@ -145,7 +145,9 @@ bool InventatoryClient::useFallback() {
   return true;
 }
 
-void InventatoryClient::dropEndpoint() {
+void InventatoryClient::noteFailedExchange() {
+  if (++failedExchanges_ < kMaxFailedExchangesPerEndpoint) return;
+  deviceLog.println("Inventatory endpoint: no authenticated response; asking mDNS again");
   endpointValid_ = false;
   failedExchanges_ = 0;
 }
@@ -164,7 +166,7 @@ bool InventatoryClient::connectToEndpoint() {
   deviceLog.print(endpoint_.ip);
   deviceLog.print(':');
   deviceLog.println(endpoint_.port);
-  dropEndpoint();
+  noteFailedExchange();
   return false;
 }
 
@@ -220,9 +222,8 @@ bool InventatoryClient::sendJson(const char* path, const String& body, int& http
   if (authenticated) {
     failedExchanges_ = 0;
     wrongPc_ = false;
-  } else if (++failedExchanges_ >= kMaxFailedExchangesPerEndpoint) {
-    deviceLog.println("Inventatory endpoint: no authenticated response; asking mDNS again");
-    dropEndpoint();
+  } else {
+    noteFailedExchange();
   }
   return authenticated;
 }

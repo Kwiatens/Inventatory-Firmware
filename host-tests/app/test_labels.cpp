@@ -7,6 +7,7 @@
 
 #include "InventatoryScanErrorCodes.h"
 #include "U8g2lib.h"
+#include "hostnet.h"
 
 using namespace inventatory_scan;
 
@@ -110,6 +111,19 @@ APP_TEST(test_app_a_print_gives_up_ten_seconds_after_the_last_answer) {
   TEST_ASSERT_TRUE(bench.shows("Printing label"));
   bench.run(8000);
   TEST_ASSERT_TRUE(bench.shows(kPrintNoReplyCode));
+}
+
+APP_TEST(test_app_a_print_does_not_wait_longer_when_the_pc_is_off) {
+  Bench bench;
+  openQuickLabels(bench);
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.pollsUntilPrinted = 1000; });
+  bench.press('1');
+  bench.run(5000);
+  bench.pcRunning(false);
+  hostNetwork().connectFailsAfterMs = 500;
+  hostNetwork().mdnsTakesMs = 3000;
+  // 10 s, and the search that is still running then takes 3 s.
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kPrintNoReplyCode); }, 14000));
 }
 
 APP_TEST(test_app_a_printer_that_is_done_at_once_needs_no_second_question) {

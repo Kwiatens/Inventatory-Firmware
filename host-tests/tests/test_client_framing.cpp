@@ -43,7 +43,7 @@ void test_client_refuses_a_status_line_without_http();
 void test_client_times_out_on_a_silent_server();
 void test_client_refuses_when_no_server_is_found();
 void test_client_refuses_when_the_connection_fails();
-void test_client_looks_for_the_pc_again_after_a_failed_connection();
+void test_client_looks_for_the_pc_again_after_three_failed_connections();
 void test_client_refuses_when_wifi_is_down();
 void test_client_gives_every_request_a_higher_counter();
 void test_client_connects_with_a_millisecond_timeout();
@@ -431,7 +431,7 @@ void test_client_refuses_when_the_connection_fails() {
 }
 
 // The PC may have got a new address since.
-void test_client_looks_for_the_pc_again_after_a_failed_connection() {
+void test_client_looks_for_the_pc_again_after_three_failed_connections() {
   resetNetwork();
   int httpStatus = -1;
   std::string body;
@@ -445,11 +445,14 @@ void test_client_looks_for_the_pc_again_after_a_failed_connection() {
   TEST_ASSERT_TRUE(client.begin(config));
   hostNetwork().connectSucceeds = false;
   String responseBody;
+  // Three times, because one lost packet doesn't mean that the PC has moved.
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    TEST_ASSERT_FALSE(client.postSync(String("{}"), httpStatus, responseBody));
+    TEST_ASSERT_EQUAL_INT(1, hostNetwork().mdnsQueries);
+    delay(ENDPOINT_RESOLVE_RETRY_INTERVAL_MS);
+  }
   TEST_ASSERT_FALSE(client.postSync(String("{}"), httpStatus, responseBody));
-  const int before = hostNetwork().mdnsQueries;
-  delay(ENDPOINT_RESOLVE_RETRY_INTERVAL_MS);
-  TEST_ASSERT_FALSE(client.postSync(String("{}"), httpStatus, responseBody));
-  TEST_ASSERT_EQUAL_INT(before + 1, hostNetwork().mdnsQueries);
+  TEST_ASSERT_EQUAL_INT(2, hostNetwork().mdnsQueries);
 }
 
 void test_client_refuses_when_wifi_is_down() {
@@ -640,7 +643,7 @@ void runHostClientFramingTests() {
   RUN_TEST(test_client_times_out_on_a_silent_server);
   RUN_TEST(test_client_refuses_when_no_server_is_found);
   RUN_TEST(test_client_refuses_when_the_connection_fails);
-  RUN_TEST(test_client_looks_for_the_pc_again_after_a_failed_connection);
+  RUN_TEST(test_client_looks_for_the_pc_again_after_three_failed_connections);
   RUN_TEST(test_client_refuses_when_wifi_is_down);
   RUN_TEST(test_client_gives_every_request_a_higher_counter);
   RUN_TEST(test_client_connects_with_a_millisecond_timeout);

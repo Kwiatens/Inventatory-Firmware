@@ -172,6 +172,55 @@ APP_TEST(test_app_always_joins_wifi_on_a_narrow_channel) {
   }
 }
 
+// On bad Wi-Fi the scanner can miss every packet for a few seconds.
+APP_TEST(test_app_reaches_the_pc_as_soon_as_wifi_works) {
+  for (const int lost : {1, 3, 6}) {
+    Bench bench;
+    hostNetwork().mdnsTakesMs = 3000;
+    hostNetwork().lostConnects = lost;
+    bench.powerOn();
+    const unsigned long limit = 1500 + 500UL * lost + 1000;
+    TEST_ASSERT_TRUE_MESSAGE(bench.runUntil([&] { return bench.shows("PC connected"); }, limit),
+                             std::to_string(lost).c_str());
+    TEST_ASSERT_EQUAL_INT(1, hostNetwork().mdnsQueries);
+  }
+}
+
+// Every try keeps the radio awake, and a firewall can block the PC for as long as the scanner is on.
+APP_TEST(test_app_asks_a_silent_pc_less_often_after_a_while) {
+  NEEDS_THE_LOG();
+  const auto failures = [] {
+    const std::string log = hostBoard().logText();
+    std::size_t count = 0;
+    for (auto at = log.find("TCP connection failed"); at != std::string::npos; at = log.find("TCP connection failed", at + 1)) ++count;
+    return count;
+  };
+  for (const bool scansWait : {false, true}) {
+    Bench bench;
+    hostNetwork().connectSucceeds = false;
+    bench.powerOn();
+    bench.run(3000);
+    if (scansWait) bench.scanAndPress("1234", "A");
+    bench.run(30000);
+    const auto before = failures();
+    TEST_ASSERT_GREATER_THAN(5, before);
+    bench.run(60000);
+    TEST_ASSERT_LESS_OR_EQUAL(12, failures() - before);
+  }
+}
+
+// It searches for 3 s, and then it rests for 3 s.
+APP_TEST(test_app_every_try_looks_for_a_pc_that_is_off) {
+  Bench bench;
+  bench.pcRunning(false);
+  hostNetwork().mdnsTakesMs = 3000;
+  bench.powerOn();
+  bench.run(30000);
+  const int before = hostNetwork().mdnsQueries;
+  bench.run(60000);
+  TEST_ASSERT_INT_WITHIN(1, 10, hostNetwork().mdnsQueries - before);
+}
+
 // Somebody else in the network has Inventatory too, and that PC answers first.
 APP_TEST(test_app_goes_on_to_its_own_pc) {
   Bench bench;

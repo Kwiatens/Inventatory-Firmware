@@ -39,7 +39,7 @@ class InventatoryClient {
   // True when it knows a PC. Searches for one at most every ENDPOINT_RESOLVE_RETRY_INTERVAL_MS.
   bool findEndpoint();
   bool useFallback();
-  void dropEndpoint();
+  void noteFailedExchange();
   bool connectToEndpoint();
   bool sendJson(const char* path, const String& body, int& httpStatus, String& responseBody);
   bool readResponse(int& httpStatus, String& responseBody, uint64_t counter);

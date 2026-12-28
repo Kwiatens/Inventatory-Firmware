@@ -100,6 +100,8 @@ class PcSync {
   bool pcOnline_ = false;
   // 0 sends at once.
   unsigned long lastSentAt_ = 0;
+  // Requests in a row without an answer. Stops at kQuickTries.
+  uint8_t unanswered_ = 0;
   uint32_t requestSequence_ = 1;
   // The oldest scan of the last request. A refusal counts only while it is still the oldest.
   String sentOldestId_;
