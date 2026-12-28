@@ -6,6 +6,7 @@
 #include "bench.h"
 
 #include "InventatoryScanErrorCodes.h"
+#include "U8g2lib.h"
 #include "WiFi.h"
 
 #include <algorithm>
@@ -187,10 +188,13 @@ APP_TEST(test_app_standby_stops_wifi_and_wakes_into_a_working_scanner) {
   EXPECT_TEXT("", bench.screen());
   bench.run(2000);
   const int requests = bench.pc.requests();
+  const int pictures = hostPanel().pictures;
   bench.run(60000);
   TEST_ASSERT_EQUAL_INT(requests, bench.pc.requests());
+  TEST_ASSERT_EQUAL_INT(pictures, hostPanel().pictures);
 
   bench.hold("D", 2500);
+  TEST_ASSERT_TRUE(bench.shows("Ready to scan"));
   bench.scanAndPress("1234", "A");
   bench.run(20000);
   EXPECT_TEXT("1234:+1", bench.pc.stock());

@@ -711,9 +711,6 @@ void test_ui_timing_and_activity_policy() {
   TEST_ASSERT_TRUE(uiActivityAlternate(600));
   TEST_ASSERT_TRUE(uiActivityAlternate(1199));
   TEST_ASSERT_FALSE(uiActivityAlternate(1200));
-  TEST_ASSERT_TRUE(uiActivityEnabled(false, true));
-  TEST_ASSERT_FALSE(uiActivityEnabled(true, true));
-  TEST_ASSERT_FALSE(uiActivityEnabled(false, false));
   TEST_ASSERT_EQUAL_UINT32(250, style::kRailActivityStepMs);
   TEST_ASSERT_EQUAL_INT(1, style::kChipPadX);
   TEST_ASSERT_EQUAL_INT(1, style::kChipTopPadY);

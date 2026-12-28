@@ -169,10 +169,6 @@ constexpr bool uiActivityAlternate(uint32_t now) {
   return ((now / kUiActivityPeriodMs) % 2U) != 0U;
 }
 
-constexpr bool uiActivityEnabled(bool standby, bool activityOwnedByState) {
-  return !standby && activityOwnedByState;
-}
-
 // Triangle wave over one sweep: 0, 1, ..., stepsPerLeg, ..., 1, then repeats.
 constexpr uint32_t uiRailSweepLegStep(uint32_t now, uint32_t stepPeriodMs, int stepsPerLeg) {
   return ((now / stepPeriodMs) % (static_cast<uint32_t>(stepsPerLeg) * 2U)) <=

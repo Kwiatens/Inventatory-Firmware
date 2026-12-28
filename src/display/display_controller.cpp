@@ -890,12 +890,12 @@ RenderActivity DisplayController::computeActivity(unsigned long now) const {
     activity.syncSentPx = syncSentPx_;
     activity.syncConfirmedPx = syncConfirmedPx_;
   }
-  if (uiActivityEnabled(standby_, shown.rail == DisplayRailStyle::Activity)) {
+  if (shown.rail == DisplayRailStyle::Activity) {
     activity.railActivityOffset = uiRailSweepOffset(
         now, style::kRailActivityStepMs, style::kRailActivityTravel,
         style::kRailActivityStepsPerLeg);
   }
-  if (!standby_ && shown.mode == DisplayUiMode::Quantity) {
+  if (shown.mode == DisplayUiMode::Quantity) {
     activity.quantityCursorVisible = !uiActivityAlternate(now);
   }
   // Only the shown screen animates; the top bar is hidden under an overlay.
@@ -947,10 +947,12 @@ void DisplayController::tick() {
   }
   stepSyncBar(now);
   updateQueueView(now);
+  // The screen is off. setStandby(false) draws it again.
+  if (standby_) return;
   const RenderActivity activity = computeActivity(now);
   if (!activityEquals(activity, lastActivity_)) dirty_ = true;
   if (!dirty_) {
-    if (!standby_ && now - lastStartLineRecoveryMs_ >= hardware::kLcdStartLineRecoveryIntervalMs) {
+    if (now - lastStartLineRecoveryMs_ >= hardware::kLcdStartLineRecoveryIntervalMs) {
       renderer_.normalizeStartLine();
       lastStartLineRecoveryMs_ = now;
     }
