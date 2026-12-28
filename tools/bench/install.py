@@ -18,6 +18,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from scanner import find_port
+
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / ".pio/build/bench"
 PLATFORMIO = Path.home() / ".platformio"
@@ -71,8 +73,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=("install", "update", "restore"))
     parser.add_argument("--copy", required=True, type=Path)
-    parser.add_argument("--port", default="/dev/ttyACM0")
+    parser.add_argument("--port")
     options = parser.parse_args()
+    port = options.port or find_port()
 
     copy = options.copy.read_bytes()
     if len(copy) != FLASH_BYTES:
@@ -84,23 +87,23 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         table_now = folder / "table.bin"
-        esptool(options.port, "read_flash", hex(TABLE), hex(TABLE_BYTES), table_now)
+        esptool(port, "read_flash", hex(TABLE), hex(TABLE_BYTES), table_now)
         bench_table = (BUILD / "partitions.bin").read_bytes().ljust(TABLE_BYTES, b"\xff")
         if table_now.read_bytes() not in (normal_table, bench_table):
             sys.exit("The copy is from another scanner, or from before its partition table changed. Nothing was written.")
 
         if options.action == "restore":
             (folder / "normal.bin").write_bytes(normal_table)
-            esptool(options.port, "write_flash", hex(TABLE), folder / "normal.bin")
+            esptool(port, "write_flash", hex(TABLE), folder / "normal.bin")
             print("The normal firmware starts now.")
             return
         writes = [hex(BENCH_APP), BUILD / "firmware.bin"]
         if options.action == "install":
             (folder / "empty.bin").write_bytes(b"\xff" * BENCH_DATA_BYTES)
             writes = [hex(BENCH_START), folder / "empty.bin", *writes]
-        esptool(options.port, "write_flash", *writes)
+        esptool(port, "write_flash", *writes)
         # Last, so a copy that was cut short leaves the normal firmware in charge.
-        esptool(options.port, "write_flash", hex(TABLE), BUILD / "partitions.bin")
+        esptool(port, "write_flash", hex(TABLE), BUILD / "partitions.bin")
         print("The bench build starts now.")
 
 

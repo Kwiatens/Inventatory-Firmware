@@ -4,6 +4,8 @@
 
 import binascii
 import collections
+import contextlib
+import glob
 import threading
 import time
 
@@ -53,11 +55,19 @@ class LineSplitter:
         return answers, lines
 
 
+def find_port():
+    """Its number changes when the scanner was off. The name under by-id doesn't."""
+    ports = glob.glob("/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*")
+    if len(ports) != 1:
+        raise ScannerError(f"{len(ports)} scanners on USB, one is needed")
+    return ports[0]
+
+
 class Scanner:
-    def __init__(self, port="/dev/ttyACM0"):
+    def __init__(self, port=None):
         import serial  # only needed with a real scanner
 
-        self.port = serial.Serial(port, 115200, timeout=0.01)
+        self.port = serial.Serial(port or find_port(), 115200, timeout=0.01)
         self.log = []
         self._splitter = LineSplitter()
         self._answers = {}
@@ -72,9 +82,22 @@ class Scanner:
         self._reader.join()
         self.port.close()
 
+    def _reopen(self):
+        """The USB port is a part of the chip, so it's gone while the scanner is off."""
+        self.port.close()
+        while self._open and not self.port.is_open:
+            with contextlib.suppress(OSError):
+                self.port.open()
+            time.sleep(0.02)
+
     def _read(self):
         while self._open:
-            answers, lines = self._splitter.feed(self.port.read(4096))
+            try:
+                data = self.port.read(4096)
+            except OSError:
+                self._reopen()
+                continue
+            answers, lines = self._splitter.feed(data)
             if not answers and not lines:
                 continue
             now = time.monotonic()
@@ -89,7 +112,8 @@ class Scanner:
         self._next += 1
         number = str(self._next)
         for _ in range(tries):
-            self.port.write(frame(f"{number} {command}"))
+            with contextlib.suppress(OSError):
+                self.port.write(frame(f"{number} {command}"))
             with self._news:
                 if self._news.wait_for(lambda: number in self._answers, wait):
                     outcome, _, text = self._answers.pop(number).partition(" ")
@@ -174,6 +198,16 @@ class Scanner:
             self.ask("restart", tries=1)
         except ScannerError:
             pass
+
+    def power_off(self, off_ms):
+        """Holds * until it's off. Nobody is there to press * again, so a timer wakes it."""
+        self.ask(f"wakeafter {off_ms}")
+        self.press("*", 4500)
+        end = time.monotonic() + 5
+        while self.port.is_open:
+            if time.monotonic() > end:
+                raise ScannerError(f"it stays on, the screen says '{self.text()}'")
+            time.sleep(0.01)
 
     def reset(self):
         """Pulls the reset pin, in the middle of whatever the chip is doing."""

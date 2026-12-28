@@ -15,6 +15,7 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
+#include <esp_sleep.h>
 #include <esp_system.h>
 #include <mdns.h>
 
@@ -177,6 +178,10 @@ bool run(const Command& command) {
     return sscanf(arguments, "%d %d", &pin, &millivolts) == 2 && setMillivolts(pin, millivolts);
   }
   if (is("dropwifi")) return WiFi.disconnect();
+  if (is("wakeafter")) {
+    const uint64_t ms = std::strtoul(arguments, nullptr, 10);
+    return ms > 0 && esp_sleep_enable_timer_wakeup(ms * 1000) == ESP_OK;
+  }
   if (is("pair")) return pair(arguments);
   return is("restart") || is("crash");
 }

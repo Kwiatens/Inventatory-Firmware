@@ -75,6 +75,7 @@ class PcLink {
   void leaveWifi();
 
  private:
+  void prepareConfig();
   bool createTask();
   static void taskEntry(void* context);
   void run();

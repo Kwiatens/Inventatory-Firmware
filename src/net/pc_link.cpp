@@ -37,19 +37,27 @@ void PcLink::begin(const String& deviceId) {
 }
 
 bool PcLink::start() {
-  config_.token = pairing_.deviceToken;
-  config_.transportCounterStore = &requestNumbers_;
-  config_.fallbackHost = FALLBACK_HOST;
-  config_.fallbackPort = FALLBACK_PORT;
-  if (task_ == Task::None && !createTask()) return false;
+  if (task_ == Task::None) {
+    prepareConfig();
+    if (!createTask()) return false;
+  }
   waitFor([this] { return task_ != Task::Starting; });
   if (task_ != Task::Running) return false;
 
   if (!pauseRequested_) return true;
   if (!waitFor([this] { return paused_.load(); })) return false;
+  prepareConfig();
   resume();
   // Then it has read the new pairing.
   return waitFor([this] { return !paused_; });
+}
+
+// Only while the task rests or before there is one, because it reads config_ on the other core.
+void PcLink::prepareConfig() {
+  config_.token = pairing_.deviceToken;
+  config_.transportCounterStore = &requestNumbers_;
+  config_.fallbackHost = FALLBACK_HOST;
+  config_.fallbackPort = FALLBACK_PORT;
 }
 
 bool PcLink::createTask() {
