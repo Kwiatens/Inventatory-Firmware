@@ -95,7 +95,7 @@ A change there needs a change in both repositories.
 
 - Refuse host names with characters that DNS does not know (`isSafeHttpHostName`). Wipe derived keys with
   `wipeSecret`.
-- Never call `WiFiClient::setTimeout`, it takes seconds. Use `connect()` with 1500 ms. The host tests do not
+- Never call `WiFiClient::setTimeout`, it takes seconds. Use `connect()` with 500 ms, three times. The host tests do not
   compile otherwise.
 - Drop a found PC after three exchanges without an answer, and at once after a wrong signature.
 - A 5xx, or a signed answer that cannot be read, counts toward "Sync blocked".

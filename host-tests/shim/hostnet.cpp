@@ -70,6 +70,11 @@ bool WiFiClient::connect(IPAddress address, uint16_t port, int32_t timeoutMs) {
   net.toOtherPc = std::any_of(net.otherPcs.begin(), net.otherPcs.end(), [&](const auto& pc) {
     return static_cast<uint32_t>(pc.first) == static_cast<uint32_t>(address) && pc.second == port;
   });
+  if (net.lostConnects > 0) {
+    --net.lostConnects;
+    delay(static_cast<unsigned long>(timeoutMs));
+    return false;
+  }
   if (net.connectSucceeds && WiFi.isConnected()) return true;
   delay(std::min<unsigned long>(net.connectFailsAfterMs, static_cast<unsigned long>(timeoutMs)));
   return false;
@@ -78,7 +83,7 @@ bool WiFiClient::connect(IPAddress address, uint16_t port, int32_t timeoutMs) {
 bool WiFiClient::connected() {
   const HostNetwork& net = hostNetwork();
   // The server closes after its response, as with "Connection: close".
-  return !(net.responded && !net.response.empty() && net.readPos >= net.response.size());
+  return !(net.hangsUp && net.responded && !net.response.empty() && net.readPos >= net.response.size());
 }
 
 int WiFiClient::available() {

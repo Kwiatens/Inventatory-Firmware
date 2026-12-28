@@ -47,6 +47,8 @@ void test_client_looks_for_the_pc_again_after_a_failed_connection();
 void test_client_refuses_when_wifi_is_down();
 void test_client_gives_every_request_a_higher_counter();
 void test_client_connects_with_a_millisecond_timeout();
+void test_client_connects_again_after_a_lost_packet();
+void test_client_does_not_wait_for_the_pc_to_hang_up();
 void test_client_asks_mdns_again_when_the_pc_is_wrong_or_silent();
 void test_client_firmware_request_carries_a_full_binary_chunk();
 void test_client_gives_up_on_a_silent_server();
@@ -492,7 +494,38 @@ void test_client_connects_with_a_millisecond_timeout() {
   int httpStatus = -1;
   std::string body;
   TEST_ASSERT_TRUE(syncWith(spec, httpStatus, body));
-  TEST_ASSERT_EQUAL_INT32(1500, hostNetwork().lastConnectTimeoutMs);
+  TEST_ASSERT_EQUAL_INT32(500, hostNetwork().lastConnectTimeoutMs);
+}
+
+void test_client_connects_again_after_a_lost_packet() {
+  for (const int lost : {1, 2}) {
+    resetNetwork();
+    hostNetwork().lostConnects = lost;
+    ResponseSpec spec;
+    int httpStatus = -1;
+    std::string body;
+    const unsigned long before = millis();
+    TEST_ASSERT_TRUE(syncWith(spec, httpStatus, body));
+    TEST_ASSERT_LESS_THAN_UINT32(lost * 500U + 100U, millis() - before);
+  }
+  // Pairing again counts on this limit.
+  resetNetwork();
+  hostNetwork().lostConnects = 100;
+  ResponseSpec spec;
+  const unsigned long before = millis();
+  expectRefused(spec, "no connection");
+  TEST_ASSERT_LESS_THAN_UINT32(1600, millis() - before);
+}
+
+void test_client_does_not_wait_for_the_pc_to_hang_up() {
+  resetNetwork();
+  hostNetwork().hangsUp = false;
+  ResponseSpec spec;
+  int httpStatus = -1;
+  std::string body;
+  const unsigned long before = millis();
+  TEST_ASSERT_TRUE(syncWith(spec, httpStatus, body));
+  TEST_ASSERT_LESS_THAN_UINT32(100, millis() - before);
 }
 
 void test_client_asks_mdns_again_when_the_pc_is_wrong_or_silent() {
@@ -596,6 +629,8 @@ void runHostClientFramingTests() {
   RUN_TEST(test_client_refuses_when_wifi_is_down);
   RUN_TEST(test_client_gives_every_request_a_higher_counter);
   RUN_TEST(test_client_connects_with_a_millisecond_timeout);
+  RUN_TEST(test_client_connects_again_after_a_lost_packet);
+  RUN_TEST(test_client_does_not_wait_for_the_pc_to_hang_up);
   RUN_TEST(test_client_asks_mdns_again_when_the_pc_is_wrong_or_silent);
   RUN_TEST(test_client_firmware_request_carries_a_full_binary_chunk);
   RUN_TEST(test_client_gives_up_on_a_silent_server);

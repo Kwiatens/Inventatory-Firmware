@@ -37,6 +37,10 @@ struct HostNetwork {
   std::atomic<bool> connectSucceeds{true};
   // How long a connection attempt takes before it fails; the caller's own limit applies.
   unsigned long connectFailsAfterMs = 0;
+  // This many attempts get no answer, because a packet got lost.
+  std::atomic<int> lostConnects{0};
+  // The PC hangs up after its answer. That packet can get lost too.
+  bool hangsUp = true;
   // Bytes the connection takes before it breaks, as when Wi-Fi drops in the middle of a request.
   std::atomic<std::size_t> bytesAccepted{SIZE_MAX};
 

@@ -20,9 +20,10 @@ namespace {
 
 // Inventatory itself waits up to 3 s for its database before it answers.
 constexpr unsigned long kAnswerTimeoutMs = 4000U;
-// Connect and send timeout, in milliseconds. WiFiClient::setTimeout() takes seconds on this core, so the
-// old setTimeout(250) let a host that drops SYNs hold the network worker for minutes.
-constexpr int32_t kTcpConnectTimeoutMs = 1500;
+// In milliseconds. WiFiClient::setTimeout() takes seconds on this core.
+// Wi-Fi loses one packet in fifty, and the network stack needs a second to notice. A new try is faster.
+constexpr int32_t kTcpConnectTimeoutMs = 500;
+constexpr int kConnectTries = 3;
 // Any host can answer mDNS. After this many exchanges in a row without an answer the
 // endpoint is dropped and the next one gets its turn, so a host that won one answer does not keep the device.
 constexpr uint8_t kMaxFailedExchangesPerEndpoint = 3;
@@ -150,11 +151,13 @@ void InventatoryClient::dropEndpoint() {
 }
 
 bool InventatoryClient::connectToEndpoint() {
-  client_.stop();
-  if (client_.connect(endpoint_.ip, endpoint_.port, kTcpConnectTimeoutMs)) {
-    // Needs a live socket; setting it in begin() logs a harmless EBADF warning on a fresh boot.
-    client_.setNoDelay(true);
-    return true;
+  for (int tries = 0; tries < kConnectTries; ++tries) {
+    client_.stop();
+    if (client_.connect(endpoint_.ip, endpoint_.port, kTcpConnectTimeoutMs)) {
+      // Needs a live socket; setting it in begin() logs a harmless EBADF warning on a fresh boot.
+      client_.setNoDelay(true);
+      return true;
+    }
   }
   lastFailure_ = "TCP connect failed";
   deviceLog.print("Inventatory endpoint: TCP connection failed to ");
@@ -231,6 +234,7 @@ bool InventatoryClient::readResponse(int& httpStatus, String& responseBody, uint
   // Reserve the largest permitted response once, rather than growing it while the body arrives.
   response.reserve(kMaxHttpResponseBytes);
   int headerEnd = -1;
+  std::size_t wholeLength = SIZE_MAX;
   const auto started = millis();
   while (millis() - started < kAnswerTimeoutMs) {
     while (client_.available() > 0) {
@@ -256,6 +260,11 @@ bool InventatoryClient::readResponse(int& httpStatus, String& responseBody, uint
         if (length >= 4U && response[length - 1U] == '\n' && response[length - 2U] == '\r' &&
             response[length - 3U] == '\n' && response[length - 4U] == '\r') {
           headerEnd = static_cast<int>(length - 4U);
+          String bodyLength;
+          std::size_t parsed = 0;
+          if (uniqueHeaderValue(response, "Content-Length", bodyLength) && parseContentLength(bodyLength, parsed)) {
+            wholeLength = length + parsed;
+          }
         } else if (length > kMaxHttpHeaderBytes + 4U) {
           // A header may be kMaxHttpHeaderBytes plus the blank line; a longer one is refused early.
           // The exact size is checked again below.
@@ -265,9 +274,8 @@ bool InventatoryClient::readResponse(int& httpStatus, String& responseBody, uint
         }
       }
     }
-    if (!client_.connected() && client_.available() == 0) {
-      break;
-    }
+    // The PC hangs up after its answer, but that packet can get lost.
+    if (response.length() >= wholeLength || (!client_.connected() && client_.available() == 0)) break;
     delay(1);
   }
 
