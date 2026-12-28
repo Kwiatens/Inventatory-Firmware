@@ -151,6 +151,12 @@ class Gm65FrameAssembler {
     return Event::Dropped;
   }
 
+  // For a label whose start was lost. The rest of it could look like another part.
+  void skipTail(uint32_t nowMs) {
+    dropWithTail();
+    lastByteAt_ = nowMs;
+  }
+
   // Bytes of the last Event::Frame. Valid until the next feed().
   const char* frame() const { return buffer_; }
   std::size_t frameLength() const { return frameReady_ ? length_ : 0U; }

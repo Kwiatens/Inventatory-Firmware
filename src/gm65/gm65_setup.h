@@ -29,6 +29,7 @@ class Gm65Setup {
   bool failing() const { return failing_; }
   // It has not answered for a while. next() goes on trying.
   bool silent() const { return failing_ && !done(); }
+  bool letsLabelsThrough() const { return done() || silent(); }
   // How many settings were wrong and are right now, and how many are still wrong or unknown.
   unsigned corrected() const;
   unsigned missing() const;

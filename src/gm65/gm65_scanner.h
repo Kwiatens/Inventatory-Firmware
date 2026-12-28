@@ -37,6 +37,7 @@ class Gm65Scanner {
   bool open_ = false;
   // For the log.
   uint32_t wokenAt_ = 0;
+  uint32_t lastSetupByteAt_ = 0;
 };
 
 }  // namespace inventatory_scan

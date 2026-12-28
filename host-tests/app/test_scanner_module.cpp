@@ -89,12 +89,14 @@ APP_TEST(test_app_a_module_without_some_settings_still_reads) {
 // Without these no label arrives, so somebody has to hear about it.
 APP_TEST(test_app_a_module_that_cannot_read_labels_gets_the_mark) {
   for (const auto odd : kOddKinds) {
-    for (const int address : {0x0000, 0x003F, 0x0054, 0x0060}) {
+    for (const uint16_t address : {0x0000, 0x000D, 0x003F, 0x0054, 0x0060}) {
       Bench bench;
-      hostBoard().scanner.odd = odd;
-      hostBoard().scanner.oddAddress = address;
+      auto& module = hostBoard().scanner;
+      module.odd = odd;
+      module.oddAddress = address;
+      module.saved[address] = module.settings[address] = 0x40;
       bench.powerOn();
-      TEST_ASSERT_TRUE_MESSAGE(bench.runUntil([&] { return bench.shows(kScannerFaultCode); }, 10000),
+      TEST_ASSERT_TRUE_MESSAGE(bench.runUntil([&] { return bench.shows(kScannerFaultCode); }, 17000),
                                std::to_string(address).c_str());
     }
   }
@@ -158,6 +160,54 @@ APP_TEST(test_app_labels_arrive_although_the_module_hears_nothing) {
   TEST_ASSERT_FALSE(bench.shows(kScannerFaultCode));
 }
 
+APP_TEST(test_app_one_lost_command_or_answer_does_no_harm) {
+  for (int lost = 0; lost < 70; ++lost) {
+    Bench bench;
+    int count = 0;
+    hostBoard().scanner.loses = [&] { return count++ == lost; };
+    bench.powerOnAndConnect();
+    bench.run(6000);
+    const std::string which = std::to_string(lost);
+    TEST_ASSERT_TRUE_MESSAGE(reads(bench, "1234"), which.c_str());
+    TEST_ASSERT_EQUAL_HEX8_MESSAGE(0x94, hostBoard().scanner.settings[0x0013], which.c_str());
+    TEST_ASSERT_FALSE_MESSAGE(bench.everShowed(kScannerFaultCode), which.c_str());
+  }
+}
+
+void startWithoutHearing(Bench& bench) {
+  bench.powerOn();
+  bench.run(3000);
+  hostBoard().scanner.hears = false;
+  bench.cutPower();
+  bench.powerOn();
+}
+
+// A label can come at the moment when the setup lets the labels through. Its last digits could be another part.
+APP_TEST(test_app_half_a_label_is_never_another_part) {
+  NEEDS_THE_LOG();
+  unsigned long gaveUpAt = 0;
+  {
+    Bench bench;
+    startWithoutHearing(bench);
+    while (hostBoard().logText().find("GM65 does not answer") == std::string::npos) bench.run(1);
+    gaveUpAt = millis();
+  }
+  for (unsigned long moment = gaveUpAt - 20; moment < gaveUpAt + 5; ++moment) {
+    Bench bench;
+    startWithoutHearing(bench);
+    while (millis() < moment) bench.run(1);
+    // One digit in each millisecond, like at 9600 baud.
+    for (const char digit : std::string("56781234\r\n")) {
+      hostBoard().scanner.send(std::string(1, digit));
+      bench.run(1);
+    }
+    bench.run(1500);
+    TEST_ASSERT_FALSE_MESSAGE(bench.everShowed("Code 1234"), std::to_string(moment).c_str());
+    if (!bench.shows("Menu")) bench.press('C');
+    TEST_ASSERT_TRUE_MESSAGE(reads(bench, "5679"), std::to_string(moment).c_str());
+  }
+}
+
 APP_TEST(test_app_a_bad_wire_to_the_module_never_stops_the_reading) {
   for (uint32_t seed = 1; seed <= 60; ++seed) {
     Bench bench;
@@ -179,6 +229,24 @@ APP_TEST(test_app_a_bad_wire_to_the_module_never_stops_the_reading) {
     TEST_ASSERT_TRUE_MESSAGE(reads(bench, "5678"), which.c_str());
     TEST_ASSERT_FALSE_MESSAGE(bench.shows(kScannerFaultCode), which.c_str());
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, hostBoard().scanner.saves, which.c_str());
+  }
+}
+
+// The lamp and the reading are off after a sleep, so that one command must not get lost.
+APP_TEST(test_app_a_bad_wire_does_not_leave_the_module_asleep) {
+  for (uint32_t seed = 1; seed <= 60; ++seed) {
+    Bench bench;
+    bench.powerOnAndConnect();
+    bench.run(5000);
+    bench.hold("D", 2300);
+    bench.run(3000);
+    std::mt19937 random(seed);
+    hostBoard().scanner.loses = [&] { return random() % 100 < 20 + seed / 2; };
+    bench.hold("D", 2300);
+    const auto before = benchClockUs();
+    while (!reads(bench, "1234")) {
+      TEST_ASSERT_LESS_THAN_MESSAGE(25000000, benchClockUs() - before, std::to_string(seed).c_str());
+    }
   }
 }
 
@@ -286,6 +354,13 @@ APP_TEST(test_app_standby_and_power_off_end_quickly_without_the_module) {
   bench.run(1000);
   bench.hold("D", 2300);
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kScannerFaultCode); }, 10000));
+  // Nobody has to wait for a module that is known to be silent.
+  const auto again = benchClockUs();
+  bench.hold("D", 2300);
+  bench.run(10);
+  TEST_ASSERT_LESS_THAN(4000000, benchClockUs() - again);
+  bench.hold("D", 2300);
+  bench.run(1000);
   bench.hold("*", 5000);
   bench.run(2000);
   TEST_ASSERT_FALSE(bench.isOn());

@@ -77,12 +77,6 @@ constexpr unsigned kMostReads = 4;
 constexpr uint8_t kReplyStart[] = {0x02, 0x00, 0x00};
 constexpr std::size_t kReplyHeader = 4;
 
-std::size_t firstOf(uint32_t bits) {
-  std::size_t index = 0;
-  while ((bits >> index & 1U) == 0) ++index;
-  return index;
-}
-
 bool anyNeeded(uint32_t bits) {
   for (std::size_t index = 0; index < kSettingCount; ++index) {
     if (kSettings[index].needed && (bits >> index & 1U) != 0) return true;
@@ -139,7 +133,7 @@ std::size_t Gm65Setup::next(uint32_t nowMs, uint8_t (&command)[kLongestCommand])
     ++reads_;
     gm65ZoneCommand(0x07, 0x0000, kSettingsRead, command);
   } else if (step_ == Step::Write) {
-    const Setting& setting = kSettings[firstOf(toSend_)];
+    const Setting& setting = kSettings[__builtin_ctz(toSend_)];
     gm65ZoneCommand(0x08, setting.address, setting.value, command);
   } else {
     saved_ = true;
@@ -150,11 +144,12 @@ std::size_t Gm65Setup::next(uint32_t nowMs, uint8_t (&command)[kLongestCommand])
 
 // The module may hang or start again, so it's woken first, and then the setup goes on where it was.
 void Gm65Setup::handleSilence() {
-  if (step_ == Step::Read && reads_ == kMostReads) {
+  if (step_ == Step::Read && reads_ >= kMostReads) {
     finish();
     return;
   }
-  if (step_ == Step::Write) toSend_ &= toSend_ - 1U;
+  // Without the lamp setting the module stays asleep, so that one is repeated.
+  if (step_ == Step::Write && (toSend_ & kLampSetting) == 0) toSend_ &= toSend_ - 1U;
   hangs_ = step_ == Step::Wake;
   step_ = Step::Wake;
 }
