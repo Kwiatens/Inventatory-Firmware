@@ -62,7 +62,6 @@ class PcLink {
   const char* lastFailure() const { return client_.lastFailure(); }
   // Joins again when needed. True when Wi-Fi is there.
   bool keepWifiInPause();
-  void setWifiPowerSave(bool on);
 
   bool wifiConnected() const;
   int wifiSignal() const;

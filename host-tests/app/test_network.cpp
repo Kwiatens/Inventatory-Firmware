@@ -13,6 +13,7 @@
 #include "net/pc_link.h"
 #include "setup/setup_state_store.h"
 
+#include <atomic>
 #include <string>
 
 using namespace inventatory_scan;
@@ -67,6 +68,25 @@ struct Setting {
 };
 
 }  // namespace
+
+APP_TEST(test_app_wifi_is_awake_only_while_the_pc_answers) {
+  std::atomic<bool> answers{true};
+  std::atomic<bool> slept{false};
+  Setting setting;
+  hostNetwork().responder = [&](const std::string& request) {
+    if (WiFi.sleeping()) slept = true;
+    return answers ? setting.pc.answer(request) : std::string();
+  };
+  setting.startAndConnect();
+  TEST_ASSERT_TRUE(WiFi.sleeping());
+  for (const bool now : {true, false}) {
+    answers = now;
+    TEST_ASSERT_EQUAL(now, setting.exchange(now ? "one" : "two"));
+    TEST_ASSERT_FALSE(slept);
+    host_tasks::sleep(5000);
+    TEST_ASSERT_TRUE(WiFi.sleeping());
+  }
+}
 
 APP_TEST(test_link_sends_one_request_at_a_time) {
   Setting it;

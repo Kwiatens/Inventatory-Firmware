@@ -27,6 +27,14 @@ constexpr int32_t kTcpConnectTimeoutMs = 1500;
 // Any host can answer mDNS. After this many exchanges in a row without an authenticated response the
 // endpoint is dropped and mDNS is asked again, so a host that won one answer does not keep the device.
 constexpr uint8_t kMaxFailedExchangesPerEndpoint = 3;
+
+// A sleeping Wi-Fi misses packets, and each one costs a second until it's sent again.
+class AwakeWifi {
+ public:
+  AwakeWifi() { WiFi.setSleep(false); }
+  ~AwakeWifi() { WiFi.setSleep(true); }
+};
+
 // Reads a header that may appear at most once; a repeat is refused. An absent header leaves
 // the value empty and still succeeds.
 bool uniqueHeaderValue(const String& headers, const char* name, String& value) {
@@ -85,7 +93,7 @@ bool InventatoryClient::begin(const InventatoryClientConfig& config) {
   WiFi.setAutoConnect(false);
   WiFi.setAutoReconnect(false);
   WiFi.persistent(false);
-  // Modem sleep stays on, since Wi-Fi current draw can disturb peripherals on the same regulator.
+  // Only an exchange with the PC wakes it, which saves battery.
   WiFi.setSleep(true);
   return true;
 }
@@ -189,6 +197,7 @@ bool InventatoryClient::sendJson(const char* path, const String& body, int& http
   httpStatus = 0;
   responseBody.clear();
   lastFailure_ = "";
+  const AwakeWifi awake;
 
   if (!connectToResolved()) {
     return false;

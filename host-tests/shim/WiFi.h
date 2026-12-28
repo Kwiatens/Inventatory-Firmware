@@ -23,7 +23,7 @@ class WiFiClass {
   void setAutoConnect(bool) {}
   void setAutoReconnect(bool) {}
   void persistent(bool) {}
-  void setSleep(bool) {}
+  void setSleep(bool sleep) { sleeping_ = sleep; }
   void begin(const char* ssid, const char* password) {
     ++joinAttempts_;
     const HostNetwork& net = hostNetwork();
@@ -48,6 +48,7 @@ class WiFiClass {
   // For tests.
   void joinNow() { joinedAt_ = 0; }
   int joinAttempts() const { return joinAttempts_; }
+  bool sleeping() const { return sleeping_; }
 
  private:
   static constexpr unsigned long long kNotJoined = ~0ULL;
@@ -56,6 +57,8 @@ class WiFiClass {
   std::atomic<wifi_mode_t> mode_{WIFI_OFF};
   mutable std::atomic<unsigned long long> joinedAt_{kNotJoined};
   std::atomic<int> joinAttempts_{0};
+  // As on the chip: it sleeps between packets until somebody says otherwise.
+  std::atomic<bool> sleeping_{true};
 };
 
 extern WiFiClass WiFi;

@@ -128,7 +128,6 @@ bool PcLink::keepWifiInPause() {
   return false;
 }
 
-void PcLink::setWifiPowerSave(bool on) { WiFi.setSleep(on); }
 bool PcLink::wifiConnected() const { return WiFi.isConnected(); }
 int PcLink::wifiSignal() const { return WiFi.RSSI(); }
 
