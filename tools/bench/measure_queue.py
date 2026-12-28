@@ -29,7 +29,7 @@ def wait(done, limit, what):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--token-file", required=True, type=Path)
-    parser.add_argument("--port", default="/dev/ttyACM0")
+    parser.add_argument("--port")
     parser.add_argument("--scans", type=int, default=128)
     options = parser.parse_args()
 

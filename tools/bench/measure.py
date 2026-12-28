@@ -204,7 +204,7 @@ def measure(bench, times):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--token-file", required=True, type=Path)
-    parser.add_argument("--port", default="/dev/ttyACM0")
+    parser.add_argument("--port")
     parser.add_argument("--times", type=int, default=20)
     parser.add_argument("--save", type=Path)
     parser.add_argument("--compare", type=Path)

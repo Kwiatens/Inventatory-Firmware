@@ -14,7 +14,7 @@ replaced, so the pairing, the waiting scans and the normal firmware stay on the 
 The installer needs it to put the table back, and refuses to work with the copy of another scanner:
 
 ```sh
-esptool.py --chip esp32s3 --port /dev/ttyACM0 read_flash 0 0x1000000 flash.bin
+esptool.py --chip esp32s3 read_flash 0 0x1000000 flash.bin
 ```
 
 The copy holds your Wi-Fi password and the pairing. Keep it private.
@@ -26,11 +26,16 @@ pio run -e bench
 python3 tools/bench/install.py --copy flash.bin install
 python3 tools/bench/measure.py --token-file token --save before.json
 python3 tools/bench/measure_queue.py --token-file token --scans 128
+python3 tools/bench/stories.py --token-file token --scans 500
 python3 tools/bench/install.py --copy flash.bin restore
 ```
 
 `token` is a file with 64 hex digits that you make up. `Scanner.pair()` in `tools/bench/scanner.py` gives the scanner
 the same token and the Wi-Fi settings, once after `install`.
+
+`stories.py` scans parts while it resets the scanner, switches it off, cuts the Wi-Fi or makes the PC slow, in random
+order. At the end every scan has to be booked once. Run it before a release and after every change to the queue, the
+network or the scanner module.
 
 The scripts need `pyserial`, which PlatformIO brings along, and `avahi-publish-service`.
 

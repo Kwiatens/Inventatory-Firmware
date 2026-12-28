@@ -33,6 +33,8 @@ class Pc:
         self.results = collections.deque()
         self.last_counter = 0
         self.requests = []
+        # How many scans the scanner still had when it sent its last request.
+        self.waiting = None
         self.problems = []
         # How it behaves. A test changes these while it runs.
         self.delay = 0.0
@@ -141,6 +143,7 @@ class Pc:
     def _sync(self, request):
         for acknowledged in request.get("resultAcks", []):
             self.results = collections.deque(r for r in self.results if r["resultId"] != acknowledged)
+        self.waiting = request.get("queueDepth")
         accepted = []
         for event in request.get("events", []):
             scan = (event["type"], event["code"], event["value"])
