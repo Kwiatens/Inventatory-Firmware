@@ -6,6 +6,7 @@
 #include "bench.h"
 
 #include "InventatoryScanErrorCodes.h"
+#include "WiFi.h"
 #include "esp_partition.h"
 #include "hostnet.h"
 
@@ -149,6 +150,26 @@ APP_TEST(test_app_finds_the_pc_as_soon_as_wifi_is_there) {
   Bench bench;
   bench.powerOn();
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 1500));
+}
+
+// On a wide channel the scanner can lose 4 of 10 packets, even next to the router.
+APP_TEST(test_app_always_joins_wifi_on_a_narrow_channel) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  TEST_ASSERT_FALSE(WiFi.wideChannelAtJoin());
+  for (const char* pause : {"D", "*"}) {
+    const int joins = WiFi.joinAttempts();
+    bench.hold(pause, pause[0] == 'D' ? 2300 : 5000);
+    bench.run(5000);
+    if (bench.isOn()) {
+      bench.hold("D", 2300);
+    } else {
+      bench.powerOn();
+    }
+    TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 10000));
+    TEST_ASSERT_GREATER_THAN(joins, WiFi.joinAttempts());
+    TEST_ASSERT_FALSE(WiFi.wideChannelAtJoin());
+  }
 }
 
 // Somebody else in the network has Inventatory too, and that PC answers first.

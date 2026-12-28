@@ -7,6 +7,7 @@
 
 #include "BLEDevice.h"
 #include "InventatoryScanErrorCodes.h"
+#include "WiFi.h"
 #include "host_firmware_slots.h"
 #include "host_freertos.h"
 
@@ -25,6 +26,7 @@ APP_TEST(test_app_pairs_with_the_code_on_the_screen) {
 
   TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.requests() > 0; }));
+  TEST_ASSERT_FALSE(WiFi.wideChannelAtJoin());
   bench.scanAndPress("1234", "A");
   bench.run(3000);
   EXPECT_TEXT("1234:+1", bench.pc.stock());

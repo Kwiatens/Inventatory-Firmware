@@ -17,7 +17,10 @@ class WiFiClass {
  public:
   void mode(wifi_mode_t mode) {
     mode_ = mode;
-    if (mode == WIFI_OFF) joinedAt_ = kNotJoined;
+    if (mode != WIFI_OFF) return;
+    joinedAt_ = kNotJoined;
+    // Whether the chip remembers it is not documented.
+    wideChannel_ = true;
   }
   wifi_mode_t getMode() const { return mode_; }
   void setAutoConnect(bool) {}
@@ -27,13 +30,15 @@ class WiFiClass {
   void begin(const char* ssid, const char* password, int32_t channel = 0) {
     ++joinAttempts_;
     searchedFrom_ = channel;
+    mode_ = WIFI_STA;
+    wideChannelAtJoin_ = wideChannel_.load();
     const HostNetwork& net = hostNetwork();
     const bool accepted = net.accessPointUp && net.ssid == ssid && net.password == password;
     joinedAt_ = accepted ? host_tasks::uptime() + net.joinMs : kNotJoined;
   }
   void disconnect(bool radioOff = false) {
     joinedAt_ = kNotJoined;
-    if (radioOff) mode_ = WIFI_OFF;
+    if (radioOff) mode(WIFI_OFF);
   }
   wl_status_t status() const {
     const HostNetwork& net = hostNetwork();
@@ -52,6 +57,8 @@ class WiFiClass {
   int joinAttempts() const { return joinAttempts_; }
   int32_t searchedFrom() const { return searchedFrom_; }
   bool sleeping() const { return sleeping_; }
+  void setWideChannel(bool wide) { wideChannel_ = wide; }
+  bool wideChannelAtJoin() const { return wideChannelAtJoin_; }
 
  private:
   static constexpr unsigned long long kNotJoined = ~0ULL;
@@ -61,6 +68,8 @@ class WiFiClass {
   mutable std::atomic<unsigned long long> joinedAt_{kNotJoined};
   std::atomic<int> joinAttempts_{0};
   std::atomic<int32_t> searchedFrom_{0};
+  std::atomic<bool> wideChannel_{true};
+  std::atomic<bool> wideChannelAtJoin_{true};
   // As on the chip: it sleeps between packets until somebody says otherwise.
   std::atomic<bool> sleeping_{true};
 };

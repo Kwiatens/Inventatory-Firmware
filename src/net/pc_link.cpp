@@ -7,6 +7,7 @@
 #include "log/device_log.h"
 
 #include <WiFi.h>
+#include <esp_wifi.h>
 
 #include <utility>
 
@@ -144,7 +145,6 @@ int PcLink::wifiSignal() const { return WiFi.RSSI(); }
 
 void PcLink::tryPairing(const ProvisionedSettings& pairing) {
   setPairing(pairing);
-  WiFi.mode(WIFI_STA);
   joinWifi();
 }
 
@@ -152,6 +152,9 @@ void PcLink::leaveWifi() { WiFi.disconnect(false); }
 
 void PcLink::joinWifi() {
   lastJoinAt_ = millis();
+  WiFi.mode(WIFI_STA);
+  // With the default of 40 MHz an R1 next to the router lost 4 of 10 packets. With 20 MHz it lost none.
+  if (esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20) != ESP_OK) deviceLog.println("Wi-Fi stays on a wide channel");
   WiFi.begin(pairing_.wifiSsid.c_str(), pairing_.wifiPassword.c_str(), rtcWifiChannel);
 }
 
