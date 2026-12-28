@@ -27,6 +27,7 @@ constexpr int32_t kTcpConnectTimeoutMs = 1500;
 // Any host can answer mDNS. After this many exchanges in a row without an authenticated response the
 // endpoint is dropped and mDNS is asked again, so a host that won one answer does not keep the device.
 constexpr uint8_t kMaxFailedExchangesPerEndpoint = 3;
+constexpr std::size_t kRequestHeaderBytes = 400;
 
 // A sleeping Wi-Fi misses packets, and each one costs a second until it's sent again.
 class AwakeWifi {
@@ -218,24 +219,28 @@ bool InventatoryClient::sendJson(const char* path, const String& body, int& http
   }
 
   const String hostHeader = endpointName_.length() > 0 ? endpointName_ : endpointIp_.toString();
-  client_.printf("POST %s HTTP/1.1\r\n", path);
-  client_.printf("Host: %s:%u\r\n", hostHeader.c_str(), endpointPort_);
-  client_.printf("User-Agent: Inventatory-Scanner-R1/%s\r\n", kFirmwareVersion);
-  client_.printf("X-Inventatory-Protocol: %d\r\n", kInventatoryScanProtocolVersion);
-  client_.printf("X-Inventatory-Device: %s\r\n", config_.deviceId.c_str());
-  client_.printf("X-Inventatory-Counter: %llu\r\n", static_cast<unsigned long long>(counter));
-  client_.printf("X-Inventatory-Mac: %s\r\n", mac.c_str());
-  client_.printf("Content-Type: application/json\r\n");
-  client_.printf("Content-Length: %u\r\n", static_cast<unsigned>(body.length()));
-  client_.print("Connection: close\r\n\r\n");
+  // In one piece, because every write is a packet of its own on the air.
+  String request;
+  request.reserve(kRequestHeaderBytes + body.length());
+  request += String("POST ") + path + " HTTP/1.1\r\n";
+  request += "Host: " + hostHeader + ":" + String(endpointPort_) + "\r\n";
+  request += String("User-Agent: Inventatory-Scanner-R1/") + kFirmwareVersion + "\r\n";
+  request += "X-Inventatory-Protocol: " + String(kInventatoryScanProtocolVersion) + "\r\n";
+  request += "X-Inventatory-Device: " + config_.deviceId + "\r\n";
+  request += "X-Inventatory-Counter: " + String(static_cast<unsigned long long>(counter)) + "\r\n";
+  request += "X-Inventatory-Mac: " + mac + "\r\n";
+  request += "Content-Type: application/json\r\n";
+  request += "Content-Length: " + String(static_cast<unsigned>(body.length())) + "\r\n";
+  request += "Connection: close\r\n\r\n";
+  request += body;
   // A short write leaves the server waiting for the rest of the body, so no reply can come. Stop here.
-  const auto bodyLength = body.length();
-  const bool bodySent = client_.write(reinterpret_cast<const uint8_t*>(body.c_str()), bodyLength) == bodyLength;
-  if (!bodySent) {
+  const auto length = request.length();
+  const bool sent = client_.write(reinterpret_cast<const uint8_t*>(request.c_str()), length) == length;
+  if (!sent) {
     client_.stop();
     lastFailure_ = "request cut short";
   }
-  const bool authenticated = bodySent && readResponse(httpStatus, responseBody, counter, responseTimeoutMs);
+  const bool authenticated = sent && readResponse(httpStatus, responseBody, counter, responseTimeoutMs);
   if (authenticated) {
     failedExchanges_ = 0;
   } else if (++failedExchanges_ >= kMaxFailedExchangesPerEndpoint) {
