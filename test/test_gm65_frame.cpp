@@ -24,6 +24,7 @@ void test_gm65_a_tail_read_late_is_still_dropped();
 void test_gm65_a_label_from_the_start_up_leaves_no_tail();
 void test_gm65_reads_labels_weeks_after_the_start();
 void test_gm65_a_gap_below_the_timeout_keeps_the_whole_label();
+void test_gm65_a_busy_loop_keeps_the_whole_label();
 void test_gm65_stale_fragment_cannot_join_a_later_frame();
 void test_gm65_corrupt_byte_drops_the_whole_frame();
 void test_gm65_oversized_frame_is_dropped_and_the_next_is_accepted();
@@ -164,16 +165,27 @@ void test_gm65_a_gap_below_the_timeout_keeps_the_whole_label() {
   TEST_ASSERT_TRUE(frameIs(frames, "AB1234"));
 }
 
+void test_gm65_a_busy_loop_keeps_the_whole_label() {
+  // The loop reads two characters, is busy for 48 ms, and finds the rest of the label in the UART.
+  frames.reset();
+  feedText(frames, "AB", 0, 1);
+  TEST_ASSERT_TRUE(frames.expire(2) == Gm65FrameAssembler::Event::None);
+  feedText(frames, "1234", 50, 0);
+  TEST_ASSERT_TRUE(frames.feed('\r', 50) == Gm65FrameAssembler::Event::Frame);
+  TEST_ASSERT_TRUE(frameIs(frames, "AB1234"));
+}
+
 void test_gm65_stale_fragment_cannot_join_a_later_frame() {
   // Without expire(), a byte after a long gap must not extend the old fragment.
+  constexpr uint32_t kLate = 4U + kGm65BusyLoopMs;
   frames.reset();
   feedText(frames, "12345", 0, 1);
-  TEST_ASSERT_TRUE(frames.feed('6', 100) == Gm65FrameAssembler::Event::Dropped);
-  feedText(frames, "78", 101, 1);
-  TEST_ASSERT_TRUE(frames.feed('\r', 103) == Gm65FrameAssembler::Event::None);
+  TEST_ASSERT_TRUE(frames.feed('6', kLate) == Gm65FrameAssembler::Event::Dropped);
+  feedText(frames, "78", kLate + 1U, 1);
+  TEST_ASSERT_TRUE(frames.feed('\r', kLate + 3U) == Gm65FrameAssembler::Event::None);
   TEST_ASSERT_EQUAL_UINT32(0, frames.frameLength());
-  feedText(frames, "5678", 104, 1);
-  TEST_ASSERT_TRUE(frames.feed('\r', 108) == Gm65FrameAssembler::Event::Frame);
+  feedText(frames, "5678", kLate + 4U, 1);
+  TEST_ASSERT_TRUE(frames.feed('\r', kLate + 8U) == Gm65FrameAssembler::Event::Frame);
   TEST_ASSERT_TRUE(frameIs(frames, "5678"));
 }
 
@@ -338,6 +350,7 @@ void registerGm65FrameTests() {
   RUN_TEST(test_gm65_a_label_from_the_start_up_leaves_no_tail);
   RUN_TEST(test_gm65_reads_labels_weeks_after_the_start);
   RUN_TEST(test_gm65_a_gap_below_the_timeout_keeps_the_whole_label);
+  RUN_TEST(test_gm65_a_busy_loop_keeps_the_whole_label);
   RUN_TEST(test_gm65_stale_fragment_cannot_join_a_later_frame);
   RUN_TEST(test_gm65_corrupt_byte_drops_the_whole_frame);
   RUN_TEST(test_gm65_oversized_frame_is_dropped_and_the_next_is_accepted);

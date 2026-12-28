@@ -14,6 +14,9 @@ constexpr std::size_t kGm65MaxFrameBytes = 1024U;
 // Idle time after which a partial frame is dropped, together with the rest of that barcode:
 // the tail of a stalled label can look like a complete inventory ID.
 constexpr uint32_t kGm65FrameIdleTimeoutMs = 30U;
+// How long the loop may be busy during a label. The UART holds 128 bytes by itself, 133 ms at 9600 baud, and after
+// that a part of the label can be missing.
+constexpr uint32_t kGm65BusyLoopMs = 120U;
 // A tail that never comes must not swallow the next label. After this long with the UART
 // empty, the next byte starts a new frame.
 constexpr uint32_t kGm65TailTimeoutMs = 1000U;
@@ -99,7 +102,7 @@ class Gm65FrameAssembler {
     Dropped,  // partial, oversized or corrupt
   };
 
-  // Feeds one byte at nowMs. After an idle gap the partial frame is dropped, and so is every
+  // Feeds one byte at nowMs. If the loop was busy for too long the partial frame is dropped, and so is every
   // byte up to the next terminator.
   Event feed(uint8_t byte, uint32_t nowMs) {
     if (settling(nowMs)) {
@@ -111,7 +114,7 @@ class Gm65FrameAssembler {
       length_ = 0;
       frameReady_ = false;
     }
-    if (partialPending() && nowMs - lastByteAt_ >= kGm65FrameIdleTimeoutMs) {
+    if (partialPending() && nowMs - lastByteAt_ >= kGm65BusyLoopMs) {
       dropWithTail();
       result = Event::Dropped;
     }
