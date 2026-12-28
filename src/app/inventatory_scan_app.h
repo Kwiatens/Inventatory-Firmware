@@ -72,6 +72,8 @@ class InventatoryScanApp {
     int quantity = 1;
     // What the PC searches for to find the name of the part.
     String lookupCode;
+    // That name, once the PC has answered. It's for the screen and never sent.
+    String foundName;
   };
 
   // The steps of begin(), in this order.

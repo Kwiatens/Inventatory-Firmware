@@ -625,6 +625,7 @@ void InventatoryScanApp::submitCurrent(bool add) {
     deviceLog.print("Queued decoded-component quantity ");
     deviceLog.println(String(delta).c_str());
   }
+  if (label.foundName.length() > 0) item = label.foundName;
   returnToReady();
   display_.noteStored(item, delta);
 }

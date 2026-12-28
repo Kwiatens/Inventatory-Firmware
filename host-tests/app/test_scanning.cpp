@@ -476,6 +476,24 @@ APP_TEST(test_app_a_bag_without_a_manufacturer_number_shows_the_name_on_it) {
   TEST_ASSERT_TRUE(bench.everShowedAmount(7, "RES 10K 1%"));
 }
 
+APP_TEST(test_app_a_stored_scan_keeps_the_name_from_the_pc) {
+  Bench bench;
+  bench.pc.nameItem("1234", "RES 10K");
+  bench.powerOnAndConnect();
+  bench.scan("1234");
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("RES 10K"); }));
+  bench.pcRunning(false);
+  bench.press('A');
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC offline"); }, 20000));
+  TEST_ASSERT_TRUE(bench.shows("RES 10K"));
+  TEST_ASSERT_FALSE(bench.shows("Code 1234"));
+
+  // The next one has no name, so it can't show the last one's.
+  bench.scanAndPress("0042", "A");
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.shows("Code 0042"));
+}
+
 APP_TEST(test_app_a_bag_stored_without_the_pc_shows_the_name_on_it) {
   Bench bench;
   bench.pcRunning(false);
