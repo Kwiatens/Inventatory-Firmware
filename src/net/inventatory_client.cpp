@@ -149,11 +149,7 @@ void InventatoryClient::dropEndpoint() {
   failedExchanges_ = 0;
 }
 
-bool InventatoryClient::connectToResolved() {
-  if (!findEndpoint()) {
-    lastFailure_ = "no endpoint";
-    return false;
-  }
+bool InventatoryClient::connectToEndpoint() {
   client_.stop();
   if (client_.connect(endpoint_.ip, endpoint_.port, kTcpConnectTimeoutMs)) {
     // Needs a live socket; setting it in begin() logs a harmless EBADF warning on a fresh boot.
@@ -173,11 +169,13 @@ bool InventatoryClient::sendJson(const char* path, const String& body, int& http
   httpStatus = 0;
   responseBody.clear();
   lastFailure_ = "";
-  const AwakeWifi awake;
-
-  if (!connectToResolved()) {
+  if (!findEndpoint()) {
+    lastFailure_ = "no endpoint";
     return false;
   }
+  // After the search, which takes 3 s and repeats as long as the PC is off.
+  const AwakeWifi awake;
+  if (!connectToEndpoint()) return false;
 
   uint64_t counter = 0;
   if (!config_.transportCounterStore->reserveTransportCounter(counter)) {

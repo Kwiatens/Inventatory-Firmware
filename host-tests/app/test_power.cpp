@@ -65,6 +65,20 @@ APP_TEST(test_app_looks_for_the_wifi_where_it_was) {
   TEST_ASSERT_TRUE(WiFi.isConnected());
 }
 
+// Away from the desk the scanner looks for its PC most of the time.
+APP_TEST(test_app_wifi_sleeps_while_the_scanner_looks_for_the_pc) {
+  Bench bench;
+  hostNetwork().mdnsTakesMs = 3000;
+  bench.pcRunning(false);
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([] { return hostNetwork().mdnsQueries > 0; }, 10000));
+  bench.scanAndPress("1234", "A");
+  for (int step = 0; step < 3000; ++step) {
+    bench.run(10);
+    TEST_ASSERT_TRUE(WiFi.sleeping());
+  }
+}
+
 // The network task looks for the PC, 3 s at a time. Off waits for it, but not that long: 4 s of holding the key,
 // 2 s for the picture, and 1 s for the network.
 APP_TEST(test_app_powers_off_quickly_while_it_looks_for_the_pc) {

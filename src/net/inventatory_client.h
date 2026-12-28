@@ -40,7 +40,7 @@ class InventatoryClient {
   bool findEndpoint();
   bool useFallback();
   void dropEndpoint();
-  bool connectToResolved();
+  bool connectToEndpoint();
   bool sendJson(const char* path, const String& body, int& httpStatus, String& responseBody);
   bool readResponse(int& httpStatus, String& responseBody, uint64_t counter);
 
