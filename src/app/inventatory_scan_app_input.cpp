@@ -546,8 +546,8 @@ void InventatoryScanApp::handleAddSubtract(bool add) {
 }
 
 void InventatoryScanApp::confirmReprovision() {
-  // The longest request: 3 s to find the PC, 1.5 s to connect and 4 s for the answer.
-  const bool paused = link_.pauseAndWait(9000UL);
+  // The longest request: 6 s to find the PC, 1.5 s to connect and 4 s for the answer.
+  const bool paused = link_.pauseAndWait(12000UL);
   const bool erased = paused && setupStore_.clear();
   if (!erased) display_.showLocalFailure(localFailure("local-reset", kPairingClearFailedCode, "Could not clear pairing"));
   if (!paused) {

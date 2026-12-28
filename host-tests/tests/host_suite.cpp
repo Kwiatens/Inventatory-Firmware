@@ -20,7 +20,7 @@ void test_host_the_lcd_gets_time_for_every_edge();
 void test_host_only_the_bytes_for_the_lcd_go_past_u8g2();
 void test_host_the_first_answer_ends_the_search();
 void test_host_every_pc_gets_its_turn();
-void test_host_a_pc_without_a_port_is_left_out();
+void test_host_a_pc_without_a_port_does_not_hide_the_others();
 void test_host_the_only_pc_is_tried_again();
 void test_host_the_module_setup_goes_on_after_a_good_answer();
 void test_host_a_damaged_answer_of_the_module_does_not_count();
@@ -52,7 +52,7 @@ void runHostSuite() {
   RUN_TEST(test_host_only_the_bytes_for_the_lcd_go_past_u8g2);
   RUN_TEST(test_host_the_first_answer_ends_the_search);
   RUN_TEST(test_host_every_pc_gets_its_turn);
-  RUN_TEST(test_host_a_pc_without_a_port_is_left_out);
+  RUN_TEST(test_host_a_pc_without_a_port_does_not_hide_the_others);
   RUN_TEST(test_host_the_only_pc_is_tried_again);
   RUN_TEST(test_host_the_module_setup_goes_on_after_a_good_answer);
   RUN_TEST(test_host_a_damaged_answer_of_the_module_does_not_count);

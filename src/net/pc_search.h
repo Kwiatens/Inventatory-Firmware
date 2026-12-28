@@ -16,7 +16,7 @@ struct PcEndpoint {
   String name;
 };
 
-// Takes the first PC that answers. Without one it takes 3 s.
+// Takes the first PC that answers. Without one it takes 3 s, and up to 6 s if the first answer is of no use.
 bool findPc(PcEndpoint& pc);
 // Always takes 3 s. Goes from the PC in `pc` to the next one, so all of them get their turn. With only one PC that is
 // the same again.

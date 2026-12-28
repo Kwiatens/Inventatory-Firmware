@@ -50,12 +50,13 @@ void test_host_every_pc_gets_its_turn() {
   TEST_ASSERT_EQUAL_UINT32(4, seen.size());
 }
 
-// The answer with the port got lost, so there is nothing to connect to.
-void test_host_a_pc_without_a_port_is_left_out() {
+// Its answer is always the first one, and there is nothing to connect to.
+void test_host_a_pc_without_a_port_does_not_hide_the_others() {
   resetHostNetwork();
   hostNetwork().otherPcs = {{IPAddress(192, 168, 1, 99), 0}};
   PcEndpoint pc;
-  TEST_ASSERT_FALSE(findPc(pc));
+  TEST_ASSERT_TRUE(findPc(pc));
+  TEST_ASSERT_EQUAL_STRING("192.168.1.20:8787", nameOf(pc).c_str());
   for (int search = 0; search < 3; ++search) {
     TEST_ASSERT_TRUE(findNextPc(pc));
     TEST_ASSERT_EQUAL_STRING("192.168.1.20:8787", nameOf(pc).c_str());

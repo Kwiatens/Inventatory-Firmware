@@ -56,7 +56,7 @@ One part is used from both: the client takes its request numbers from `SetupStat
 |---|---|---|
 | Standby | No | Off |
 | Power off | Up to 1 s. If the task is busy for longer, the scanner powers off anyway | Off |
-| Pairing with another PC | Up to 9 s, because a search for the old PC, the connect and a late answer can take 8.5 s | Off |
+| Pairing with another PC | Up to 12 s, because a search for the old PC, the connect and a late answer can take 11.5 s | Off |
 | Pairing because the network did not start | Up to 1 s, then it tries again | Off |
 | Another scanner name, after a repaired queue | Up to 1 s. No request is open then | Off |
 | Update | No, `serviceOta()` looks at `paused()` on every pass | Stays |

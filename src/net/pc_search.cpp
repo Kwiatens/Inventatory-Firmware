@@ -18,8 +18,9 @@ constexpr uint32_t kSearchMs = 3000;
 constexpr std::size_t kMostPcs = 20;
 
 // Calls use() for every address of every PC. A PC with a VPN or Docker has several, and not all of them work.
+// True when there was any answer.
 template <typename Use>
-void search(std::size_t mostPcs, Use use) {
+bool search(std::size_t mostPcs, Use use) {
   mdns_result_t* results = nullptr;
   const String service = String("_") + MDNS_SERVICE;
   const String protocol = String("_") + MDNS_PROTOCOL;
@@ -36,7 +37,9 @@ void search(std::size_t mostPcs, Use use) {
       use(pc);
     }
   }
+  const bool answered = results != nullptr;
   mdns_query_results_free(results);
+  return answered;
 }
 
 // Any order will do, as long as it's always the same.
@@ -46,11 +49,12 @@ uint64_t orderOf(const PcEndpoint& pc) { return static_cast<uint64_t>(static_cas
 
 bool findPc(PcEndpoint& pc) {
   bool found = false;
-  search(1, [&](const PcEndpoint& answer) {
+  const bool answered = search(1, [&](const PcEndpoint& answer) {
     if (!found) pc = answer;
     found = true;
   });
-  return found;
+  // The first answer had no port or no IPv4 address, and it would be the first one again.
+  return found || (answered && findNextPc(pc));
 }
 
 bool findNextPc(PcEndpoint& pc) {
