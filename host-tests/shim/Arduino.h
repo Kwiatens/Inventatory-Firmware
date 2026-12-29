@@ -267,7 +267,13 @@ inline void pinMode(int, int) {}
 inline void digitalWrite(int pin, int level) { hostBoard().setPin(pin, level); }
 inline int digitalRead(int pin) { return hostBoard().rowIsLow(pin) ? LOW : HIGH; }
 inline void analogSetPinAttenuation(int, int) {}
-inline uint32_t analogReadMilliVolts(int pin) { return hostBoard().pinMillivolts[pin]; }
+inline uint32_t analogReadMilliVolts(int pin) {
+  if (hostBoard().adcInReset) {
+    std::fputs("The chip hangs here: its ADC is still in reset.\n", stderr);
+    std::abort();
+  }
+  return hostBoard().pinMillivolts[pin];
+}
 
 inline bool setCpuFrequencyMhz(uint32_t mhz) {
   hostBoard().cpuMhz = mhz;

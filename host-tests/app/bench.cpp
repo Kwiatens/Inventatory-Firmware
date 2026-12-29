@@ -106,6 +106,7 @@ Bench::Bench() : pc(kToken) {
 Bench::~Bench() { stop(); }
 
 void Bench::powerOn() {
+  hostBoard().adcInReset = false;
   hostSetResetReason(ESP_RST_POWERON);
   boot(false);
 }

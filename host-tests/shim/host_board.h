@@ -33,6 +33,8 @@ struct HostBoard {
   // The pins that end deep sleep when they go low, one bit each.
   uint64_t wakePins = 0;
   uint32_t pinMillivolts[kPins]{};
+  // Only a power cut ends it, a reset of the chip doesn't. A reading hangs until then.
+  bool adcInReset = false;
   // Pressed keypad contacts, as column pin and row pin, and when the finger lets go. The time matters: the
   // firmware can wait for the release without returning to its loop.
   std::map<std::pair<int, int>, unsigned long long> contacts;

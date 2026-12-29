@@ -42,6 +42,18 @@ APP_TEST(test_app_powers_off_with_the_star_key_and_wakes_with_it) {
   EXPECT_TEXT("1234:+1 0042:+2", bench.pc.stock());
 }
 
+APP_TEST(test_app_starts_after_a_reset_that_left_the_adc_in_reset) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  hostBoard().adcInReset = true;
+  bench.reset();
+  bench.run(15000);
+  TEST_ASSERT_EQUAL_INT(2, bench.boots());
+  TEST_ASSERT_TRUE(bench.shows("Ready to scan"));
+  bench.scan("0042");
+  TEST_ASSERT_TRUE(bench.shows("Code 0042"));
+}
+
 APP_TEST(test_app_joins_wifi_during_the_splash) {
   Bench bench;
   const int joins = WiFi.joinAttempts();
