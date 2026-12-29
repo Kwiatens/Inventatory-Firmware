@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstdint>
+#include <cstring>
 
 #include "InventatoryScanCore.h"
 #include "InventatoryScanHttp.h"
@@ -176,8 +177,11 @@ struct JsonValueView {
 
 class SyncJsonParser {
  public:
-  explicit SyncJsonParser(const String& input) : input_(input) {}
+  // The text has to stay as long as the parser.
+  explicit SyncJsonParser(const String& input) : input_{input.c_str(), input.length()} {}
 
+  // Checks everything, so it comes first. The functions below trust what it has seen: they are called for every field,
+  // and checking the text again each time held the loop, and with it the keys, for 40 ms.
   bool parseDocument(JsonValueView& root) const {
     std::size_t position = 0;
     skipWhitespace(position);
@@ -194,18 +198,17 @@ class SyncJsonParser {
     if (position < object.end && input_[position] == '}') return position + 1U == object.end;
 
     while (position < object.end) {
-      String memberName;
-      if (!parseString(position, &memberName)) return false;
+      const std::size_t nameStart = position;
+      position = skipValidatedValue(position);
+      const bool wanted = isName(nameStart, position, name);
       skipWhitespace(position);
       if (position >= object.end || input_[position++] != ':') return false;
       skipWhitespace(position);
-
-      JsonValueView memberValue;
-      if (!parseValue(position, 1, memberValue)) return false;
-      if (memberName == name) {
-        if (found) return false;
+      const JsonValueView member = validatedValue(position);
+      if (wanted) {
         found = true;
-        value = memberValue;
+        value = member;
+        return true;
       }
 
       skipWhitespace(position);
@@ -229,8 +232,8 @@ class SyncJsonParser {
 
     while (position < array.end) {
       if (count >= capacity) return false;
-      JsonValueView item;
-      if (!parseValue(position, 1, item) || item.kind != itemKind) return false;
+      const JsonValueView item = validatedValue(position);
+      if (item.kind != itemKind) return false;
       items[count++] = item;
 
       skipWhitespace(position);
@@ -298,6 +301,33 @@ class SyncJsonParser {
       if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n') break;
       ++position;
     }
+  }
+
+  JsonValueView validatedValue(std::size_t& position) const {
+    JsonValueView value;
+    value.start = position;
+    switch (input_[position]) {
+      case '{': value.kind = JsonValueKind::Object; break;
+      case '[': value.kind = JsonValueKind::Array; break;
+      case '"': value.kind = JsonValueKind::String; break;
+      case 't': value.kind = JsonValueKind::True; break;
+      case 'f': value.kind = JsonValueKind::False; break;
+      case 'n': value.kind = JsonValueKind::Null; break;
+      default: value.kind = JsonValueKind::Number; break;
+    }
+    position = skipValidatedValue(position);
+    value.end = position;
+    return value;
+  }
+
+  // Compares the text between the quotes, and decodes it only if it has an escape.
+  bool isName(std::size_t start, std::size_t end, const char* name) const {
+    if (hasEscape(start, end)) {
+      String decoded;
+      return parseString(start, &decoded) && decoded == name;
+    }
+    const std::size_t length = std::strlen(name);
+    return end - start == length + 2U && std::memcmp(input_.c_str() + start + 1U, name, length) == 0;
   }
 
   bool parseValue(std::size_t& position, unsigned depth, JsonValueView& value) const {
@@ -626,7 +656,15 @@ class SyncJsonParser {
     return true;
   }
 
-  const String& input_;
+  // String::operator[] is a call that checks the length again, for every character.
+  struct Text {
+    const char* characters;
+    std::size_t count;
+    char operator[](std::size_t index) const { return characters[index]; }
+    std::size_t length() const { return count; }
+    const char* c_str() const { return characters; }
+  };
+  const Text input_;
 };
 
 inline bool jsonStringField(const SyncJsonParser& parser, const JsonValueView& object, const char* key,
