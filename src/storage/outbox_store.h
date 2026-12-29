@@ -194,6 +194,7 @@ class OutboxStore {
   bool writeHeader(const OutboxQueueState& state, uint8_t generation);
   bool writeSlot(uint8_t generation, std::size_t slot, const Record& record);
   void eraseSlot(uint8_t generation, std::size_t slot);
+  void eraseAllSlots(uint8_t generation);
   bool writeDeviceId(const String& id);
   bool written(bool reported);
   RepairResult discardUnreadableQueue(bool oldIsLost, std::size_t& dropped);

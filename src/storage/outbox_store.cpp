@@ -249,14 +249,23 @@ bool OutboxStore::readRecord(Preferences& prefs, uint8_t generation, std::size_t
   char key[8];
   slotKey(generation, slot, key);
   return readSucceeds([&] {
-    return prefs.getBytesLength(key) == sizeof(Record) && prefs.getBytes(key, &record, sizeof(Record)) == sizeof(Record);
+    return prefs.getBytes(key, &record, sizeof(Record)) == sizeof(Record);
   });
 }
 
 void OutboxStore::eraseSlot(uint8_t generation, std::size_t slot) {
   char key[8];
   slotKey(generation, slot, key);
-  written(!prefs_.isKey(key) || prefs_.remove(key));
+  written(prefs_.remove(key));
+}
+
+void OutboxStore::eraseAllSlots(uint8_t generation) {
+  char key[8];
+  for (std::size_t slot = 0; slot < kCapacity; ++slot) {
+    slotKey(generation, slot, key);
+    // Slow, because isKey() tries every type.
+    if (prefs_.isKey(key)) eraseSlot(generation, slot);
+  }
 }
 
 bool OutboxStore::writeDeviceId(const String& id) {
@@ -753,10 +762,8 @@ OutboxStore::RepairResult OutboxStore::discardUnreadableQueue(bool oldIsLost, st
   // an empty queue. Orphaned slots and any legacy blob are erased after that commit. The sequence
   // restarts at this boot's random point, so discarded ids are not reused in practice.
   if (!commitNewQueue(0, freshSequenceStart_, 0)) return RepairResult::StorageFailed;
-  for (std::size_t slot = 0; slot < kCapacity; ++slot) {
-    eraseSlot(0, slot);
-    eraseSlot(1, slot);
-  }
+  eraseAllSlots(0);
+  eraseAllSlots(1);
   // Scans of older firmware are not part of what the operator gave up here.
   if (oldIsLost) {
     oldPrefs_.clear();
@@ -811,7 +818,7 @@ OutboxStore::RepairResult OutboxStore::repair(std::size_t& salvaged, std::size_t
   const uint32_t nextSequence = stored.header.nextSequence + (isOld(stored) ? sequenceGap() : 0U);
   if (!commitNewQueue(salvaged, nextSequence, newGeneration)) return RepairResult::StorageFailed;
   if (!isOld(stored)) {
-    for (std::size_t slot = 0; slot < kCapacity; ++slot) eraseSlot(oldGeneration, slot);
+    eraseAllSlots(oldGeneration);
     takeOverNewerOldQueue();
   }
   // The operator gave up what cannot be read. That includes the id, or no scan could be stored again.
