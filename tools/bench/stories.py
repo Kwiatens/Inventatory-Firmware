@@ -23,6 +23,8 @@ from measure import BATTERY_FULL_MV, BATTERY_PIN  # noqa: E402
 from pc import LABEL_SCAN, Pc  # noqa: E402
 from scanner import Scanner, ScannerError  # noqa: E402
 
+# In us. A finger can be on a key for only 100 ms, and the scanner has to see it twice, 20 ms apart.
+LONGEST_LOOP = 60000
 # esp_reset_reason() of a crash, the watchdogs and a supply that broke down.
 BAD_RESETS = {4: "crash", 5: "watchdog", 6: "watchdog", 7: "watchdog", 9: "brownout"}
 
@@ -56,8 +58,12 @@ class Story:
             self.scanner.press("C")
         else:
             raise ScannerError(f"label {code} never came, the screen says '{self.scanner.text()}'")
+        self.scanner.clear()
         for digit in str(amount):
             self.scanner.press(digit)
+        loop = self.scanner.totals()["loop"].longest
+        if loop > LONGEST_LOOP:
+            self.problems.append(f"{code}: nobody looked at the keys for {loop // 1000} ms")
         if not self._see(lambda text: f"|{amount}|" in text, 1.0):
             self.problems.append(f"{code}: typed {amount}, the screen says {self._shown_amount()}")
             amount = self._shown_amount()
