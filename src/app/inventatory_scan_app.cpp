@@ -223,8 +223,8 @@ void InventatoryScanApp::loop() {
     return;
   }
 
-  showNews();
-  sync_.sendWhenDue(syncMode(), state_ == State::QuickLabels);
+  // Not both in one pass. With scans in the queue each takes 20 ms, and a quick press of a key falls through.
+  if (!showNews()) sync_.sendWhenDue(syncMode(), state_ == State::QuickLabels);
   // Drain bytes received during the HTTP call.
   pollScanner();
   updateConnectivityDisplay();

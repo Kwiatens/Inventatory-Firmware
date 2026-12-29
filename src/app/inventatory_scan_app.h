@@ -113,7 +113,7 @@ class InventatoryScanApp {
   // The desktop's sync response says whether it offers an update; the Ready screen shows it.
   void noteFirmwareOffer(bool offered);
   // What the last answer of the PC changed.
-  void showNews();
+  bool showNews();
   void showPrintNews(const PcSync::News& news);
   void showScanResult(const SyncResult& result);
   // From the request until the update ended or failed. Most keys, warnings and sleep wait for it.
