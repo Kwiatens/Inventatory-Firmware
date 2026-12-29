@@ -16,58 +16,47 @@ namespace {
 
 constexpr uint32_t kSearchMs = 3000;
 constexpr std::size_t kMostPcs = 20;
+// Of one PC. The scanner tries them one by one, so a longer list would keep it away from the other PCs.
+constexpr std::size_t kMostAddresses = 8;
 
-// Calls use() for every address of every PC. A PC with a VPN or Docker has several, and not all of them work.
-// True when there was any answer.
-template <typename Use>
-bool search(std::size_t mostPcs, Use use) {
+// Sets `answered` when a PC answered, even if there is no address to connect to.
+std::vector<PcEndpoint> search(std::size_t mostPcs, bool& answered) {
   mdns_result_t* results = nullptr;
   const String service = String("_") + MDNS_SERVICE;
   const String protocol = String("_") + MDNS_PROTOCOL;
   mdns_query_ptr(service.c_str(), protocol.c_str(), kSearchMs, mostPcs, &results);
+  std::vector<PcEndpoint> pcs;
   for (const mdns_result_t* result = results; result != nullptr; result = result->next) {
     if (result->port == 0) continue;
+    std::size_t addresses = 0;
     for (const mdns_ip_addr_t* address = result->addr; address != nullptr; address = address->next) {
       if (address->addr.type != ESP_IPADDR_TYPE_V4) continue;
+      if (++addresses > kMostAddresses) break;
       PcEndpoint pc;
       pc.ip = IPAddress(address->addr.u_addr.ip4.addr);
       pc.port = result->port;
       if (result->hostname != nullptr) pc.name = result->hostname;
       if (!isSafeHttpHostName(pc.name.c_str(), pc.name.length())) pc.name = "";
-      use(pc);
+      pcs.push_back(pc);
     }
   }
-  const bool answered = results != nullptr;
+  answered = results != nullptr;
   mdns_query_results_free(results);
-  return answered;
+  return pcs;
 }
-
-// Any order will do, as long as it's always the same.
-uint64_t orderOf(const PcEndpoint& pc) { return static_cast<uint64_t>(static_cast<uint32_t>(pc.ip)) << 16U | pc.port; }
 
 }  // namespace
 
-bool findPc(PcEndpoint& pc) {
-  bool found = false;
-  const bool answered = search(1, [&](const PcEndpoint& answer) {
-    if (!found) pc = answer;
-    found = true;
-  });
+std::vector<PcEndpoint> findFirstPc() {
+  bool answered = false;
+  const auto pcs = search(1, answered);
   // The first answer had no port or no IPv4 address, and it would be the first one again.
-  return found || (answered && findNextPc(pc));
+  return pcs.empty() && answered ? findAllPcs() : pcs;
 }
 
-bool findNextPc(PcEndpoint& pc) {
-  const uint64_t last = orderOf(pc);
-  PcEndpoint first;
-  PcEndpoint next;
-  search(kMostPcs, [&](const PcEndpoint& answer) {
-    if (first.port == 0 || orderOf(answer) < orderOf(first)) first = answer;
-    if (orderOf(answer) > last && (next.port == 0 || orderOf(answer) < orderOf(next))) next = answer;
-  });
-  if (first.port == 0) return false;
-  pc = next.port != 0 ? next : first;
-  return true;
+std::vector<PcEndpoint> findAllPcs() {
+  bool answered = false;
+  return search(kMostPcs, answered);
 }
 
 }  // namespace inventatory_scan

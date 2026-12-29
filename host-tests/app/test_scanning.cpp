@@ -186,13 +186,33 @@ APP_TEST(test_app_reaches_the_pc_as_soon_as_wifi_works) {
   }
 }
 
+// A PC with Docker or a VPN has more addresses than the one that works.
+APP_TEST(test_app_tries_every_address_of_the_pc) {
+  for (const std::size_t dead : {1U, 3U, 7U}) {
+    Bench bench;
+    hostNetwork().mdnsTakesMs = 3000;
+    for (std::size_t index = 0; index < dead; ++index) {
+      hostNetwork().moreAddresses.emplace_back(172, 17, 0, static_cast<uint8_t>(1 + index));
+    }
+    hostNetwork().deadAddresses = hostNetwork().moreAddresses;
+    bench.powerOn();
+    TEST_ASSERT_TRUE_MESSAGE(bench.runUntil([&] { return bench.shows("PC connected"); }, 1500 + 600UL * dead),
+                             std::to_string(dead).c_str());
+
+    // Now it knows the right one.
+    bench.scanAndPress("1234", "A");
+    bench.run(500);
+    EXPECT_TEXT("1234:+1", bench.pc.stock());
+  }
+}
+
 // Every try keeps the radio awake, and a firewall can block the PC for as long as the scanner is on.
 APP_TEST(test_app_asks_a_silent_pc_less_often_after_a_while) {
   NEEDS_THE_LOG();
   const auto failures = [] {
     const std::string log = hostBoard().logText();
     std::size_t count = 0;
-    for (auto at = log.find("TCP connection failed"); at != std::string::npos; at = log.find("TCP connection failed", at + 1)) ++count;
+    for (auto at = log.find("TCP connect failed"); at != std::string::npos; at = log.find("TCP connect failed", at + 1)) ++count;
     return count;
   };
   for (const bool scansWait : {false, true}) {
@@ -205,7 +225,7 @@ APP_TEST(test_app_asks_a_silent_pc_less_often_after_a_while) {
     const auto before = failures();
     TEST_ASSERT_GREATER_THAN(5, before);
     bench.run(60000);
-    TEST_ASSERT_LESS_OR_EQUAL(12, failures() - before);
+    TEST_ASSERT_INT_WITHIN(3, 9, static_cast<int>(failures() - before));
   }
 }
 
@@ -225,8 +245,9 @@ APP_TEST(test_app_every_try_looks_for_a_pc_that_is_off) {
 APP_TEST(test_app_goes_on_to_its_own_pc) {
   Bench bench;
   hostNetwork().otherPcs = {{IPAddress(192, 168, 1, 7), 8787}, {IPAddress(192, 168, 1, 30), 8787}};
+  hostNetwork().mdnsTakesMs = 3000;
   bench.powerOn();
-  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 60000));
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 8000));
   bench.scanAndPress("1234", "A");
   bench.run(3000);
   EXPECT_TEXT("1234:+1", bench.pc.stock());
@@ -238,6 +259,60 @@ APP_TEST(test_app_goes_on_to_its_own_pc) {
   bench.hold("D", 2300);
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 3000));
   TEST_ASSERT_EQUAL_INT(searches, hostNetwork().mdnsQueries);
+}
+
+// Twelve other PCs announce themselves, and none of them can be reached.
+APP_TEST(test_app_goes_through_the_whole_list) {
+  Bench bench;
+  hostNetwork().mdnsTakesMs = 3000;
+  for (uint8_t index = 0; index < 12; ++index) {
+    hostNetwork().otherPcs.emplace_back(IPAddress(10, 0, 0, index), 8787);
+    hostNetwork().deadAddresses.emplace_back(10, 0, 0, index);
+  }
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 40000));
+}
+
+// The PC gets a new address while the scanner still tries the old ones.
+APP_TEST(test_app_finds_a_pc_that_moved_during_the_first_tries) {
+  Bench bench;
+  hostNetwork().mdnsTakesMs = 3000;
+  hostNetwork().moreAddresses.assign(30, IPAddress(172, 17, 0, 1));
+  hostNetwork().deadAddresses = {IPAddress(172, 17, 0, 1)};
+  bench.powerOn();
+  bench.run(1500);
+  hostNetwork().hasMoreAddresses = false;
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 12000));
+}
+
+// Quick again after Wi-Fi was gone, even if the PC was off for long before.
+APP_TEST(test_app_is_quick_again_once_wifi_is_back) {
+  Bench bench;
+  bench.pcRunning(false);
+  bench.powerOn();
+  bench.run(60000);
+  bench.wifi(false);
+  bench.run(5000);
+  bench.pcRunning(true);
+  hostNetwork().lostConnects = 3;
+  bench.wifi(true);
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return WiFi.isConnected(); }, 20000));
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 3500));
+}
+
+// Its own PC is off, and somebody else's PC is the last one in the list.
+APP_TEST(test_app_finds_its_own_pc_behind_two_others_once_it_is_on) {
+  Bench bench;
+  hostNetwork().mdnsTakesMs = 3000;
+  hostNetwork().otherPcs = {{IPAddress(192, 168, 1, 7), 8787}, {IPAddress(192, 168, 1, 8), 8787}};
+  hostNetwork().deadAddresses = {IPAddress(192, 168, 1, 7)};
+  hostNetwork().mdnsFindsServer = false;
+  bench.powerOn();
+  bench.run(30000);
+  TEST_ASSERT_TRUE(bench.shows("PC offline"));
+  hostNetwork().mdnsFindsServer = true;
+  // It asks every 6 s by now, and the old list ends first.
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 40000));
 }
 
 // Between two searches it waits for 5 s, and the search itself ends with the first answer.

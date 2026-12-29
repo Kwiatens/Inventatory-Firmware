@@ -39,21 +39,27 @@ class InventatoryClient {
   // True when it knows a PC. Searches for one at most every ENDPOINT_RESOLVE_RETRY_INTERVAL_MS.
   bool findEndpoint();
   bool useFallback();
+  void useNextAddress();
+  void dropWrongPc();
   void noteFailedExchange();
   bool connectToEndpoint();
   bool sendJson(const char* path, const String& body, int& httpStatus, String& responseBody);
-  bool readResponse(int& httpStatus, String& responseBody, uint64_t counter);
+  // Sets wrongPc when the answer is not signed with the token of this pairing.
+  bool readResponse(int& httpStatus, String& responseBody, uint64_t counter, bool& wrongPc);
 
   InventatoryClientConfig config_;
   WiFiClient client_;
-  PcEndpoint endpoint_;
-  bool endpointValid_ = false;
-  // True until the PC has signed an answer. If it never does, the next search goes on to another one.
-  bool wrongPc_ = false;
+  // The addresses to try. Once the PC has signed an answer, only that one is left.
+  std::vector<PcEndpoint> endpoints_;
+  std::size_t current_ = 0;
+  // How many of them were tried since the last answer.
+  std::size_t tried_ = 0;
+  // True until the PC has signed an answer. If it never does, the next search looks for all PCs and not for the first.
+  bool searchAll_ = false;
   bool mdnsStarted_ = false;
   // 0 searches at once.
   unsigned long searchedAt_ = 0;
-  // Exchanges in a row with the current endpoint that gave no authenticated response.
+  // Exchanges in a row with these endpoints that gave no authenticated response.
   uint8_t failedExchanges_ = 0;
   const char* lastFailure_ = "";
 };

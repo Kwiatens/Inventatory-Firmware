@@ -7,6 +7,8 @@
 
 #include <Arduino.h>
 
+#include <vector>
+
 namespace inventatory_scan {
 
 struct PcEndpoint {
@@ -16,10 +18,11 @@ struct PcEndpoint {
   String name;
 };
 
-// Takes the first PC that answers. Without one it takes 3 s, and up to 6 s if the first answer is of no use.
-bool findPc(PcEndpoint& pc);
-// Always takes 3 s. Goes from the PC in `pc` to the next one, so all of them get their turn. With only one PC that is
-// the same again.
-bool findNextPc(PcEndpoint& pc);
+// Both give every address of the PCs they found. A PC with a VPN or Docker has several, and not all of them work.
+
+// Ends with the first PC that answers. Without one it takes 3 s, and up to 6 s if the first answer is of no use.
+std::vector<PcEndpoint> findFirstPc();
+// Always takes 3 s.
+std::vector<PcEndpoint> findAllPcs();
 
 }  // namespace inventatory_scan

@@ -33,6 +33,11 @@ struct HostNetwork {
   // Search results that nobody has freed.
   int mdnsResults = 0;
   IPAddress serverAddress{192, 168, 1, 20};
+  // The PC announces these before its real address, like one with a VPN or Docker.
+  std::vector<IPAddress> moreAddresses;
+  std::atomic<bool> hasMoreAddresses{true};
+  // Nothing answers there.
+  std::vector<IPAddress> deadAddresses;
   uint16_t serverPort = 8787;
   std::atomic<bool> connectSucceeds{true};
   // How long a connection attempt takes before it fails; the caller's own limit applies.

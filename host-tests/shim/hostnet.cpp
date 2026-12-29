@@ -33,15 +33,24 @@ esp_err_t mdns_query_ptr(const char* service, const char* protocol, uint32_t, st
   HostNetwork& net = hostNetwork();
   ++net.mdnsQueries;
   net.mdnsService = std::string(service) + "." + protocol;
-  auto answers = net.otherPcs;
-  if (net.mdnsFindsServer) answers.emplace_back(net.serverAddress, net.serverPort);
+  std::vector<std::pair<std::vector<IPAddress>, uint16_t>> answers;
+  for (const auto& [address, port] : net.otherPcs) answers.push_back({{address}, port});
+  if (net.mdnsFindsServer) {
+    answers.push_back({net.hasMoreAddresses ? net.moreAddresses : std::vector<IPAddress>(), net.serverPort});
+    answers.back().first.push_back(net.serverAddress);
+  }
   const bool endsEarly = answers.size() >= maxResults;
   if (endsEarly) answers.resize(maxResults);
   delay(endsEarly ? std::min(kFirstAnswerMs, net.mdnsTakesMs) : net.mdnsTakesMs);
   *results = nullptr;
-  for (const auto& [address, port] : answers) {
+  // The first answer comes first in the list too.
+  for (auto answer = answers.rbegin(); answer != answers.rend(); ++answer) {
+    const auto& [addresses, port] = *answer;
+    mdns_ip_addr_t* ip = nullptr;
+    for (auto address = addresses.rbegin(); address != addresses.rend(); ++address) {
+      ip = new mdns_ip_addr_t{{{{static_cast<uint32_t>(*address)}}, ESP_IPADDR_TYPE_V4}, ip};
+    }
     // A PC has both kinds of address.
-    auto* ip = new mdns_ip_addr_t{{{{static_cast<uint32_t>(address)}}, ESP_IPADDR_TYPE_V4}, nullptr};
     ip = new mdns_ip_addr_t{{{{0x000080FEU}}, ESP_IPADDR_TYPE_V6}, ip};
     *results = new mdns_result_t{*results, net.mdnsHostName.data(), port, ip};
     ++net.mdnsResults;
@@ -52,8 +61,11 @@ esp_err_t mdns_query_ptr(const char* service, const char* protocol, uint32_t, st
 void mdns_query_results_free(mdns_result_t* results) {
   while (results != nullptr) {
     mdns_result_t* next = results->next;
-    delete results->addr->next;
-    delete results->addr;
+    while (results->addr != nullptr) {
+      mdns_ip_addr_t* nextAddress = results->addr->next;
+      delete results->addr;
+      results->addr = nextAddress;
+    }
     delete results;
     --hostNetwork().mdnsResults;
     results = next;
@@ -70,8 +82,11 @@ bool WiFiClient::connect(IPAddress address, uint16_t port, int32_t timeoutMs) {
   net.toOtherPc = std::any_of(net.otherPcs.begin(), net.otherPcs.end(), [&](const auto& pc) {
     return static_cast<uint32_t>(pc.first) == static_cast<uint32_t>(address) && pc.second == port;
   });
-  if (net.lostConnects > 0) {
-    --net.lostConnects;
+  const bool dead = std::any_of(net.deadAddresses.begin(), net.deadAddresses.end(), [&](const IPAddress& other) {
+    return static_cast<uint32_t>(other) == static_cast<uint32_t>(address);
+  });
+  if (dead || net.lostConnects > 0) {
+    if (!dead) --net.lostConnects;
     delay(static_cast<unsigned long>(timeoutMs));
     return false;
   }

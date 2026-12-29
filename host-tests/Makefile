@@ -24,7 +24,8 @@ BUILD    := build
 WARNINGS := -Wall -Wextra -Wpedantic -Werror
 # -MMD -MP writes header dependencies, so editing a header rebuilds its users.
 DEPFLAGS := -MMD -MP
-CXXFLAGS := -std=gnu++17 -g -O1 $(WARNINGS) $(DEPFLAGS) -Ishim -Ivendor/unity -I../include -I../src
+# The assertions stop a test that reads behind the end of a vector.
+CXXFLAGS := -std=gnu++17 -g -O1 -D_GLIBCXX_ASSERTIONS $(WARNINGS) $(DEPFLAGS) -Ishim -Ivendor/unity -I../include -I../src
 CFLAGS   := -std=c99 -g -O1 -Wall -Wextra -Werror $(DEPFLAGS) -Ivendor/unity
 LDFLAGS  :=
 LDLIBS   := -lcrypto -lpthread -ldl

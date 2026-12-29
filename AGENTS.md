@@ -97,7 +97,9 @@ A change there needs a change in both repositories.
   `wipeSecret`.
 - Never call `WiFiClient::setTimeout`, it takes seconds. Use `connect()` with 500 ms, three times. The host tests do not
   compile otherwise.
-- Drop a found PC after three exchanges without an answer, and at once after a wrong signature.
+- Try all addresses of a PC in turn, because one with Docker or a VPN has some that lead nowhere. Drop an address at
+  once after a wrong signature. Search again after three exchanges without an answer, but not before each address had
+  its turn.
 - A 5xx, or a signed answer that cannot be read, counts toward "Sync blocked".
 - Refuse `\u0000` and repeated names in an answer, and a NUL in any field from Bluetooth. Cut UTF-8 only
   between characters.
