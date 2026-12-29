@@ -53,7 +53,7 @@ class PcLink {
   void requestPause(WifiInPause wifi);
   bool paused() const { return pauseRequested_ && paused_; }
   // Waits for it, with Wi-Fi off. False when it took too long, and then the pause is taken back. The usual limit is
-  // longer than a request (0.6 s) and too short to make power off feel stuck.
+  // enough for a normal request (50 ms) and too short to make power off feel stuck.
   bool pauseAndWait(unsigned long timeoutMs = 1000UL);
   void resume();
 
@@ -62,7 +62,6 @@ class PcLink {
   const char* lastFailure() const { return client_.lastFailure(); }
   // Joins again when needed. True when Wi-Fi is there.
   bool keepWifiInPause();
-  void setWifiPowerSave(bool on);
 
   bool wifiConnected() const;
   int wifiSignal() const;
@@ -76,6 +75,7 @@ class PcLink {
   void leaveWifi();
 
  private:
+  void prepareConfig();
   bool createTask();
   static void taskEntry(void* context);
   void run();

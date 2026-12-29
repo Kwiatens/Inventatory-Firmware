@@ -7,7 +7,7 @@
 
 namespace inventatory_scan::hardware {
 
-// Trailing labels are Nano header pins. Software SPI, so any GPIO works.
+// Trailing labels are Nano header pins.
 constexpr uint8_t kLcdClockPin = 13;  // A6
 constexpr uint8_t kLcdDcPin = 11;     // A4
 constexpr uint8_t kLcdResetPin = 12;  // A5

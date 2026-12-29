@@ -6,6 +6,7 @@
 #include "bench.h"
 
 #include "InventatoryScanErrorCodes.h"
+#include "WiFi.h"
 #include "esp_partition.h"
 #include "hostnet.h"
 
@@ -143,6 +144,203 @@ APP_TEST(test_app_a_lost_answer_does_not_count_a_scan_twice) {
   bench.run(20000);
   EXPECT_TEXT("1234:+7", bench.pc.stock());
   EXPECT_TEXT("", bench.queue());
+}
+
+APP_TEST(test_app_finds_the_pc_as_soon_as_wifi_is_there) {
+  Bench bench;
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 1500));
+}
+
+// On a wide channel the scanner can lose 4 of 10 packets, even next to the router.
+APP_TEST(test_app_always_joins_wifi_on_a_narrow_channel) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  TEST_ASSERT_FALSE(WiFi.wideChannelAtJoin());
+  for (const char* pause : {"D", "*"}) {
+    const int joins = WiFi.joinAttempts();
+    bench.hold(pause, pause[0] == 'D' ? 2300 : 5000);
+    bench.run(5000);
+    if (bench.isOn()) {
+      bench.hold("D", 2300);
+    } else {
+      bench.powerOn();
+    }
+    TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 10000));
+    TEST_ASSERT_GREATER_THAN(joins, WiFi.joinAttempts());
+    TEST_ASSERT_FALSE(WiFi.wideChannelAtJoin());
+  }
+}
+
+// On bad Wi-Fi the scanner can miss every packet for a few seconds.
+APP_TEST(test_app_reaches_the_pc_as_soon_as_wifi_works) {
+  for (const int lost : {1, 3, 6}) {
+    Bench bench;
+    hostNetwork().mdnsTakesMs = 3000;
+    hostNetwork().lostConnects = lost;
+    bench.powerOn();
+    const unsigned long limit = 1500 + 500UL * lost + 1000;
+    TEST_ASSERT_TRUE_MESSAGE(bench.runUntil([&] { return bench.shows("PC connected"); }, limit),
+                             std::to_string(lost).c_str());
+    TEST_ASSERT_EQUAL_INT(1, hostNetwork().mdnsQueries);
+  }
+}
+
+// A PC with Docker or a VPN has more addresses than the one that works.
+APP_TEST(test_app_tries_every_address_of_the_pc) {
+  for (const std::size_t dead : {1U, 3U, 7U}) {
+    Bench bench;
+    hostNetwork().mdnsTakesMs = 3000;
+    for (std::size_t index = 0; index < dead; ++index) {
+      hostNetwork().moreAddresses.emplace_back(172, 17, 0, static_cast<uint8_t>(1 + index));
+    }
+    hostNetwork().deadAddresses = hostNetwork().moreAddresses;
+    bench.powerOn();
+    TEST_ASSERT_TRUE_MESSAGE(bench.runUntil([&] { return bench.shows("PC connected"); }, 1500 + 600UL * dead),
+                             std::to_string(dead).c_str());
+
+    // Now it knows the right one.
+    bench.scanAndPress("1234", "A");
+    bench.run(500);
+    EXPECT_TEXT("1234:+1", bench.pc.stock());
+  }
+}
+
+// Every try keeps the radio awake, and a firewall can block the PC for as long as the scanner is on.
+APP_TEST(test_app_asks_a_silent_pc_less_often_after_a_while) {
+  NEEDS_THE_LOG();
+  const auto failures = [] {
+    const std::string log = hostBoard().logText();
+    std::size_t count = 0;
+    for (auto at = log.find("TCP connect failed"); at != std::string::npos; at = log.find("TCP connect failed", at + 1)) ++count;
+    return count;
+  };
+  for (const bool scansWait : {false, true}) {
+    Bench bench;
+    hostNetwork().connectSucceeds = false;
+    bench.powerOn();
+    bench.run(3000);
+    if (scansWait) bench.scanAndPress("1234", "A");
+    bench.run(30000);
+    const auto before = failures();
+    TEST_ASSERT_GREATER_THAN(5, before);
+    bench.run(60000);
+    TEST_ASSERT_INT_WITHIN(3, 9, static_cast<int>(failures() - before));
+  }
+}
+
+// It searches for 3 s, and then it rests for 3 s.
+APP_TEST(test_app_every_try_looks_for_a_pc_that_is_off) {
+  Bench bench;
+  bench.pcRunning(false);
+  hostNetwork().mdnsTakesMs = 3000;
+  bench.powerOn();
+  bench.run(30000);
+  const int before = hostNetwork().mdnsQueries;
+  bench.run(60000);
+  TEST_ASSERT_INT_WITHIN(1, 10, hostNetwork().mdnsQueries - before);
+}
+
+// Somebody else in the network has Inventatory too, and that PC answers first.
+APP_TEST(test_app_goes_on_to_its_own_pc) {
+  Bench bench;
+  hostNetwork().otherPcs = {{IPAddress(192, 168, 1, 7), 8787}, {IPAddress(192, 168, 1, 30), 8787}};
+  hostNetwork().mdnsTakesMs = 3000;
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 8000));
+  bench.scanAndPress("1234", "A");
+  bench.run(3000);
+  EXPECT_TEXT("1234:+1", bench.pc.stock());
+
+  // It stays with that one, also after a standby.
+  const int searches = hostNetwork().mdnsQueries;
+  bench.hold("D", 2300);
+  bench.run(5000);
+  bench.hold("D", 2300);
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 3000));
+  TEST_ASSERT_EQUAL_INT(searches, hostNetwork().mdnsQueries);
+}
+
+// Twelve other PCs announce themselves, and none of them can be reached.
+APP_TEST(test_app_goes_through_the_whole_list) {
+  Bench bench;
+  hostNetwork().mdnsTakesMs = 3000;
+  for (uint8_t index = 0; index < 12; ++index) {
+    hostNetwork().otherPcs.emplace_back(IPAddress(10, 0, 0, index), 8787);
+    hostNetwork().deadAddresses.emplace_back(10, 0, 0, index);
+  }
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 40000));
+}
+
+// The PC gets a new address while the scanner still tries the old ones.
+APP_TEST(test_app_finds_a_pc_that_moved_during_the_first_tries) {
+  Bench bench;
+  hostNetwork().mdnsTakesMs = 3000;
+  hostNetwork().moreAddresses.assign(30, IPAddress(172, 17, 0, 1));
+  hostNetwork().deadAddresses = {IPAddress(172, 17, 0, 1)};
+  bench.powerOn();
+  bench.run(1500);
+  hostNetwork().hasMoreAddresses = false;
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 12000));
+}
+
+// Quick again after Wi-Fi was gone, even if the PC was off for long before.
+APP_TEST(test_app_is_quick_again_once_wifi_is_back) {
+  Bench bench;
+  bench.pcRunning(false);
+  bench.powerOn();
+  bench.run(60000);
+  bench.wifi(false);
+  bench.run(5000);
+  bench.pcRunning(true);
+  hostNetwork().lostConnects = 3;
+  bench.wifi(true);
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return WiFi.isConnected(); }, 20000));
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 3500));
+}
+
+// Its own PC is off, and somebody else's PC is the last one in the list.
+APP_TEST(test_app_finds_its_own_pc_behind_two_others_once_it_is_on) {
+  Bench bench;
+  hostNetwork().mdnsTakesMs = 3000;
+  hostNetwork().otherPcs = {{IPAddress(192, 168, 1, 7), 8787}, {IPAddress(192, 168, 1, 8), 8787}};
+  hostNetwork().deadAddresses = {IPAddress(192, 168, 1, 7)};
+  hostNetwork().mdnsFindsServer = false;
+  bench.powerOn();
+  bench.run(30000);
+  TEST_ASSERT_TRUE(bench.shows("PC offline"));
+  hostNetwork().mdnsFindsServer = true;
+  // It asks every 6 s by now, and the old list ends first.
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 40000));
+}
+
+// Between two searches it waits for 5 s, and the search itself ends with the first answer.
+APP_TEST(test_app_finds_a_pc_that_was_restarted_without_a_long_search) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.pcRunning(false);
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return !bench.shows("PC connected"); }, 60000));
+  // While nobody answers, each search takes its 3 s.
+  bench.run(20000);
+  bench.pcRunning(true);
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC connected"); }, 7000));
+}
+
+// Inventatory waits up to 3 s for its database, for example while it saves a large inventory.
+APP_TEST(test_app_a_slow_pc_is_not_offline) {
+  Bench bench;
+  bench.pc.nameItem("1234", "RES 10K");
+  bench.powerOnAndConnect();
+  hostNetwork().answerAfterMs = 3500;
+  const int before = bench.pc.requests();
+  bench.scanAndPress("1234", "7A");
+  bench.run(12000);
+  TEST_ASSERT_TRUE(bench.everShowedAmount(7, "RES 10K"));
+  TEST_ASSERT_FALSE(bench.everShowed("PC offline"));
+  EXPECT_TEXT("1234:+7", bench.pc.stock());
+  EXPECT_TEXT("", bench.queue());
+  TEST_ASSERT_LESS_THAN(6, bench.pc.requests() - before);
 }
 
 APP_TEST(test_app_a_scan_stays_until_the_pc_takes_exactly_that_one) {
@@ -433,6 +631,24 @@ APP_TEST(test_app_a_bag_without_a_manufacturer_number_shows_the_name_on_it) {
   bench.press('A');
   bench.run(1000);
   TEST_ASSERT_TRUE(bench.everShowedAmount(7, "RES 10K 1%"));
+}
+
+APP_TEST(test_app_a_stored_scan_keeps_the_name_from_the_pc) {
+  Bench bench;
+  bench.pc.nameItem("1234", "RES 10K");
+  bench.powerOnAndConnect();
+  bench.scan("1234");
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("RES 10K"); }));
+  bench.pcRunning(false);
+  bench.press('A');
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("PC offline"); }, 20000));
+  TEST_ASSERT_TRUE(bench.shows("RES 10K"));
+  TEST_ASSERT_FALSE(bench.shows("Code 1234"));
+
+  // The next one has no name, so it can't show the last one's.
+  bench.scanAndPress("0042", "A");
+  bench.run(1000);
+  TEST_ASSERT_TRUE(bench.shows("Code 0042"));
 }
 
 APP_TEST(test_app_a_bag_stored_without_the_pc_shows_the_name_on_it) {
@@ -865,14 +1081,16 @@ APP_TEST(test_app_comes_to_rest_with_an_older_pc) {
   TEST_ASSERT_INT_WITHIN(1, 4, bench.pc.requests() - before);
 }
 
-// Switched on with a label in view, the module can send the end of it first.
+// Switched on with a label in view, the module can send the end of it before it answers.
 APP_TEST(test_app_the_end_of_a_label_after_power_on_opens_nothing) {
-  for (const unsigned long ms : {0UL, 50UL, 100UL, 200UL}) {
+  NEEDS_THE_LOG();
+  for (unsigned long ms = 0; ms < 1000; ms += 25) {
     Bench bench;
+    bench.later(ms, [] {
+      if (hostBoard().logText().find("GM65 ready") == std::string::npos) hostBoard().scanner.send("0234\r\n");
+    });
     bench.powerOn();
-    bench.run(ms);
-    bench.sendFromModule("0234\r\n");
-    bench.run(1000);
+    bench.run(2000);
     TEST_ASSERT_FALSE_MESSAGE(bench.everShowed("0234"), std::to_string(ms).c_str());
     bench.scan("1234");
     bench.run(1000);
@@ -886,8 +1104,8 @@ APP_TEST(test_app_the_end_of_a_label_after_a_wake_opens_nothing) {
   bench.hold("D", 2500);
   bench.run(2000);
   // The scanner wakes after 1.8 s of holding.
-  bench.hold("D", 1850);
-  bench.sendFromModule("0234\r\n");
+  bench.later(1850, [] { hostBoard().scanner.send("0234\r\n"); });
+  bench.hold("D", 2000);
   bench.run(1000);
   TEST_ASSERT_FALSE(bench.everShowed("0234"));
   bench.scan("1234");

@@ -103,6 +103,12 @@ class SignFirmwareTests(unittest.TestCase):
         with self.assertRaises(sf.SignError):
             sf.build_package(self.key, self.image, "Inventatory-Scanner-R1", "waveshare-esp32s3-nano", "x" * 32, 1)
 
+    def test_refuses_the_bench_build(self):
+        self.assertIn(sf.BENCH_MARK.decode(), (sf.ROOT / "bench/src/bench.cpp").read_text())
+        with self.assertRaisesRegex(sf.SignError, "bench build"):
+            sf.build_package(self.key, self.image + sf.BENCH_MARK, "Inventatory-Scanner-R1", "waveshare-esp32s3-nano",
+                             "0.2.0", 1)
+
     def test_ci_refuses_an_image_that_older_scanners_cannot_take(self):
         # app0 and app1 before the slots were enlarged. A Wi-Fi update cannot change them.
         old_slot = 0x190000

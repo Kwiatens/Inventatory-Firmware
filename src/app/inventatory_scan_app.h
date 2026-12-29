@@ -72,13 +72,15 @@ class InventatoryScanApp {
     int quantity = 1;
     // What the PC searches for to find the name of the part.
     String lookupCode;
+    // That name, once the PC has answered. It's for the screen and never sent.
+    String foundName;
   };
 
   // The steps of begin(), in this order.
   void loadDeviceSettings();
   // Switches off again if the battery is too empty.
   void startBattery();
-  void startScanner();
+  void holdSplash(unsigned long shownAt);
   void openQueue();
   void handleScan(const String& code);
   bool readLabel(const String& raw, const String& trimmed, ScannedLabel& label);
@@ -111,7 +113,7 @@ class InventatoryScanApp {
   // The desktop's sync response says whether it offers an update; the Ready screen shows it.
   void noteFirmwareOffer(bool offered);
   // What the last answer of the PC changed.
-  void showNews();
+  bool showNews();
   void showPrintNews(const PcSync::News& news);
   void showScanResult(const SyncResult& result);
   // From the request until the update ended or failed. Most keys, warnings and sleep wait for it.
@@ -163,7 +165,6 @@ class InventatoryScanApp {
   bool canShowBatteryCard() const;
   void submitCurrent(bool add);
   void updateConnectivityDisplay();
-  bool scannerFaulted() const;
   DisplayConnectivityState connectivityState() const;
   const char* syncMode() const;
   void logState(const char* reason) const;

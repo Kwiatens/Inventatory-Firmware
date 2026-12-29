@@ -13,6 +13,7 @@
 #include "net/pc_link.h"
 #include "setup/setup_state_store.h"
 
+#include <atomic>
 #include <string>
 
 using namespace inventatory_scan;
@@ -68,6 +69,25 @@ struct Setting {
 
 }  // namespace
 
+APP_TEST(test_app_wifi_is_awake_only_while_the_pc_answers) {
+  std::atomic<bool> answers{true};
+  std::atomic<bool> slept{false};
+  Setting setting;
+  hostNetwork().responder = [&](const std::string& request) {
+    if (WiFi.sleeping()) slept = true;
+    return answers ? setting.pc.answer(request) : std::string();
+  };
+  setting.startAndConnect();
+  TEST_ASSERT_TRUE(WiFi.sleeping());
+  for (const bool now : {true, false}) {
+    answers = now;
+    TEST_ASSERT_EQUAL(now, setting.exchange(now ? "one" : "two"));
+    TEST_ASSERT_FALSE(slept);
+    host_tasks::sleep(5000);
+    TEST_ASSERT_TRUE(WiFi.sleeping());
+  }
+}
+
 APP_TEST(test_link_sends_one_request_at_a_time) {
   Setting it;
   it.startAndConnect();
@@ -94,7 +114,7 @@ APP_TEST(test_link_answers_although_the_pc_is_silent) {
   it.startAndConnect();
   it.pc.set([](FakePc::Behaviour& pc) { pc.silent = true; });
   TEST_ASSERT_TRUE(it.send("one"));
-  host_tasks::sleep(1000);
+  host_tasks::sleep(5000);
   PcLink::Answer answer;
   TEST_ASSERT_TRUE(it.link.takeAnswer(answer));
   TEST_ASSERT_FALSE(answer.received);
@@ -275,7 +295,7 @@ APP_TEST(test_link_says_once_that_wifi_was_joined) {
 
 APP_TEST(test_link_can_start_later_when_there_was_no_task) {
   Setting it;
-  hostRtosFaults().failNextTask = true;
+  hostRtosFaults().failNextTasks = 1;
   TEST_ASSERT_FALSE(it.link.start());
   TEST_ASSERT_FALSE(it.send("one"));
   // Nobody is there to answer, so nobody has to wait.

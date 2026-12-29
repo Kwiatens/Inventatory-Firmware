@@ -35,6 +35,8 @@ class Bench {
   void powerOnAndConnect();
   // Battery out, in the middle of whatever it does. RTC memory is lost, flash stays.
   void cutPower();
+  // The chip resets right now and boots again.
+  void reset() { chipStopped(host_tasks::ChipStop::Restart); }
   // Lets time pass. A restart boots the firmware again, as on the chip.
   void run(unsigned long ms);
   // Lets time pass until done() is true, at most this long. True if it became true.

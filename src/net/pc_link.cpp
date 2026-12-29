@@ -7,6 +7,7 @@
 #include "log/device_log.h"
 
 #include <WiFi.h>
+#include <esp_wifi.h>
 
 #include <utility>
 
@@ -18,6 +19,9 @@ constexpr unsigned long kStartTimeoutMs = 1000UL;
 constexpr uint32_t kTaskStackBytes = 8192;
 constexpr unsigned long kTaskIntervalMs = 10;
 constexpr unsigned long kJoinIntervalInPauseMs = 2000UL;
+
+// Where the search for the Wi-Fi starts, because looking through all channels takes 2 s. 0 is unknown.
+RTC_DATA_ATTR int32_t rtcWifiChannel = 0;
 
 // Waits for done() for up to kStartTimeoutMs; true if it became true in time.
 template <typename Done>
@@ -37,19 +41,27 @@ void PcLink::begin(const String& deviceId) {
 }
 
 bool PcLink::start() {
-  config_.token = pairing_.deviceToken;
-  config_.transportCounterStore = &requestNumbers_;
-  config_.fallbackHost = FALLBACK_HOST;
-  config_.fallbackPort = FALLBACK_PORT;
-  if (task_ == Task::None && !createTask()) return false;
+  if (task_ == Task::None) {
+    prepareConfig();
+    if (!createTask()) return false;
+  }
   waitFor([this] { return task_ != Task::Starting; });
   if (task_ != Task::Running) return false;
 
   if (!pauseRequested_) return true;
   if (!waitFor([this] { return paused_.load(); })) return false;
+  prepareConfig();
   resume();
   // Then it has read the new pairing.
   return waitFor([this] { return !paused_; });
+}
+
+// Only while the task rests or before there is one, because it reads config_ on the other core.
+void PcLink::prepareConfig() {
+  config_.token = pairing_.deviceToken;
+  config_.transportCounterStore = &requestNumbers_;
+  config_.fallbackHost = FALLBACK_HOST;
+  config_.fallbackPort = FALLBACK_PORT;
 }
 
 bool PcLink::createTask() {
@@ -128,13 +140,11 @@ bool PcLink::keepWifiInPause() {
   return false;
 }
 
-void PcLink::setWifiPowerSave(bool on) { WiFi.setSleep(on); }
 bool PcLink::wifiConnected() const { return WiFi.isConnected(); }
 int PcLink::wifiSignal() const { return WiFi.RSSI(); }
 
 void PcLink::tryPairing(const ProvisionedSettings& pairing) {
   setPairing(pairing);
-  WiFi.mode(WIFI_STA);
   joinWifi();
 }
 
@@ -142,7 +152,10 @@ void PcLink::leaveWifi() { WiFi.disconnect(false); }
 
 void PcLink::joinWifi() {
   lastJoinAt_ = millis();
-  WiFi.begin(pairing_.wifiSsid.c_str(), pairing_.wifiPassword.c_str());
+  WiFi.mode(WIFI_STA);
+  // With the default of 40 MHz an R1 next to the router lost 4 of 10 packets. With 20 MHz it lost none.
+  if (esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20) != ESP_OK) deviceLog.println("Wi-Fi stays on a wide channel");
+  WiFi.begin(pairing_.wifiSsid.c_str(), pairing_.wifiPassword.c_str(), rtcWifiChannel);
 }
 
 // From here on, everything runs in the task on core 0.
@@ -196,6 +209,7 @@ void PcLink::keepWifiJoined() {
   const bool connected = WiFi.isConnected();
   if (connected && !wifiWasConnected_) {
     wifiJoined_ = true;
+    rtcWifiChannel = WiFi.channel();
     // Keep provisioning details off the serial console.
     deviceLog.println("Local Wi-Fi connected");
   }

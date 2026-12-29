@@ -16,11 +16,11 @@ How the scanner's firmware is put together. Read it before you change how the sc
 | `InventatoryScanApp`, `src/app/` | What the user is doing: the state, the open scan, standby, power, an update. It holds the other parts and starts them | How Wi-Fi joins, how a request is signed, how a scan is stored |
 | `PcSync`, `src/net/pc_sync.*` | The talk with the PC: when to ask, what an answer means, which scans leave the queue, the name of a scanned part, label prints | Screens and keys |
 | `PcLink`, `src/net/pc_link.*` | Wi-Fi, the client, and the task on core 0 that uses both | What the messages mean |
-| `InventatoryClient`, `src/net/inventatory_client.*` | Finding the PC, signing, one HTTP exchange at a time. Lives inside `PcLink` | When to send |
+| `InventatoryClient`, `src/net/inventatory_client.*` | Finding the PC with `pc_search.*`, signing, one HTTP exchange at a time. Lives inside `PcLink` | When to send |
 | `OutboxStore`, `src/storage/outbox_store.*` | The scans that the PC does not have yet, in the flash partition `outbox` | The network |
 | `SetupStateStore`, `BleProvisioning`, `src/setup/` | The pairing in flash and the request numbers. The Bluetooth side of pairing | The rest of the app |
 | `DisplayController`, `src/display/` | What is on the screen and for how long | Why |
-| `Gm65Scanner`, `src/gm65/` | The scanner module and its UART | What a label means |
+| `Gm65Scanner`, `src/gm65/` | The scanner module and its UART. `Gm65Setup` gives the module its settings while the app goes on | What a label means |
 | Keypad, battery, backlight, device settings, `src/keypad/`, `src/power/`, `src/storage/` | One piece of hardware or one group of settings each | Each other |
 | `src/ota/firmware_validity.*` | Whether the running version may stay, and the oldest security counter that an update may have | Where an update comes from |
 | `deviceLog`, `src/log/` | The log, over USB and, when it is switched on, over the network | What must never be in it. `tools/check_logging.py` checks that |
@@ -56,7 +56,7 @@ One part is used from both: the client takes its request numbers from `SetupStat
 |---|---|---|
 | Standby | No | Off |
 | Power off | Up to 1 s. If the task is busy for longer, the scanner powers off anyway | Off |
-| Pairing with another PC | Up to 6 s, because one search for the old PC takes 3 s | Off |
+| Pairing with another PC | Up to 12 s, because a search for the old PC, the connect and a late answer can take 11.5 s | Off |
 | Pairing because the network did not start | Up to 1 s, then it tries again | Off |
 | Another scanner name, after a repaired queue | Up to 1 s. No request is open then | Off |
 | Update | No, `serviceOta()` looks at `paused()` on every pass | Stays |
@@ -68,14 +68,14 @@ The Bluetooth stack has its own task while pairing runs. It hands over one pairi
 - `InventatoryScanApp` and its members live from the start to the next restart. Nothing is created later except the network task.
 - The network task starts after the pairing is known and runs until the power goes. A pause does not end it.
 - Bluetooth starts at most once per start of the chip, because its memory is given back after pairing. Whatever needs it again restarts the chip.
-- Power off is deep sleep. Waking up is a normal start, and only the RTC memory with the time of the power off survives.
+- Power off is deep sleep. Waking up is a normal start, and only the RTC memory survives. It has the time of the power off and the channel of the Wi-Fi.
 - A new version runs on trial until 30 good seconds have passed, or until the scanner powers off or restarts for a new pairing on purpose. A crash or a power cut before that goes back to the old version. So does one that can start neither the network nor pairing (`working()`).
 
 ## A scan, from the label to the stock
 
 1. `Gm65Scanner::poll()` puts the bytes of a label together. `handleScan()` decides what it is, opens the amount, and calls `PcSync::startLookup()` for the name.
 2. A, or B to take stock away, calls `queueEvent()`. The scan is in flash with its own id before the screen says so. Without the PC the journey rests here.
-3. `PcSync::sendWhenDue()` sends up to four of the oldest scans, every second while something waits and every five seconds otherwise. `PcLink` carries it to core 0, and the client signs it.
+3. `PcSync::sendWhenDue()` sends up to four of the oldest scans, every second while something waits and every five seconds otherwise. When five requests in a row got no answer, it asks every six seconds. `PcLink` carries it to core 0, and the client signs it.
 4. The PC names the ids it took. `PcSync::takeNews()` takes exactly those off the queue, oldest first and without gaps. A lost answer costs nothing: the same ids go out again, and the PC knows them.
 5. The PC sends the result of a scan until the scanner acknowledges it, and the scanner does that once it was on the screen. Results of scans made without the PC are only counted, unless something was wrong with one.
 
@@ -100,10 +100,12 @@ The Bluetooth stack has its own task while pairing runs. It hands over one pairi
 |---|---|
 | A field of the request or the answer | `include/InventatoryScanSync.h`, `pc_sync.*`, then `_sync.cpp` if the user sees it |
 | When the scanner talks to the PC | `PcSync::sendWhenDue()` |
-| Wi-Fi, timeouts, the search for the PC | `pc_link.*`, `inventatory_client.*` |
+| Wi-Fi, timeouts, the search for the PC | `pc_link.*`, `inventatory_client.*`, `pc_search.*` |
 | A key | `handleKey()` in `_input.cpp`, `src/keypad/` for holds |
 | A kind of label | `include/InventatoryScanCore.h`, `readLabel()` in `_input.cpp` |
 | A screen | `src/display/`, `include/InventatoryScanUiPolicy.h` |
+| The settings of the scanner module | `gm65_setup.*` |
+| How fast something is, or a test on the real scanner | [bench/README.md](../bench/README.md) |
 | A setting | `device_settings_store.*`, `begin()`, `_ui.cpp`, `_input.cpp`, `display_controller.*` |
 | What is stored in flash | `src/storage/`, `src/setup/setup_state_store.*`, [storage.md](storage.md) |
 | Sleep, standby, power off | `_power.cpp`, `energyNextAction()` in `InventatoryScanUiPolicy.h`, `enterStandby()` in `_ui.cpp` |

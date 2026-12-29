@@ -157,11 +157,6 @@ constexpr bool scanMayInterruptUi(bool setupMode, bool standby, bool otaActive,
   return !setupMode && !standby && !otaActive && !destructiveConfirmation && !printing;
 }
 
-// Standby turns the scanner off on purpose, so it is not a fault.
-constexpr bool scannerFaultShown(bool standby, bool scannerActive) {
-  return !standby && !scannerActive;
-}
-
 // Several problems take turns on the Ready and fault screens, every kFaultRotateMs.
 constexpr uint32_t kFaultRotateMs = 3000UL;
 
@@ -172,10 +167,6 @@ inline std::size_t faultRotationIndex(uint32_t nowMs, std::size_t count, uint32_
 
 constexpr bool uiActivityAlternate(uint32_t now) {
   return ((now / kUiActivityPeriodMs) % 2U) != 0U;
-}
-
-constexpr bool uiActivityEnabled(bool standby, bool activityOwnedByState) {
-  return !standby && activityOwnedByState;
 }
 
 // Triangle wave over one sweep: 0, 1, ..., stepsPerLeg, ..., 1, then repeats.

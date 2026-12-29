@@ -20,6 +20,7 @@ void test_sync_corpus_rejects_bad_numbers_and_nesting();
 void test_sync_corpus_rejects_oversized_bodies();
 void test_sync_corpus_accepts_well_formed_documents();
 void test_sync_corpus_decodes_escapes_and_unicode();
+void test_sync_corpus_finds_the_right_members();
 void test_sync_corpus_accepts_the_size_limits_exactly();
 
 namespace {
@@ -192,6 +193,21 @@ void test_sync_corpus_accepts_well_formed_documents() {
   expectAccepted("surrogate pair decoded from escapes", withMember(String("\"extra\":\"\\uD83D\\uDE00\"")));
 }
 
+// The members that nobody reads are skipped, whatever is in them.
+void test_sync_corpus_finds_the_right_members() {
+  static const SyncResponse response = parseSyncResponseJson(
+      "{\"a\":\"},{\\\"requestId\\\":\\\"no\\\"\\\\\",\"b\":[[\"]\"],{\"requestId\":\"no\"}],\"requestIds\":\"no\",\"requestI\":\"no\","
+      "\"requestIf\":\"no\",\"\\u0072equestId\":\"yes\" , \"c\":-1.5e3 ,\"protocolVersion\" :\t1,\"d\":null,"
+      "\"firmwareOffer\":true ,\"pendingCount\":7\n,\"results\":[],\"acceptedEventIds\":[\"x,]\" , \"y\"]}");
+  TEST_ASSERT_TRUE(response.valid);
+  TEST_ASSERT_EQUAL_STRING("yes", response.requestId.c_str());
+  TEST_ASSERT_TRUE(response.firmwareOffer);
+  TEST_ASSERT_EQUAL_INT(7, response.pendingCount);
+  TEST_ASSERT_EQUAL_UINT32(2, response.acceptedCount);
+  TEST_ASSERT_EQUAL_STRING("x,]", response.acceptedEventIds[0].c_str());
+  TEST_ASSERT_EQUAL_STRING("y", response.acceptedEventIds[1].c_str());
+}
+
 void test_sync_corpus_decodes_escapes_and_unicode() {
   const SyncResponse escaped = parseSyncResponseJson(
       "{\"protocolVersion\":1,\"requestId\":\"a\\\"b\\\\c\\/d\\b\\f\\n\\r\\t\",\"acceptedEventIds\":[],\"results\":[]}");
@@ -222,6 +238,7 @@ void registerSyncResponseCorpusTests() {
   RUN_TEST(test_sync_corpus_rejects_bad_numbers_and_nesting);
   RUN_TEST(test_sync_corpus_rejects_oversized_bodies);
   RUN_TEST(test_sync_corpus_accepts_well_formed_documents);
+  RUN_TEST(test_sync_corpus_finds_the_right_members);
   RUN_TEST(test_sync_corpus_decodes_escapes_and_unicode);
   RUN_TEST(test_sync_corpus_accepts_the_size_limits_exactly);
 }

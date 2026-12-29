@@ -43,13 +43,16 @@ void test_client_refuses_a_status_line_without_http();
 void test_client_times_out_on_a_silent_server();
 void test_client_refuses_when_no_server_is_found();
 void test_client_refuses_when_the_connection_fails();
-void test_client_looks_for_the_pc_again_after_a_failed_connection();
+void test_client_looks_for_the_pc_again_after_three_failed_connections();
 void test_client_refuses_when_wifi_is_down();
 void test_client_gives_every_request_a_higher_counter();
 void test_client_connects_with_a_millisecond_timeout();
-void test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges();
+void test_client_connects_again_after_a_lost_packet();
+void test_client_waits_for_the_second_packet_of_an_answer();
+void test_client_does_not_wait_for_the_pc_to_hang_up();
+void test_client_asks_mdns_again_when_the_pc_is_wrong_or_silent();
 void test_client_firmware_request_carries_a_full_binary_chunk();
-void test_client_gives_up_on_a_silent_server_within_a_second();
+void test_client_gives_up_on_a_silent_server();
 void test_client_does_not_wait_for_an_answer_to_a_cut_request();
 void test_client_keeps_an_unsafe_host_name_out_of_the_request();
 
@@ -354,20 +357,19 @@ void test_client_times_out_on_a_silent_server() {
   String responseBody;
   TEST_ASSERT_FALSE(client.postSync(String("{}"), httpStatus, responseBody));
   TEST_ASSERT_EQUAL_INT(0, httpStatus);
-  // The response wait is 600 ms on the fake clock.
-  TEST_ASSERT_TRUE(millis() - before >= 600UL);
+  TEST_ASSERT_TRUE(millis() - before >= 4000UL);
 }
 
-// The worker does nothing else meanwhile: power off, standby and an update wait for it.
-void test_client_gives_up_on_a_silent_server_within_a_second() {
+// The worker does nothing else meanwhile, and a new pairing waits for it.
+void test_client_gives_up_on_a_silent_server() {
   resetNetwork();
   int httpStatus = -1;
   std::string body;
   const unsigned long before = millis();
   ResponseSpec late;
-  hostNetwork().answerAfterMs = 5000;
+  hostNetwork().answerAfterMs = 6000;
   TEST_ASSERT_FALSE(syncWith(late, httpStatus, body));
-  TEST_ASSERT_LESS_THAN_UINT32(1000, millis() - before);
+  TEST_ASSERT_LESS_THAN_UINT32(5000, millis() - before);
 }
 
 void test_client_does_not_wait_for_an_answer_to_a_cut_request() {
@@ -429,7 +431,7 @@ void test_client_refuses_when_the_connection_fails() {
 }
 
 // The PC may have got a new address since.
-void test_client_looks_for_the_pc_again_after_a_failed_connection() {
+void test_client_looks_for_the_pc_again_after_three_failed_connections() {
   resetNetwork();
   int httpStatus = -1;
   std::string body;
@@ -443,11 +445,14 @@ void test_client_looks_for_the_pc_again_after_a_failed_connection() {
   TEST_ASSERT_TRUE(client.begin(config));
   hostNetwork().connectSucceeds = false;
   String responseBody;
+  // Three times, because one lost packet doesn't mean that the PC has moved.
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    TEST_ASSERT_FALSE(client.postSync(String("{}"), httpStatus, responseBody));
+    TEST_ASSERT_EQUAL_INT(1, hostNetwork().mdnsQueries);
+    delay(ENDPOINT_RESOLVE_RETRY_INTERVAL_MS);
+  }
   TEST_ASSERT_FALSE(client.postSync(String("{}"), httpStatus, responseBody));
-  const int before = hostNetwork().mdnsQueries;
-  delay(ENDPOINT_RESOLVE_RETRY_INTERVAL_MS);
-  TEST_ASSERT_FALSE(client.postSync(String("{}"), httpStatus, responseBody));
-  TEST_ASSERT_EQUAL_INT(before + 1, hostNetwork().mdnsQueries);
+  TEST_ASSERT_EQUAL_INT(2, hostNetwork().mdnsQueries);
 }
 
 void test_client_refuses_when_wifi_is_down() {
@@ -493,11 +498,56 @@ void test_client_connects_with_a_millisecond_timeout() {
   int httpStatus = -1;
   std::string body;
   TEST_ASSERT_TRUE(syncWith(spec, httpStatus, body));
-  TEST_ASSERT_EQUAL_INT32(1500, hostNetwork().lastConnectTimeoutMs);
+  TEST_ASSERT_EQUAL_INT32(500, hostNetwork().lastConnectTimeoutMs);
 }
 
-void test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges() {
-  // A host that won an mDNS answer and never signs a reply is dropped after three exchanges.
+void test_client_connects_again_after_a_lost_packet() {
+  for (const int lost : {1, 2}) {
+    resetNetwork();
+    hostNetwork().lostConnects = lost;
+    ResponseSpec spec;
+    int httpStatus = -1;
+    std::string body;
+    const unsigned long before = millis();
+    TEST_ASSERT_TRUE(syncWith(spec, httpStatus, body));
+    TEST_ASSERT_LESS_THAN_UINT32(lost * 500U + 100U, millis() - before);
+  }
+  // Pairing again counts on this limit.
+  resetNetwork();
+  hostNetwork().lostConnects = 100;
+  ResponseSpec spec;
+  const unsigned long before = millis();
+  expectRefused(spec, "no connection");
+  TEST_ASSERT_LESS_THAN_UINT32(1600, millis() - before);
+}
+
+void test_client_waits_for_the_second_packet_of_an_answer() {
+  std::size_t length = 2;
+  for (std::size_t firstPacket = 1; firstPacket < length; ++firstPacket) {
+    resetNetwork();
+    hostNetwork().firstPacket = firstPacket;
+    ResponseSpec spec;
+    int httpStatus = -1;
+    std::string body;
+    TEST_ASSERT_TRUE_MESSAGE(syncWith(spec, httpStatus, body), std::to_string(firstPacket).c_str());
+    length = hostNetwork().response.size();
+  }
+  TEST_ASSERT_GREATER_THAN(100, length);
+}
+
+void test_client_does_not_wait_for_the_pc_to_hang_up() {
+  resetNetwork();
+  hostNetwork().hangsUp = false;
+  ResponseSpec spec;
+  int httpStatus = -1;
+  std::string body;
+  const unsigned long before = millis();
+  TEST_ASSERT_TRUE(syncWith(spec, httpStatus, body));
+  TEST_ASSERT_LESS_THAN_UINT32(100, millis() - before);
+}
+
+void test_client_asks_mdns_again_when_the_pc_is_wrong_or_silent() {
+  // A host that signs its reply wrong or not at all is dropped at once, and a silent one after three exchanges.
   resetNetwork();
   InventatoryClient client;
   SetupStateStore store;
@@ -518,7 +568,7 @@ void test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges() {
     return client.postSync(String("{}"), httpStatus, responseBody);
   };
   hostNetwork().responder = unsigned_reply;
-  for (int attempt = 0; attempt < 3; ++attempt) TEST_ASSERT_FALSE(exchange());
+  TEST_ASSERT_FALSE(exchange());
   TEST_ASSERT_EQUAL_INT(1, hostNetwork().mdnsQueries);
   // The resolve retry interval passes; the next exchange queries mDNS again and reaches the real server.
   delay(6000UL);
@@ -528,13 +578,15 @@ void test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges() {
   };
   TEST_ASSERT_TRUE(exchange());
   TEST_ASSERT_EQUAL_INT(2, hostNetwork().mdnsQueries);
-  // A signed reply resets the count: two more failures keep the endpoint.
-  hostNetwork().responder = unsigned_reply;
-  TEST_ASSERT_FALSE(exchange());
-  TEST_ASSERT_FALSE(exchange());
+  hostNetwork().responder = nullptr;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    delay(6000UL);
+    TEST_ASSERT_FALSE(exchange());
+    TEST_ASSERT_EQUAL_INT(2, hostNetwork().mdnsQueries);
+  }
   delay(6000UL);
   TEST_ASSERT_FALSE(exchange());
-  TEST_ASSERT_EQUAL_INT(2, hostNetwork().mdnsQueries);
+  TEST_ASSERT_EQUAL_INT(3, hostNetwork().mdnsQueries);
 }
 
 void test_client_firmware_request_carries_a_full_binary_chunk() {
@@ -591,13 +643,16 @@ void runHostClientFramingTests() {
   RUN_TEST(test_client_times_out_on_a_silent_server);
   RUN_TEST(test_client_refuses_when_no_server_is_found);
   RUN_TEST(test_client_refuses_when_the_connection_fails);
-  RUN_TEST(test_client_looks_for_the_pc_again_after_a_failed_connection);
+  RUN_TEST(test_client_looks_for_the_pc_again_after_three_failed_connections);
   RUN_TEST(test_client_refuses_when_wifi_is_down);
   RUN_TEST(test_client_gives_every_request_a_higher_counter);
   RUN_TEST(test_client_connects_with_a_millisecond_timeout);
-  RUN_TEST(test_client_asks_mdns_again_after_repeated_unauthenticated_exchanges);
+  RUN_TEST(test_client_connects_again_after_a_lost_packet);
+  RUN_TEST(test_client_waits_for_the_second_packet_of_an_answer);
+  RUN_TEST(test_client_does_not_wait_for_the_pc_to_hang_up);
+  RUN_TEST(test_client_asks_mdns_again_when_the_pc_is_wrong_or_silent);
   RUN_TEST(test_client_firmware_request_carries_a_full_binary_chunk);
-  RUN_TEST(test_client_gives_up_on_a_silent_server_within_a_second);
+  RUN_TEST(test_client_gives_up_on_a_silent_server);
   RUN_TEST(test_client_does_not_wait_for_an_answer_to_a_cut_request);
   RUN_TEST(test_client_keeps_an_unsafe_host_name_out_of_the_request);
 }

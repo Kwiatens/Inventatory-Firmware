@@ -6,10 +6,8 @@ not photographs of the panel.
 
 | File | Code | Screen |
 | --- | --- | --- |
-| `SCN-01-boot.png` | SCN-01 | Start-up: "Scanner error" |
 | `SCN-01-ready.png` | SCN-01 | Main screen: "There is a problem" |
 | `SCN-01-fault-detail.png` | SCN-01 | Fault info |
-| `SCN-01-after-standby.png` | SCN-01 | Result: "Check scanner cable" |
 | `SCN-02-scan-rejected.png` | SCN-02 | Result: "Scan data cannot be saved" |
 | `STO-01-queue-full.png` | STO-01 | Result: "Sync PC before scanning" |
 | `STO-02-scan-not-saved.png` | STO-02 | Result: "Scan storage write failed" |

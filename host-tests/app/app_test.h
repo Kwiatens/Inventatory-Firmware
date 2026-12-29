@@ -4,6 +4,8 @@
 // APP_TEST(name) { ... } registers itself, so a test cannot be written and then forgotten.
 #pragma once
 
+#include "host_tasks.h"
+
 #include <unity.h>
 
 #include <string>
@@ -21,6 +23,10 @@ struct AppTest {
   static void name();                                                \
   static const AppTest name##Entry(#name, __FILE__, __LINE__, name); \
   static void name()
+
+// For a test that reads the log. There is none while both cores run at once, see HostBoard::log().
+#define NEEDS_THE_LOG() \
+  if (host_tasks::parallel()) TEST_IGNORE_MESSAGE("needs the log")
 
 // Fails with both texts when they differ.
 void expectText(const std::string& expected, const std::string& actual, int line);

@@ -106,6 +106,7 @@ Bench::Bench() : pc(kToken) {
 Bench::~Bench() { stop(); }
 
 void Bench::powerOn() {
+  hostBoard().adcInReset = false;
   hostSetResetReason(ESP_RST_POWERON);
   boot(false);
 }
@@ -114,14 +115,15 @@ void Bench::powerOnAndConnect() {
   powerOn();
   const int before = pc.requests();
   runUntil([&] { return pc.requests() > before; }, 10000);
-  run(500);
+  // The scanner module can take up to 2 s after its power came.
+  run(1000);
   forgetScreens();
 }
 
 void Bench::cutPower() {
   stop();
   // The module and the pins lose their power too.
-  hostBoard().scanner = {};
+  hostBoard().scanner.losePower();
   freePins();
   lastStop_ = ChipStop::PowerCut;
 }
@@ -134,8 +136,7 @@ void Bench::stop() {
   freeHostSemaphores();
   resetHostBluetooth();
   hostBoard().releasePins();
-  hostBoard().scanner.portOpen = false;
-  hostBoard().scanner.toChip.clear();
+  hostBoard().scanner.closePort();
   WiFi.disconnect(true);
 }
 
@@ -152,10 +153,14 @@ void Bench::later(unsigned long ms, std::function<void()> action) {
 
 void Bench::boot(bool keepRtcMemory) {
   ++boots_;
+  hostBoard().cpuMhz = 240;
   hostFirmwareSlots().boot();
   host_nvs::closePartitions();
+  hostBoard().scanner.chipStarted(!hostBoard().held[GM65_TX_PIN]);
   image_.load(keepRtcMemory);
   forgetScreens();
+  // What the ROM and the Arduino core need before our code runs.
+  delay(300);
   step([&] { image_.setup(); });
 }
 
@@ -171,7 +176,7 @@ void Bench::step(Step step) {
 void Bench::chipStopped(ChipStop why) {
   stop();
   lastStop_ = why;
-  if (why == ChipStop::PowerCut) hostBoard().scanner = {};
+  if (why == ChipStop::PowerCut) hostBoard().scanner.losePower();
   if (why != ChipStop::DeepSleep) freePins();
   if (why == ChipStop::Restart || why == ChipStop::Rollback) {
     hostSetResetReason(ESP_RST_SW);

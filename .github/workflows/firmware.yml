@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/firmware.yml'
       - 'boards/**'
+      - 'bench/**'
       - 'examples/**'
       - 'include/**'
       - 'partitions.csv'
@@ -17,6 +18,7 @@ on:
     paths:
       - '.github/workflows/firmware.yml'
       - 'boards/**'
+      - 'bench/**'
       - 'examples/**'
       - 'include/**'
       - 'partitions.csv'
@@ -61,6 +63,10 @@ jobs:
 
       - name: Build USB firmware
         run: pio run -e waveshare_esp32s3_nano_usb
+
+      - name: Build the bench build
+        # It puts its own functions in front of some of the firmware's, and a renamed one breaks that.
+        run: pio run -e bench
 
       - name: Check that the image fits every scanner
         run: python3 tools/check_firmware_size.py .pio/build/waveshare_esp32s3_nano_usb/firmware.bin

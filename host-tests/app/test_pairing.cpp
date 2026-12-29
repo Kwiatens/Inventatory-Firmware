@@ -7,6 +7,7 @@
 
 #include "BLEDevice.h"
 #include "InventatoryScanErrorCodes.h"
+#include "WiFi.h"
 #include "host_firmware_slots.h"
 #include "host_freertos.h"
 
@@ -25,6 +26,7 @@ APP_TEST(test_app_pairs_with_the_code_on_the_screen) {
 
   TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.requests() > 0; }));
+  TEST_ASSERT_FALSE(WiFi.wideChannelAtJoin());
   bench.scanAndPress("1234", "A");
   bench.run(3000);
   EXPECT_TEXT("1234:+1", bench.pc.stock());
@@ -32,6 +34,39 @@ APP_TEST(test_app_pairs_with_the_code_on_the_screen) {
   bench.cutPower();
   bench.powerOnAndConnect();
   TEST_ASSERT_TRUE(bench.shows("Ready to scan"));
+}
+
+// Labels that come while it pairs are ignored. Half of one must not turn into another part.
+APP_TEST(test_app_a_label_at_the_end_of_the_pairing_is_whole_or_ignored) {
+  NEEDS_THE_LOG();
+  const auto start = [](Bench& bench) {
+    bench.unpair();
+    bench.powerOn();
+    bench.run(3000);
+  };
+  unsigned long takes = 0;
+  {
+    Bench bench;
+    start(bench);
+    const unsigned long before = millis();
+    TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+    while (hostBoard().logText().find("credentials staged") == std::string::npos) bench.run(1);
+    takes = millis() - before;
+  }
+  for (unsigned long moment = takes - 30; moment < takes + 5; ++moment) {
+    Bench bench;
+    start(bench);
+    // One digit in each millisecond, like at 9600 baud.
+    bench.later(moment, [] {
+      for (const char digit : std::string("56781234\r\n")) {
+        hostBoard().scanner.send(std::string(1, digit));
+        host_tasks::sleep(1);
+      }
+    });
+    TEST_ASSERT_TRUE(bench.pairFromPc(kNewToken));
+    bench.run(5000);
+    TEST_ASSERT_FALSE_MESSAGE(bench.everShowed("Code 1234"), std::to_string(moment).c_str());
+  }
 }
 
 APP_TEST(test_app_power_cut_while_pairing) {
@@ -249,10 +284,17 @@ APP_TEST(test_app_pairing_can_be_repeated_after_wifi_failed) {
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.requests() > 0; }));
 }
 
+APP_TEST(test_app_the_network_gets_a_second_try) {
+  Bench bench;
+  hostRtosFaults().failNextTasks = 1;
+  bench.powerOnAndConnect();
+  TEST_ASSERT_FALSE(bench.everShowed(kNetworkStartFailedCode));
+}
+
 // Too little memory for the network task. The scanner says so and asks for a pairing, which starts the network again.
 APP_TEST(test_app_pairing_again_helps_when_the_network_could_not_start) {
   Bench bench;
-  hostRtosFaults().failNextTask = true;
+  hostRtosFaults().failNextTasks = 2;
   bench.powerOn();
   bench.run(3000);
   TEST_ASSERT_TRUE(bench.shows(kNetworkStartFailedCode));
@@ -268,7 +310,7 @@ APP_TEST(test_app_pairing_again_helps_when_the_network_could_not_start) {
 // The pairing code comes back some seconds after the error, and must not cover a pairing that has begun by then.
 APP_TEST(test_app_the_code_after_a_network_error_does_not_cover_the_pairing) {
   Bench bench;
-  hostRtosFaults().failNextTask = true;
+  hostRtosFaults().failNextTasks = 2;
   bench.powerOn();
   bench.run(1000);
   // A failed try of the PC brings a new code at once.

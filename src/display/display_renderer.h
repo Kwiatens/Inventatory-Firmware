@@ -3,9 +3,8 @@
 
 #pragma once
 
-#include <U8g2lib.h>
-
 #include "display/display_model.h"
+#include "display/lcd.h"
 
 namespace inventatory_scan {
 
@@ -75,7 +74,7 @@ class DisplayRenderer {
   void drawKeyChip(int& x, int baselineY, char key);
   String pcStatusText(const DisplayModel& model) const;
 
-  U8G2_ST7565_ERC12864_ALT_F_4W_SW_SPI lcd_;
+  Lcd lcd_;
 };
 
 }  // namespace inventatory_scan

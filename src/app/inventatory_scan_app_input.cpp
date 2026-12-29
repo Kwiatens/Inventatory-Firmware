@@ -546,8 +546,8 @@ void InventatoryScanApp::handleAddSubtract(bool add) {
 }
 
 void InventatoryScanApp::confirmReprovision() {
-  // The worker stops between two steps, and one search for the old PC alone takes 3 s.
-  const bool paused = link_.pauseAndWait(6000UL);
+  // The longest request: 6 s to find the PC, 1.5 s to connect and 4 s for the answer.
+  const bool paused = link_.pauseAndWait(12000UL);
   const bool erased = paused && setupStore_.clear();
   if (!erased) display_.showLocalFailure(localFailure("local-reset", kPairingClearFailedCode, "Could not clear pairing"));
   if (!paused) {
@@ -625,6 +625,7 @@ void InventatoryScanApp::submitCurrent(bool add) {
     deviceLog.print("Queued decoded-component quantity ");
     deviceLog.println(String(delta).c_str());
   }
+  if (label.foundName.length() > 0) item = label.foundName;
   returnToReady();
   display_.noteStored(item, delta);
 }

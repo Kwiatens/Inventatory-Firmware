@@ -8,6 +8,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; fw="$(cd "$here/../../.." && pwd)"; shim="$fw/host-tests/shim"
 g++ -std=gnu++17 -O0 -w -I"$shim" -I"$fw/include" -I"$fw/src" \
   "$here/driver.cpp" "$fw/src/display/display_controller.cpp" "$fw/src/display/display_renderer.cpp" \
+  "$fw/src/display/lcd.cpp" \
   "$shim"/*.cpp -o "$here/lcd_driver"
 "$here/lcd_driver" > "$here/ops.txt"
 python3 "$here/render.py" "$here/ops.txt" "${1:-$here/sheet.png}" 3

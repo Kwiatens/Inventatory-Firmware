@@ -15,9 +15,9 @@ const char* InventatoryScanApp::syncMode() const {
   return "ready";
 }
 
-void InventatoryScanApp::showNews() {
+bool InventatoryScanApp::showNews() {
   PcSync::News news;
-  if (!sync_.takeNews(news)) return;
+  if (!sync_.takeNews(news)) return false;
 
   // Shown on the Ready screen only; the update starts when the user presses D there.
   if (news.answered) noteFirmwareOffer(news.firmwareOffer);
@@ -27,6 +27,7 @@ void InventatoryScanApp::showNews() {
     case PcSync::Lookup::None:
       break;
     case PcSync::Lookup::Found:
+      scan_.foundName = news.partName;
       display_.updateQuantityLookup(news.partName, QuantityLookupState::Found);
       break;
     case PcSync::Lookup::NotFound:
@@ -39,6 +40,7 @@ void InventatoryScanApp::showNews() {
   }
   updateConnectivityDisplay();
   if (news.hasResult) showScanResult(news.result);
+  return true;
 }
 
 void InventatoryScanApp::showPrintNews(const PcSync::News& news) {

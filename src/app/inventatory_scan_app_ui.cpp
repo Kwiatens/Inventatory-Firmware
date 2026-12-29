@@ -14,6 +14,10 @@ namespace inventatory_scan {
 
 namespace {
 
+constexpr uint32_t kFullClockMhz = 240;
+// Saves battery. 80 is the lowest that Wi-Fi and USB work with.
+constexpr uint32_t kStandbyClockMhz = 80;
+
 // Moves a setting along its options, stopping at the first and the last.
 template <typename Option>
 Option stepOption(Option current, int step, int count) {
@@ -31,10 +35,11 @@ void InventatoryScanApp::enterStandby() {
   resetPending();
 
   link_.requestPause(PcLink::WifiInPause::Off);
-  scanner_.suspend();
+  scanner_.deepSleep();
   powerMode_ = PowerMode::Standby;
   sync_.goOffline();
   display_.setStandby(true);
+  setCpuFrequencyMhz(kStandbyClockMhz);
   deviceLog.println("Standby mode active. Hold D again to wake.");
 }
 
@@ -43,18 +48,14 @@ void InventatoryScanApp::exitStandby() {
     return;
   }
 
+  setCpuFrequencyMhz(kFullClockMhz);
   deviceLog.println("Waking from standby mode.");
   // Waking from an energy-saving sleep restarts the sequence.
   if (energyPhase_ == EnergyPhase::Asleep) energyPhase_ = EnergyPhase::Awake;
-  const bool scannerReady = scanner_.resume();
+  scanner_.wake();
   link_.resume();
   powerMode_ = PowerMode::Normal;
   display_.setStandby(false);
-
-  if (!scannerReady) {
-    deviceLog.println("Scanner resume failed; verify the GM65 connection and profile.");
-    display_.showLocalFailure(localFailure("local-scanner", kScannerFaultCode, "Check scanner cable"));
-  }
 }
 
 void InventatoryScanApp::logState(const char* reason) const {
@@ -230,12 +231,6 @@ void InventatoryScanApp::serviceBacklight() {
 
 void InventatoryScanApp::persistContrast() {
   if (!deviceSettings_.saveContrast(lcdContrast_)) deviceLog.println("Could not save LCD contrast.");
-}
-
-// Off on purpose in standby. Otherwise faulted if the boot profile was not acknowledged,
-// or if it did not wake.
-bool InventatoryScanApp::scannerFaulted() const {
-  return scannerFaultShown(powerMode_ == PowerMode::Standby, scanner_.active());
 }
 
 }  // namespace inventatory_scan

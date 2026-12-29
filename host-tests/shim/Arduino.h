@@ -267,10 +267,23 @@ inline void pinMode(int, int) {}
 inline void digitalWrite(int pin, int level) { hostBoard().setPin(pin, level); }
 inline int digitalRead(int pin) { return hostBoard().rowIsLow(pin) ? LOW : HIGH; }
 inline void analogSetPinAttenuation(int, int) {}
-inline uint32_t analogReadMilliVolts(int pin) { return hostBoard().pinMillivolts[pin]; }
+inline uint32_t analogReadMilliVolts(int pin) {
+  if (hostBoard().adcInReset) {
+    std::fputs("The chip hangs here: its ADC is still in reset.\n", stderr);
+    std::abort();
+  }
+  return hostBoard().pinMillivolts[pin];
+}
+
+inline bool setCpuFrequencyMhz(uint32_t mhz) {
+  hostBoard().cpuMhz = mhz;
+  return true;
+}
 
 struct EspClass {
   [[noreturn]] void restart() { host_tasks::stopChip(host_tasks::ChipStop::Restart); }
+  uint32_t getCycleCount() { return cycles += 10; }
+  uint32_t cycles = 0;
 };
 inline EspClass ESP;
 
@@ -278,17 +291,19 @@ inline EspClass ESP;
 class HardwareSerial {
  public:
   explicit HardwareSerial(int) {}
-  void setRxBufferSize(size_t) {}
+  void setRxBufferSize(size_t bytes) { hostBoard().uartRxBytes = bytes; }
   void begin(unsigned long, int, int, int txPin) {
     txPin_ = txPin;
-    hostBoard().scanner.portOpen = true;
+    hostBoard().setPin(txPin_, HIGH);
+    hostBoard().scanner.openPort();
   }
   void end() {
-    hostBoard().scanner.portOpen = false;
-    hostBoard().scanner.toChip.clear();
+    // Nobody drives the pin now, and a line like that wakes the module.
+    hostBoard().setPin(txPin_, LOW);
+    hostBoard().scanner.closePort();
   }
   void setTimeout(unsigned long) {}
-  int available() { return static_cast<int>(hostBoard().scanner.toChip.size()); }
+  int available() { return hostBoard().scanner.available(); }
   int read() { return hostBoard().scanner.readByte(); }
   size_t write(const uint8_t* bytes, size_t length) {
     if (!hostBoard().held[txPin_]) hostBoard().scanner.receive(bytes, length);

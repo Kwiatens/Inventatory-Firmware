@@ -6,6 +6,8 @@
 #include "config/config.h"
 #include "config/hardware.h"
 
+#include <soc/sens_struct.h>
+
 namespace inventatory_scan {
 
 namespace {
@@ -22,6 +24,9 @@ static_assert(hardware::kConnectorSensePin >= 1 && hardware::kConnectorSensePin 
 }  // namespace
 
 void BatteryMonitor::begin() {
+  // The ESP library puts the ADC into reset for a moment after every reading. If the chip resets right then, the ADC
+  // stays in reset, and the next reading would hang at every start until the battery is unplugged.
+  SENS.sar_peri_reset_conf.saradc_reset = 0;
   // 12 dB attenuation covers the divider output of a LiPo (about 2.1 V at 4.2 V).
   analogSetPinAttenuation(BATTERY_ADC_PIN, ADC_11db);
   // Charger signals go through the ADC: a digital input reads their ~2.2 V high level as low.

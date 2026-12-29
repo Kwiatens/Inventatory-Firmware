@@ -24,7 +24,8 @@ BUILD    := build
 WARNINGS := -Wall -Wextra -Wpedantic -Werror
 # -MMD -MP writes header dependencies, so editing a header rebuilds its users.
 DEPFLAGS := -MMD -MP
-CXXFLAGS := -std=gnu++17 -g -O1 $(WARNINGS) $(DEPFLAGS) -Ishim -Ivendor/unity -I../include -I../src
+# The assertions stop a test that reads behind the end of a vector.
+CXXFLAGS := -std=gnu++17 -g -O1 -D_GLIBCXX_ASSERTIONS $(WARNINGS) $(DEPFLAGS) -Ishim -Ivendor/unity -I../include -I../src
 CFLAGS   := -std=c99 -g -O1 -Wall -Wextra -Werror $(DEPFLAGS) -Ivendor/unity
 LDFLAGS  :=
 LDLIBS   := -lcrypto -lpthread -ldl
@@ -40,7 +41,8 @@ SHIM_OBJS := $(patsubst %.cpp,$(BUILD)/host/%.o,$(wildcard shim/*.cpp))
 
 UNIT_SRCS := ../src/storage/outbox_store.cpp ../src/setup/setup_state_store.cpp \
              ../src/storage/battery_state_store.cpp ../src/storage/device_settings_store.cpp \
-             ../src/net/inventatory_client.cpp ../src/log/device_log.cpp
+             ../src/net/inventatory_client.cpp ../src/net/pc_search.cpp ../src/gm65/gm65_setup.cpp ../src/log/device_log.cpp \
+             ../src/display/lcd.cpp
 UNIT_OBJS := $(patsubst ../%.cpp,$(BUILD)/%.o,$(wildcard ../test/*.cpp) $(UNIT_SRCS)) \
              $(patsubst %.cpp,$(BUILD)/host/%.o,$(wildcard tests/*.cpp) main.cpp) \
              $(BUILD)/vendor/unity/unity.o $(SHIM_OBJS)
@@ -57,7 +59,7 @@ FIRMWARE_FLAGS := -fPIC -DCONFIG_APP_ROLLBACK_ENABLE -DARDUINO_USB_CDC_ON_BOOT=1
 APP_FLAGS := -Iapp -DUNITY_INCLUDE_CONFIG_H
 APP_OBJS  := $(patsubst %.cpp,$(BUILD)/app-tests/%.o,$(filter-out app/rtc_memory.cpp,$(wildcard app/*.cpp))) \
              $(BUILD)/src/storage/outbox_store.o $(BUILD)/src/setup/setup_state_store.o \
-             $(BUILD)/src/net/pc_link.o $(BUILD)/src/net/inventatory_client.o $(BUILD)/src/log/device_log.o \
+             $(BUILD)/src/net/pc_link.o $(BUILD)/src/net/inventatory_client.o $(BUILD)/src/net/pc_search.o $(BUILD)/src/log/device_log.o \
              $(BUILD)/app-tests/unity.o $(SHIM_OBJS)
 
 # The queue and the pairing on the NVS library that is in the firmware. The headers of the library win over the

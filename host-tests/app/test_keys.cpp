@@ -72,6 +72,7 @@ APP_TEST(test_app_a_menu_or_a_label_during_the_hold_ends_the_power_off) {
 }
 
 APP_TEST(test_app_one_hold_of_d_counts_once_whatever_else_is_pressed) {
+  NEEDS_THE_LOG();
   Bench bench;
   bench.powerOnAndConnect();
   bench.holdAndPress('D', 6000, '5', 3000);
@@ -99,9 +100,7 @@ APP_TEST(test_app_starts_without_its_scanner_module_and_says_so) {
   Bench bench;
   hostBoard().scanner.connected = false;
   bench.powerOn();
-  TEST_ASSERT_TRUE(bench.everShowed("Scanner error"));
-  bench.run(1000);
-  TEST_ASSERT_TRUE(bench.shows(kScannerFaultCode));
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kScannerFaultCode); }, 10000));
   bench.press('#');
   TEST_ASSERT_TRUE(bench.shows("Scanner not replying"));
   bench.press('C');

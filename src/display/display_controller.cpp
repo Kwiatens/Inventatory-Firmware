@@ -260,6 +260,7 @@ void DisplayController::setConnectivity(DisplayConnectivityState state, std::siz
 }
 
 void DisplayController::showSplash() {
+  splashShownAt_ = millis();
   clearContent();
   model_.mode = DisplayUiMode::Splash;
   model_.primary = "Inventatory";
@@ -267,19 +268,6 @@ void DisplayController::showSplash() {
   model_.tertiary = String("v") + kFirmwareVersion;
   model_.rail = DisplayRailStyle::None;
   model_.showPcStatus = false;
-  markDirty();
-}
-
-// Boot splash held for holdMs; the mark blooms in, and tick() keeps the LCD refreshed.
-void DisplayController::playBootSplash(unsigned long holdMs) {
-  showSplash();
-  const unsigned long start = millis();
-  while (millis() - start < holdMs) {
-    bootBloomStage_ = bootBloomStage(millis() - start);
-    tick();
-    delay(20);
-  }
-  bootBloomStage_ = kBootBloomStages;
   markDirty();
 }
 
@@ -896,18 +884,18 @@ void DisplayController::clearOverlay() {
 RenderActivity DisplayController::computeActivity(unsigned long now) const {
   const DisplayModel& shown = shownModel();
   RenderActivity activity;
-  activity.bloomStage = bootBloomStage_;
+  activity.bloomStage = shown.mode == DisplayUiMode::Splash ? bootBloomStage(now - splashShownAt_) : kBootBloomStages;
   if (shown.mode == DisplayUiMode::Ready && shown.bodyKind == DisplayBodyKind::Sync) {
     activity.syncBarW = syncBarW_;
     activity.syncSentPx = syncSentPx_;
     activity.syncConfirmedPx = syncConfirmedPx_;
   }
-  if (uiActivityEnabled(standby_, shown.rail == DisplayRailStyle::Activity)) {
+  if (shown.rail == DisplayRailStyle::Activity) {
     activity.railActivityOffset = uiRailSweepOffset(
         now, style::kRailActivityStepMs, style::kRailActivityTravel,
         style::kRailActivityStepsPerLeg);
   }
-  if (!standby_ && shown.mode == DisplayUiMode::Quantity) {
+  if (shown.mode == DisplayUiMode::Quantity) {
     activity.quantityCursorVisible = !uiActivityAlternate(now);
   }
   // Only the shown screen animates; the top bar is hidden under an overlay.
@@ -959,10 +947,12 @@ void DisplayController::tick() {
   }
   stepSyncBar(now);
   updateQueueView(now);
+  // The screen is off. setStandby(false) draws it again.
+  if (standby_) return;
   const RenderActivity activity = computeActivity(now);
   if (!activityEquals(activity, lastActivity_)) dirty_ = true;
   if (!dirty_) {
-    if (!standby_ && now - lastStartLineRecoveryMs_ >= hardware::kLcdStartLineRecoveryIntervalMs) {
+    if (now - lastStartLineRecoveryMs_ >= hardware::kLcdStartLineRecoveryIntervalMs) {
       renderer_.normalizeStartLine();
       lastStartLineRecoveryMs_ = now;
     }

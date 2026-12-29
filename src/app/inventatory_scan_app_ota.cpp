@@ -221,7 +221,6 @@ void InventatoryScanApp::declineOtaUpdate(const char* reason) {
 }
 
 void InventatoryScanApp::installOtaUpdate() {
-  link_.setWifiPowerSave(false);
   sendOtaStatus("installing", "", "");
   deviceLog.println("OTA start: downloading and flashing the new firmware.");
 
@@ -328,7 +327,6 @@ void InventatoryScanApp::recoverFromOtaFailure() {
   otaPhase_ = OtaPhase::Idle;
   otaHeader_ = FirmwarePackageHeader{};
   link_.resume();
-  link_.setWifiPowerSave(true);
   state_ = State::Idle;
 }
 

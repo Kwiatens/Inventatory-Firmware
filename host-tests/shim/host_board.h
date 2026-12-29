@@ -4,6 +4,8 @@
 // The hardware around the chip: keypad contacts, pin levels, ADC inputs and the GM65 module.
 #pragma once
 
+#include "host_scanner_module.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -12,29 +14,10 @@
 #include <string>
 #include <utility>
 
-// The GM65 as the driver sees it: it answers zone commands, sleeps, wakes on any byte, and sends labels.
-struct HostScannerModule {
-  bool connected = true;
-  bool asleep = false;
-  bool portOpen = false;
-  std::map<uint16_t, uint8_t> zones;
-  std::deque<uint8_t> toChip;
-
-  void receive(const uint8_t* bytes, std::size_t length);
-  // A label in front of the module at this moment. Its settings decide whether it reads it, how the bytes end, and
-  // how soon it reads the same label again.
-  enum class Label { Qr, DataMatrix };
-  void see(const std::string& text, Label kind, unsigned long long nowMs);
-  // Bytes on the wire. Lost while it sleeps, or while the chip has its port closed.
-  void send(const std::string& bytes);
-  int readByte();
-
- private:
-  std::string lastText_;
-  unsigned long long lastReadAt_ = 0;
-};
-
 struct HostBoard {
+  uint32_t cpuMhz = 240;
+  // How much of a label fits in while the app is busy. Without setRxBufferSize() the core takes 256 bytes.
+  std::size_t uartRxBytes = 256;
   static constexpr int kPins = 49;
 
   HostBoard() { releasePins(); }
@@ -50,6 +33,8 @@ struct HostBoard {
   // The pins that end deep sleep when they go low, one bit each.
   uint64_t wakePins = 0;
   uint32_t pinMillivolts[kPins]{};
+  // Only a power cut ends it, a reset of the chip doesn't. A reading hangs until then.
+  bool adcInReset = false;
   // Pressed keypad contacts, as column pin and row pin, and when the finger lets go. The time matters: the
   // firmware can wait for the release without returning to its loop.
   std::map<std::pair<int, int>, unsigned long long> contacts;

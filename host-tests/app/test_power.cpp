@@ -6,6 +6,7 @@
 #include "bench.h"
 
 #include "InventatoryScanErrorCodes.h"
+#include "U8g2lib.h"
 #include "WiFi.h"
 
 #include <algorithm>
@@ -39,6 +40,55 @@ APP_TEST(test_app_powers_off_with_the_star_key_and_wakes_with_it) {
   bench.press('A');
   bench.run(3000);
   EXPECT_TEXT("1234:+1 0042:+2", bench.pc.stock());
+}
+
+APP_TEST(test_app_starts_after_a_reset_that_left_the_adc_in_reset) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  hostBoard().adcInReset = true;
+  bench.reset();
+  bench.run(15000);
+  TEST_ASSERT_EQUAL_INT(2, bench.boots());
+  TEST_ASSERT_TRUE(bench.shows("Ready to scan"));
+  bench.scan("0042");
+  TEST_ASSERT_TRUE(bench.shows("Code 0042"));
+}
+
+APP_TEST(test_app_joins_wifi_during_the_splash) {
+  Bench bench;
+  const int joins = WiFi.joinAttempts();
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("Ready to scan"); }, 3000));
+  TEST_ASSERT_TRUE(WiFi.isConnected());
+  TEST_ASSERT_EQUAL_INT(joins + 1, WiFi.joinAttempts());
+}
+
+APP_TEST(test_app_looks_for_the_wifi_where_it_was) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  TEST_ASSERT_EQUAL_INT32(0, WiFi.searchedFrom());
+
+  bench.hold("*", 5000);
+  bench.run(3000);
+  TEST_ASSERT_TRUE(bench.lastStop() == ChipStop::DeepSleep);
+  bench.press('*');
+  bench.run(3000);
+  TEST_ASSERT_EQUAL_INT32(6, WiFi.searchedFrom());
+  TEST_ASSERT_TRUE(WiFi.isConnected());
+}
+
+// Away from the desk the scanner looks for its PC most of the time.
+APP_TEST(test_app_wifi_sleeps_while_the_scanner_looks_for_the_pc) {
+  Bench bench;
+  hostNetwork().mdnsTakesMs = 3000;
+  bench.pcRunning(false);
+  bench.powerOn();
+  TEST_ASSERT_TRUE(bench.runUntil([] { return hostNetwork().mdnsQueries > 0; }, 10000));
+  bench.scanAndPress("1234", "A");
+  for (int step = 0; step < 3000; ++step) {
+    bench.run(10);
+    TEST_ASSERT_TRUE(WiFi.sleeping());
+  }
 }
 
 // The network task looks for the PC, 3 s at a time. Off waits for it, but not that long: 4 s of holding the key,
@@ -164,10 +214,15 @@ APP_TEST(test_app_standby_stops_wifi_and_wakes_into_a_working_scanner) {
   EXPECT_TEXT("", bench.screen());
   bench.run(2000);
   const int requests = bench.pc.requests();
+  const int pictures = hostPanel().pictures;
   bench.run(60000);
   TEST_ASSERT_EQUAL_INT(requests, bench.pc.requests());
+  TEST_ASSERT_EQUAL_INT(pictures, hostPanel().pictures);
+  TEST_ASSERT_EQUAL_UINT32(80, hostBoard().cpuMhz);
 
   bench.hold("D", 2500);
+  TEST_ASSERT_TRUE(bench.shows("Ready to scan"));
+  TEST_ASSERT_EQUAL_UINT32(240, hostBoard().cpuMhz);
   bench.scanAndPress("1234", "A");
   bench.run(20000);
   EXPECT_TEXT("1234:+1", bench.pc.stock());
