@@ -53,7 +53,6 @@ enum class DisplayBodyKind {
   Quantity,
   Result,
   List,
-  Fault,
   Contrast,
   Confirm,
   Setup,

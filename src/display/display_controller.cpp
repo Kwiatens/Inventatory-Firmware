@@ -11,6 +11,7 @@
 #include "config/hardware.h"
 #include "config/version.h"
 #include "display/display_style.h"
+#include "display/fault_qr.h"
 
 namespace inventatory_scan {
 
@@ -394,7 +395,7 @@ void DisplayController::applyResult(const SyncResult& result) {
     model_.header = "Needs attention";
     model_.primary = result.message.length() > 0 ? result.message : String("Could not update inventory");
     model_.secondary = result.code.length() > 0 ? result.code : String("Try again");
-    model_.actions = "C Dismiss";
+    model_.actions = failureActions(result.code);
     resultUntilMs_ = 0;
   } else if (warning) {
     model_.rail = DisplayRailStyle::Static;
@@ -553,7 +554,7 @@ void DisplayController::showMenu(bool blocked, bool unreadable) {
   markDirty();
 }
 
-// Fault detail: the error code, then what it means and what to check.
+// Fault detail: the error code, what is wrong and what to do, and a QR code to its help page.
 void DisplayController::showFaultDetail() {
   const char* codes[kStandingProblemCount];
   const std::size_t problems = standingProblemCodes(codes);
@@ -563,33 +564,53 @@ void DisplayController::showFaultDetail() {
   }
   clearContent();
   model_.mode = DisplayUiMode::FaultDetail;
-  model_.bodyKind = DisplayBodyKind::Fault;
-  model_.rail = DisplayRailStyle::None;
-  model_.showPcStatus = false;
   applyFaultDetail(codes[faultRotationIndex(millis(), problems, kFaultRotateMs)]);
   model_.actions = "C Back";
   markDirty();
 }
 
-// Explanation lines for one standing problem, under its code.
+bool DisplayController::showFailureHelp() {
+  if (model_.mode != DisplayUiMode::Error || findFaultQr(failureCode_.c_str()) == nullptr) return false;
+  clearContent();
+  model_.mode = DisplayUiMode::FaultDetail;
+  applyFaultDetail(failureCode_.c_str());
+  model_.actions = "C Back";
+  markDirty();
+  return true;
+}
+
+const char* DisplayController::failureActions(const String& code) {
+  failureCode_ = code;
+  return findFaultQr(code.c_str()) != nullptr ? "# Help C Dismiss" : "C Dismiss";
+}
+
+// Explanation lines for one error code, narrow enough to stand beside the QR code.
 void DisplayController::applyFaultDetail(const char* code) {
+  struct Explanation {
+    const char* code;
+    const char* lines[4];
+  };
+  static constexpr Explanation kExplanations[] = {
+      {kQueueUnreadableCode, {"Some scans", "are broken.", "Press 3 in", "the menu."}},
+      {kSyncBlockedCode, {"PC won't", "take a scan.", "Press 3 in", "the menu."}},
+      {kBatteryUnreadableCode, {"Can't read", "the battery.", "Check its", "wires."}},
+      {kScannerFaultCode, {"Scan module", "not found.", "Turn it off", "and on."}},
+      {kScanRejectedCode, {"Can't use", "this code.", "Add the part", "by hand."}},
+      {kQueueFullCode, {"Memory full.", "Open", "Inventatory", "on your PC."}},
+      {kScanNotSavedCode, {"Scan wasn't", "saved, so", "scan it", "again."}},
+      {kRepairFailedCode, {"Couldn't", "repair it.", "Restart and", "try again."}},
+      {kDiscardFailedCode, {"Couldn't", "delete it.", "Restart and", "try again."}},
+      {kUpdateFailedCode, {"Update", "failed. The", "old version", "still works."}},
+      {kNoUpdateCode, {"No update", "came. Open", "Inventatory", "on your PC."}},
+      {kPrintNoReplyCode, {"No answer", "from the PC", "or the", "printer."}},
+      {kPrintPcOfflineCode, {"No Wi-Fi,", "so it can't", "print.", ""}},
+      {kPresetsNotLoadedCode, {"No labels", "yet. Open", "Inventatory", "on your PC."}},
+  };
   model_.errorCode = code;
-  if (std::strcmp(code, kQueueUnreadableCode) == 0) {
-    model_.header = "Queue unreadable";
-    model_.secondary = "Queue cannot be read";
-    model_.tertiary = "Menu, 3: repair it";
-  } else if (std::strcmp(code, kSyncBlockedCode) == 0) {
-    model_.header = "Sync blocked";
-    model_.secondary = "PC keeps refusing";
-    model_.tertiary = "Menu, 3: discard it";
-  } else if (std::strcmp(code, kBatteryUnreadableCode) == 0) {
-    model_.header = "Battery not read";
-    model_.secondary = "Voltage not valid";
-    model_.tertiary = "Check battery wiring";
-  } else {
-    model_.header = "Scanner fault";
-    model_.secondary = "Scanner not replying";
-    model_.tertiary = "Check cable, restart.";
+  model_.listRowCount = 0;
+  for (const auto& explanation : kExplanations) {
+    if (std::strcmp(code, explanation.code) != 0) continue;
+    for (const char* line : explanation.lines) appendListRow(model_, line);
   }
 }
 
@@ -823,7 +844,7 @@ void DisplayController::showQuickLabelPrintResult(bool success, const String& me
   model_.primary = success ? String("Label sent") : message;
   // The code takes the hint's place; a long message wraps over the line a third line would use.
   model_.secondary = success ? message : (code.length() > 0 ? code : String("Check it on your PC"));
-  model_.actions = success ? String() : String("C Dismiss");
+  model_.actions = success ? String() : String(failureActions(code));
   resultUntilMs_ = success ? millis() + kUiSuccessDwellMs : 0;
   markDirty();
 }
@@ -931,19 +952,14 @@ void DisplayController::tick() {
     overlayActive_ = false;
     markDirty();
   }
-  // Standing problems take turns on the Ready and fault screens, one code every kFaultRotateMs.
+  // Standing problems take turns on the Ready screen, one code every kFaultRotateMs. The fault screen keeps its
+  // code, because a phone needs time to read the QR code.
   const char* codes[kStandingProblemCount];
   const std::size_t problems = standingProblemCodes(codes);
-  if (problems > 0 && (model_.mode == DisplayUiMode::Ready || model_.mode == DisplayUiMode::FaultDetail)) {
-    const char* code = codes[faultRotationIndex(now, problems, kFaultRotateMs)];
-    if (model_.errorCode != code) {
-      if (model_.mode == DisplayUiMode::Ready) {
-        refreshReadyContent();
-      } else {
-        applyFaultDetail(code);
-      }
-      markDirty();
-    }
+  if (problems > 0 && model_.mode == DisplayUiMode::Ready &&
+      model_.errorCode != codes[faultRotationIndex(now, problems, kFaultRotateMs)]) {
+    refreshReadyContent();
+    markDirty();
   }
   stepSyncBar(now);
   updateQueueView(now);

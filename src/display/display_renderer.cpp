@@ -10,6 +10,7 @@
 #include "InventatoryScanUiPolicy.h"
 #include "config/hardware.h"
 #include "display/display_style.h"
+#include "display/fault_qr.h"
 
 namespace inventatory_scan {
 
@@ -450,14 +451,30 @@ void DisplayRenderer::drawErrorCodeLine(int x, int baselineY, const String& code
   drawClipped(x + labelWidth, baselineY, style::kHeaderRightX - x - labelWidth, code);
 }
 
-// Fault screen: error code on the first line, explanation on the last two list rows.
+// Fault screen: the code, what is wrong and what to do on the left, and the help page as a QR code on the right. It
+// has no top bar, because the QR code needs the whole height to be read by a phone.
 void DisplayRenderer::drawFault(const DisplayModel& model) {
-  const int width = style::kScreenW - 2 * style::kListX;
-  drawErrorCodeLine(style::kListX, style::kListFirstY, model.errorCode);
-  const int messageY = style::kListFirstY + (static_cast<int>(style::kListMaxRows) - 2) * style::kListRowStep;
+  static_assert(style::kFaultQrX + kFaultQrModules * style::kFaultQrModulePx <= style::kScreenW &&
+                    style::kFaultQrY + kFaultQrModules * style::kFaultQrModulePx <= style::kScreenH,
+                "the QR code must fit on the screen");
+  const int width = style::kFaultQrX - style::kFaultQrGap - style::kHeaderLeftX;
+  lcd_.setFont(style::kFontHeading);
+  drawClipped(style::kHeaderLeftX, style::kHeaderBaselineY, width, model.errorCode);
   lcd_.setFont(style::kFontRegular);
-  drawClipped(style::kListX, messageY, width, model.secondary);
-  drawClipped(style::kListX, messageY + style::kListRowStep, width, model.tertiary);
+  for (std::size_t row = 0; row < model.listRowCount; ++row) {
+    drawClipped(style::kHeaderLeftX, style::kListFirstY + static_cast<int>(row) * style::kListRowStep, width,
+                model.listRows[row]);
+  }
+  drawClipped(style::kHeaderLeftX, style::kFaultActionsBaselineY, width, model.actions);
+  const FaultQr* qr = findFaultQr(model.errorCode.c_str());
+  if (qr == nullptr) return;
+  for (int y = 0; y < kFaultQrModules; ++y) {
+    for (int x = 0; x < kFaultQrModules; ++x) {
+      if ((qr->rows[y] >> x & 1U) == 0) continue;
+      lcd_.drawBox(style::kFaultQrX + x * style::kFaultQrModulePx, style::kFaultQrY + y * style::kFaultQrModulePx,
+                   style::kFaultQrModulePx, style::kFaultQrModulePx);
+    }
+  }
 }
 
 void DisplayRenderer::drawContrast(const DisplayModel& model) {
@@ -760,6 +777,9 @@ void DisplayRenderer::render(const DisplayModel& model, const RenderActivity& ac
       break;
     case DisplayUiMode::Blank:
       break;
+    case DisplayUiMode::FaultDetail:
+      drawFault(model);
+      break;
     default:
       drawHeader(model, activity);
       drawRail(model.rail, activity);
@@ -771,7 +791,6 @@ void DisplayRenderer::render(const DisplayModel& model, const RenderActivity& ac
         case DisplayBodyKind::Sync: drawSync(model, activity); break;
         case DisplayBodyKind::Amount: drawAmount(model); break;
         case DisplayBodyKind::Status: drawStatus(model); break;
-        case DisplayBodyKind::Fault: drawFault(model); break;
         case DisplayBodyKind::Contrast: drawContrast(model); break;
         case DisplayBodyKind::Choice: drawChoice(model); break;
         case DisplayBodyKind::Confirm: drawConfirm(model); break;

@@ -45,12 +45,16 @@ What the scanner does, as the user sees it.
 - **Top bar fault mark**: A two-pixel `!` sits at the right corner of the top bar while the scanner module
   does not answer or refuses a setting that it needs for reading labels (`Gm65Scanner::failing`). Labels that still
   arrive work as usual. The firmware keeps trying a module that is silent, and asks the other one again after a standby.
-  While the mark shows, the main screen and the menu offer `# Fault info`, and that screen gives the code (`kScannerFaultCode`, `SCN-01`) and what to check.
+  While the mark shows, the main screen and the menu offer `# Fault info`, and that screen gives the code
+  (`kScannerFaultCode`, `SCN-01`), what to check and a QR code to the help page of that code
+  (`src/display/fault_qr.h`).
   The mark is drawn for any standing problem (`problemMark`), not only the scanner.
 - **Standing problems**: The scanner, an unreadable queue (`STO-03`), a blocked sync (`SYN-01`) and a
   battery reading that cannot be trusted (`PWR-01`) each have a code. While several stand, the main screen
-  and the fault screen show one code at a time and move to the next every `kFaultRotateMs`
-  (`faultRotationIndex`). `#` explains the code on show.
+  shows one code at a time and moves to the next every `kFaultRotateMs` (`faultRotationIndex`). `#` explains
+  the code on show, and that screen keeps it until `C`.
+- **Help for a failure**: A failed scan, print or update whose code has a QR code offers `# Help`, which opens the
+  same screen for that code.
 - **Battery safety**: A reading outside `kBatteryMinimumValidMv` to `kBatteryMaximumValidMv` is an
   unreadable divider or a wrong reading and never warns or powers off. After `kBatteryTripSamples`
   such readings in a row it is a standing problem (`PWR-01`). A low or empty battery is a warning with no
