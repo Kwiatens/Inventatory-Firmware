@@ -44,6 +44,8 @@ class DisplayController {
   void showMenu(bool blocked = false, bool unreadable = false);
   // Fault screen for the problem on show, opened from #.
   void showFaultDetail();
+  // The same screen for the failure that is shown now. False when it has no QR code.
+  bool showFailureHelp();
   void setScannerFault(bool fault);
   void showQuickLabels(const String* labels, std::size_t count, std::size_t page, bool snapshotReceived,
                        bool pcSupportsQuickLabels);
@@ -105,6 +107,9 @@ class DisplayController {
   // Fills codes with the standing problems in screen rotation order; returns how many.
   std::size_t standingProblemCodes(const char* (&codes)[kStandingProblemCount]) const;
   void applyFaultDetail(const char* code);
+  // Remembers the code of a failure and says which keys its screen offers.
+  const char* failureActions(const String& code);
+  String failureCode_;
   const DisplayModel& shownModel() const { return overlayActive_ ? overlay_ : model_; }
   RenderActivity computeActivity(unsigned long now) const;
   void renderPowerOffFrame(int markOffsetY);

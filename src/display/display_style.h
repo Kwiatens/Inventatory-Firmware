@@ -60,6 +60,13 @@ constexpr int kListFirstY = 22;
 constexpr int kListRowStep = 9;
 constexpr std::size_t kListMaxRows = 4;
 
+// Fault screen. The QR code is 50 pixels wide and stands 7 pixels from the edges, as bare LCD is its quiet zone.
+constexpr int kFaultQrModulePx = 2;
+constexpr int kFaultQrX = kScreenW - 7 - 25 * kFaultQrModulePx;
+constexpr int kFaultQrY = 7;
+constexpr int kFaultQrGap = 5;
+constexpr int kFaultActionsBaselineY = 62;
+
 constexpr int kFooterBaselineY = 62;
 constexpr int kFooterTextX = 3;
 // Key chip: a visible top edge and an even one-pixel side margin around the glyph.

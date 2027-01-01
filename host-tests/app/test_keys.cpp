@@ -102,10 +102,50 @@ APP_TEST(test_app_starts_without_its_scanner_module_and_says_so) {
   bench.powerOn();
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows(kScannerFaultCode); }, 10000));
   bench.press('#');
-  TEST_ASSERT_TRUE(bench.shows("Scanner not replying"));
+  TEST_ASSERT_TRUE(bench.shows("Scan module"));
+  // A second problem doesn't take the screen away while a phone reads the QR code.
+  bench.batteryMillivolts(0);
+  for (int second = 0; second < 30; ++second) {
+    bench.run(1000);
+    TEST_ASSERT_TRUE(bench.shows("Scan module"));
+  }
   bench.press('C');
   bench.press('C');
   TEST_ASSERT_TRUE(bench.shows("Menu"));
+}
+
+APP_TEST(test_app_a_failed_print_offers_its_help_page) {
+  Bench bench;
+  bench.powerOn();
+  bench.press('C');
+  bench.press('1');
+  bench.press('1');
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("Help"); }, 10000));
+  bench.press('#');
+  TEST_ASSERT_TRUE(bench.shows("PRT-03"));
+  TEST_ASSERT_TRUE(bench.shows("No labels"));
+  bench.press('C');
+  TEST_ASSERT_TRUE(bench.shows("Ready to scan"));
+}
+
+// A result without a help page offers no #, so # must not open the page of a problem behind it.
+APP_TEST(test_app_hash_does_nothing_on_a_failure_without_help) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.pc.set([](FakePc::Behaviour& pc) {
+    pc.failCode = "1234";
+    pc.delayBooking = true;
+  });
+  bench.scanAndPress("1234", "B");
+  bench.batteryMillivolts(0);
+  bench.run(10000);
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.delayBooking = false; });
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.shows("Not enough stock"); }, 10000));
+  bench.press('#');
+  TEST_ASSERT_TRUE(bench.shows("Not enough stock"));
+  bench.press('C');
+  bench.press('#');
+  TEST_ASSERT_FALSE(bench.shows("Ready to scan"));
 }
 
 }  // namespace

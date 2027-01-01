@@ -353,7 +353,10 @@ void InventatoryScanApp::handleHashKey() {
     deviceLog.println(quantity_.displayText().c_str());
   } else if (state_ == State::AwaitBatteryCapacity) {
     deleteBatteryCapacityDigit();
-  } else if ((state_ == State::Idle || state_ == State::Menu) && display_.hasProblem()) {
+  } else if (state_ == State::Idle && display_.showFailureHelp()) {
+    faultDetailReturn_ = State::Idle;
+    state_ = State::FaultDetail;
+  } else if ((state_ == State::Idle || state_ == State::Menu) && display_.hasProblem() && !display_.errorVisible()) {
     // Short #: explain the problem on show, from the main screen or the menu.
     faultDetailReturn_ = state_;
     state_ = State::FaultDetail;

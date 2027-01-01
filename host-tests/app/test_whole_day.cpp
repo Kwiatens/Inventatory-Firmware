@@ -191,9 +191,9 @@ void skipStuckScan(Bench& bench) {
   bench.pc.set([](FakePc::Behaviour& pc) { pc.refuseWith = 500; });
   bench.scanAndPress("5555", "A");
   waitFor(bench, kSyncBlockedCode);
-  pressTo(bench, "#", "PC keeps refusing");
+  pressTo(bench, "#", "PC won't");
   pressTo(bench, "C", kSyncBlockedCode);
-  pressTo(bench, "C#", "PC keeps refusing");
+  pressTo(bench, "C#", "PC won't");
   pressTo(bench, "C3", "Skip stuck scan?");
   pressTo(bench, "C3", "Skip stuck scan?");
   bench.press('A');
@@ -331,7 +331,7 @@ void repairQueue(Bench& bench) {
   bench.pcRunning(true);
   bench.powerOnAndConnect();
   waitFor(bench, kQueueUnreadableCode);
-  pressTo(bench, "#", "Queue cannot be read");
+  pressTo(bench, "#", "Some scans");
   pressTo(bench, "CC3", "Repair scan queue?");
   pressTo(bench, "C3", "Repair scan queue?");
   bench.press('A');
