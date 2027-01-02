@@ -18,6 +18,7 @@ void test_host_the_lcd_receives_every_byte_as_it_was_sent();
 void test_host_the_lcd_never_sees_data_change_while_the_clock_is_up();
 void test_host_the_lcd_gets_time_for_every_edge();
 void test_host_only_the_bytes_for_the_lcd_go_past_u8g2();
+void test_host_a_text_is_as_wide_as_on_the_display();
 void test_host_the_first_answer_ends_the_search();
 void test_host_finds_every_address_of_every_pc();
 void test_host_takes_a_few_addresses_of_each_pc();
@@ -52,6 +53,7 @@ void runHostSuite() {
   RUN_TEST(test_host_the_lcd_never_sees_data_change_while_the_clock_is_up);
   RUN_TEST(test_host_the_lcd_gets_time_for_every_edge);
   RUN_TEST(test_host_only_the_bytes_for_the_lcd_go_past_u8g2);
+  RUN_TEST(test_host_a_text_is_as_wide_as_on_the_display);
   RUN_TEST(test_host_the_first_answer_ends_the_search);
   RUN_TEST(test_host_finds_every_address_of_every_pc);
   RUN_TEST(test_host_takes_a_few_addresses_of_each_pc);

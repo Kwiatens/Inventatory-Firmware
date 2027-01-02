@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 // Host stand-in for the LCD library. It records what is drawn: the text of every screen for the tests, and
-// every drawing command for tools/dev-harness/lcd. Text widths are approximate (font_metrics.inc).
+// every drawing command for tools/dev-harness/lcd. Texts are as wide as on the display (letter_widths.inc).
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,8 @@ struct HostPanel {
   void clearHistory() { history.assign(1, text); }
 };
 HostPanel& hostPanel();
+// Every text since the program started that was too long: it ends in "..." or runs over the edge.
+std::set<std::string>& hostCutTexts();
 
 // The few pieces of the C library that src/display/lcd.cpp uses to set the LCD up.
 enum { U8X8_PIN_SPI_CLOCK, U8X8_PIN_SPI_DATA, U8X8_PIN_CS, U8X8_PIN_DC, U8X8_PIN_RESET, U8X8_PIN_CNT };

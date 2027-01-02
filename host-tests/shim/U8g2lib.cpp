@@ -3,14 +3,14 @@
 
 #include "U8g2lib.h"
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstring>
 
-#include "font_metrics.inc"
 #include "host_board.h"
 #include "host_tasks.h"
 
-// Each font is told apart by its number, which is also its row in g_char_w.
+// Each font is told apart by its number, which is also its row in kLetterWidths.
 extern const uint8_t u8g2_font_helvR08_tf[1] = {0};
 extern const uint8_t u8g2_font_helvB08_tf[1] = {1};
 extern const uint8_t u8g2_font_profont15_tf[1] = {2};
@@ -19,8 +19,15 @@ extern const uint8_t u8g2_font_helvB14_tn[1] = {4};
 
 namespace {
 
-constexpr int kDigitFont = 4;
-constexpr int kDigitWidth = 10;
+constexpr int kDisplayWidth = 128;
+
+struct LetterWidth {
+  int step;
+  int start;
+  int columns;
+};
+
+#include "letter_widths.inc"
 
 __attribute__((format(printf, 1, 2))) void command(const char* format, ...) {
   if (hostPanel().commands == nullptr) return;
@@ -44,6 +51,10 @@ HostPanel& hostPanel() {
   return panel;
 }
 
+std::set<std::string>& hostCutTexts() {
+  static std::set<std::string> texts;
+  return texts;
+}
 
 void U8G2::setDrawColor(uint8_t color) { command("color %d\n", color); }
 void U8G2::setFont(const uint8_t* font) { font_ = font[0]; }
@@ -53,17 +64,32 @@ int U8G2::getAscent() {
   return ascents[font_];
 }
 
+// The same sum as u8g2_string_width().
 int U8G2::getStrWidth(const char* text) {
-  if (font_ == kDigitFont) return kDigitWidth * static_cast<int>(std::strlen(text));
-  double width = 0;
-  for (; *text != '\0'; ++text) width += g_char_w[font_][static_cast<unsigned char>(*text) & 127];
-  return static_cast<int>(width + 0.5);
+  const LetterWidth* first = nullptr;
+  const LetterWidth* last = nullptr;
+  int width = 0;
+  int step = 0;
+  for (; *text != '\0'; ++text) {
+    const LetterWidth& letter = kLetterWidths[font_][static_cast<unsigned char>(*text)];
+    step = letter.step;
+    if (letter.columns < 0) continue;
+    if (first == nullptr) first = &letter;
+    last = &letter;
+    width += step;
+  }
+  if (last == nullptr || last->columns == 0) return width;
+  return width - step + last->columns + last->start + std::max(0, first->start);
 }
 
 int U8G2::drawStr(int x, int y, const char* text) {
   command("str %d %d %d %s\n", x, y, font_, text);
   drawn_.append(text).append("\n");
-  return getStrWidth(text);
+  const int width = getStrWidth(text);
+  const std::size_t length = std::strlen(text);
+  const bool endsInDots = length >= 3 && std::strcmp(text + length - 3, "...") == 0;
+  if (endsInDots || x < 0 || x + width > kDisplayWidth) hostCutTexts().insert(text);
+  return width;
 }
 
 void U8G2::drawBox(int x, int y, int width, int height) { command("box %d %d %d %d\n", x, y, width, height); }
