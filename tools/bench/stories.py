@@ -21,12 +21,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from measure import BATTERY_FULL_MV, BATTERY_PIN  # noqa: E402
 from pc import LABEL_SCAN, Pc  # noqa: E402
-from scanner import Scanner, ScannerError  # noqa: E402
+from scanner import BAD_RESETS, Scanner, ScannerError, use_platformio_python  # noqa: E402
 
 # In us. A finger can be on a key for only 100 ms, and the scanner has to see it twice, 20 ms apart.
 LONGEST_LOOP = 60000
-# esp_reset_reason() of a crash, the watchdogs and a supply that broke down.
-BAD_RESETS = {4: "crash", 5: "watchdog", 6: "watchdog", 7: "watchdog", 9: "brownout"}
 
 
 class Story:
@@ -253,11 +251,13 @@ def main():
         print(f"memory at first {memory}\nmemory at last  {scanner.memory()}\nthe least        {story.least_memory}")
         if problems:
             sys.exit("\n".join(problems))
-        print("Every scan is booked once.")
+        print(f"{len(story.stored) + len(story.maybe)} scans and {sum(story.done.values()) - story.done['nothing']} disturbances, "
+              "none lost or booked twice")
     finally:
         scanner.close()
         pc.close()
 
 
 if __name__ == "__main__":
+    use_platformio_python()
     main()

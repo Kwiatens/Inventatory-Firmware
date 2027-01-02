@@ -27,6 +27,7 @@ python3 tools/bench/install.py install --copy flash.bin
 python3 tools/bench/install.py pair --copy flash.bin --token-file token
 python3 tools/bench/measure.py --token-file token --save before.json
 python3 tools/bench/measure_queue.py --token-file token --scans 128
+python3 tools/bench/checks.py --token-file token starts --times 50
 python3 tools/bench/stories.py --token-file token --scans 500
 python3 tools/bench/install.py restore
 ```
@@ -37,6 +38,9 @@ stays where it is.
 `stories.py` scans parts while it resets the scanner, switches it off, cuts the Wi-Fi or makes the PC slow, in random
 order. At the end every scan has to be booked once. Run it before a release and after every change to the queue, the
 network or the scanner module.
+
+`checks.py` has eight more, and `checks.py --help` lists them: starts, a stuck battery reading, a wrong Wi-Fi channel,
+lost packets, standby, two PCs, quick taps and the memory.
 
 `updates.py` updates the scanner over Wi-Fi and disturbs that too. It needs a signing key, so make one only for this, and
 give it to the bench builds without putting it into a file of the repository:

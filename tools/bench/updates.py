@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pc import Pc  # noqa: E402
 import sign_firmware as sf  # noqa: E402  (in tools/, which pc.py adds to the path)
-from scanner import Scanner, ScannerError  # noqa: E402
+from scanner import Scanner, ScannerError, use_platformio_python  # noqa: E402
 from stories import Story  # noqa: E402
 
 # A new version is confirmed after 30 s without a problem. A restart before that brings the old one back.
@@ -106,11 +106,13 @@ class Updates:
         time.sleep(0.5)
         self.expect_version(old, "after a reset in the first seconds")
 
-    def confirmed(self, package, wanted):
-        self.start(package)
-        self.wait_for_share(1)
-        self.pc.package = None
-        time.sleep(3)
+    def confirmed(self, package, wanted, old):
+        # After lost Wi-Fi it may have gone on by itself and be there already.
+        if self.version() == old:
+            self.start(package)
+            self.wait_for_share(1)
+            self.pc.package = None
+            time.sleep(3)
         self.expect_version(wanted, "after the update")
         time.sleep(CONFIRMED_AFTER)
         self.scanner.reset()
@@ -145,20 +147,20 @@ def main():
             print(f"{old} to {new['version']}", flush=True)
             for _ in range(options.rounds):
                 updates.interrupted(package, old, "reset")
+            updates.whole(package, new["version"], old)
             updates.interrupted(package, old, "lost Wi-Fi")
-            if updates.version() == old:
-                updates.whole(package, new["version"], old)
-                updates.confirmed(package, new["version"])
+            updates.confirmed(package, new["version"], old)
         pc.package = None
         problems = updates.problems + updates.story.check()
         print(f"{len(updates.story.stored)} scans waited through it, {len(pc.booked)} booked")
         if problems:
             sys.exit("\n".join(problems))
-        print("Every scan is booked once.")
+        print(f"{len(options.image)} updates with resets and lost Wi-Fi, {len(updates.story.stored)} waiting scans booked")
     finally:
         scanner.close()
         pc.close()
 
 
 if __name__ == "__main__":
+    use_platformio_python()
     main()

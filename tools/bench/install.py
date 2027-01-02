@@ -20,7 +20,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from scanner import Scanner, find_port
+from scanner import Scanner, find_port, use_platformio_python
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / ".pio/build/bench"
@@ -203,4 +203,5 @@ def main():
 
 
 if __name__ == "__main__":
+    use_platformio_python()
     main()
