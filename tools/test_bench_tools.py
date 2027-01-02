@@ -11,10 +11,12 @@ import hashlib
 import io
 import json
 import re
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -23,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools/bench"))
 sys.path.insert(0, str(ROOT / "tools"))
 import install  # noqa: E402
+import inventatory  # noqa: E402
 import measure  # noqa: E402
 import pc  # noqa: E402
 import round as cable_round  # noqa: E402
@@ -350,13 +353,44 @@ class RoundTest(unittest.TestCase):
             self.assertEqual("FAILED", cable_round.run_step(step, Path(folder) / "wrong.txt", [])[0])
 
     def test_every_step_is_a_script_that_knows_its_options(self):
-        for length in ("quick", "full"):
-            for step in cable_round.steps(length):
+        for length, more in (("quick", []), ("full", [cable_round.pairing(ROOT)])):
+            for step in cable_round.steps(length) + more:
                 script, *more = map(str, step.command)
                 with self.subTest(step.name):
                     # Without a token each script stops at its options, and names nothing else it doesn't know.
                     done = subprocess.run([sys.executable, ROOT / "tools/bench" / script, *more], capture_output=True, text=True)
                     self.assertIn("the following arguments are required: --token-file", done.stderr)
+
+
+    def test_the_real_app_gets_only_the_tests_that_it_can_take_part_in(self):
+        def names(length, only=None, checkout=None):
+            return [step.name for step in cable_round.chosen_steps(length, only, checkout)]
+        self.assertEqual(names("full")[-1], "updates")
+        self.assertNotIn("updates", names("quick"))
+        self.assertEqual(["starts", "queue", "speed", "quick-taps", "reset-while-storing", "stories"],
+                         names("quick", checkout=ROOT))
+        self.assertEqual("pairing", names("full", checkout=ROOT)[-1])
+        self.assertEqual(["speed"], names("quick", ["speed"]))
+        with self.assertRaises(SystemExit):
+            names("quick", ["pairing"])
+
+
+class RelayTest(unittest.TestCase):
+    def test_a_message_that_comes_in_pieces_stays_whole(self):
+        head, body = b"POST /x HTTP/1.1\r\nContent-Length: 5\r\n\r\n", b"12345"
+        for cut in range(1, len(head + body)):
+            sender, receiver = socket.socketpair()
+            with sender, receiver:
+                sender.sendall((head + body)[:cut])
+                threading.Timer(0.001, sender.sendall, [(head + body)[cut:]]).start()
+                self.assertEqual((head, body), inventatory.Inventatory._message(receiver))
+
+    def test_a_message_that_breaks_off_is_none(self):
+        sender, receiver = socket.socketpair()
+        with receiver:
+            sender.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n123")
+            sender.close()
+            self.assertIsNone(inventatory.Inventatory._message(receiver))
 
 
 class LimitsTest(unittest.TestCase):

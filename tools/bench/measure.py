@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pc import LABEL_SCAN, Pc  # noqa: E402
+from pc import LABEL_SCAN, add_pc_options, open_pc  # noqa: E402
 from scanner import Scanner, ScannerError, passed, use_platformio_python  # noqa: E402
 
 BATTERY_PIN = 1
@@ -163,7 +163,8 @@ class Bench:
             shown.append(next(ms for ms, text in story if "|Cancel" not in text and f"|{amount}|" in text))
             while len(self.pc.booked) == before and time.monotonic() - pressed < 10:
                 time.sleep(0.002)
-            booked.append((self.pc.last_booked_at - pressed) * 1000)
+            if self.pc.last_booked_at is not None:
+                booked.append((self.pc.last_booked_at - pressed) * 1000)
             if len(self.pc.booked) != before + 1 or next(reversed(self.pc.booked.values())) != wanted:
                 raise ScannerError(f"{wanted} was not booked once: {list(self.pc.booked.values())[before:]}")
         return shown, booked
@@ -195,7 +196,8 @@ def measure(bench, times):
     yield "key to screen, ms", summary(bench.key_to_screen(times))
     shown, booked = bench.scan_to_result(times)
     yield "A to amount on screen, ms", summary(shown)
-    yield "A to booked on the PC, ms", summary(booked)
+    if booked:
+        yield "A to booked on the PC, ms", summary(booked)
     totals, requests, connects = bench.at_rest(60)
     yield "request at rest, ms", summary(requests)
     yield "connect at rest, ms", summary(connects)
@@ -217,14 +219,14 @@ def too_slow(result):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--token-file", required=True, type=Path)
+    add_pc_options(parser)
     parser.add_argument("--port")
     parser.add_argument("--times", type=int, default=20)
     parser.add_argument("--save", type=Path)
     parser.add_argument("--compare", type=Path)
     options = parser.parse_args()
 
-    pc = Pc(options.token_file.read_text().strip())
+    pc = open_pc(options)
     pc.names = {"1234": "Resistor 10k"}
     pc.announce()
     scanner = Scanner(options.port)

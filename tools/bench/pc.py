@@ -26,8 +26,31 @@ RESULTS_PER_ANSWER = 4
 LABEL_SCAN = "inventory.adjust"
 
 
-class Pc:
+class Announced:
+    """Something that the scanner can find in the network."""
+
+    def __init__(self):
+        self.port = None
+        self._announcement = None
+
+    def announce(self, name="Inventatory bench"):
+        """Lets the scanner find it."""
+        self._announcement = subprocess.Popen(
+            ["avahi-publish-service", name, SERVICE, str(self.port)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Without this it goes on after a script that failed, and the next one sees two PCs.
+        atexit.register(self._announcement.terminate)
+
+    def hide(self):
+        if self._announcement:
+            self._announcement.terminate()
+            self._announcement.wait()
+            self._announcement = None
+
+
+class Pc(Announced):
     def __init__(self, token, port=0):
+        super().__init__()
         self.token = token
         self.lock = threading.Lock()
         self.names = {}
@@ -53,23 +76,8 @@ class Pc:
 
         self._listener = socket.create_server(("0.0.0.0", port))
         self.port = self._listener.getsockname()[1]
-        self._announcement = None
         self._open = True
         threading.Thread(target=self._serve, daemon=True).start()
-
-    def announce(self, name="Inventatory bench"):
-        """Lets the scanner find it."""
-        self._announcement = subprocess.Popen(
-            ["avahi-publish-service", name, SERVICE, str(self.port)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        # Without this it goes on after a script that failed, and the next one sees two PCs.
-        atexit.register(self._announcement.terminate)
-
-    def hide(self):
-        if self._announcement:
-            self._announcement.terminate()
-            self._announcement.wait()
-            self._announcement = None
 
     def close(self):
         self._open = False
@@ -196,3 +204,18 @@ class Pc:
             if name:
                 reply["lookupResult"]["itemName"] = name
         return reply
+
+
+def add_pc_options(parser):
+    parser.add_argument("--token-file", required=True, type=Path)
+    parser.add_argument("--inventatory", type=Path, metavar="FOLDER",
+                        help="use the real app and a test inventory. The folder holds inventatory and inventatory_sample")
+
+
+def open_pc(options):
+    """The test PC, or the real app behind the same controls."""
+    token = options.token_file.read_text().strip()
+    if options.inventatory is None:
+        return Pc(token)
+    from inventatory import Inventatory
+    return Inventatory(token, options.inventatory)

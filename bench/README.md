@@ -46,6 +46,21 @@ first, or you do it yourself with `tools/bench/install.py restore`.
 When the scanner hangs or starts again and again, the round stops and says so, because the tests after it would only fail
 too. `--only starts` runs one test.
 
+### With the real Inventatory
+
+```sh
+python3 tools/bench/round.py quick --inventatory ../Inventatory-Software
+```
+
+This builds the app from that checkout and runs it out of sight with a test inventory, its own settings and its own
+keyring. `stories` also kills the app while scans are on the way, and `full` pairs the scanner over Bluetooth 5 times. It
+needs `gnome-keyring-daemon`, `secret-tool` and `dbus-run-session`, and what the app needs to build.
+
+It leaves out the tests where the app makes no difference (`stuck-reading`, `wrong-channel`, `wifi`, `standby`, `two-pcs`
+and `memory`) and `updates`, because the app only offers firmware that I have signed.
+
+Run it after a change to the scanner part of the app, too.
+
 ## One tool at a time
 
 `round.py` only puts these together. Each one explains itself with `--help`.
