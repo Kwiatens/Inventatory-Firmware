@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from measure import BATTERY_FULL_MV, BATTERY_PIN  # noqa: E402
-from pc import LABEL_SCAN, Pc  # noqa: E402
+from pc import LABEL_SCAN, add_pc_options, open_pc  # noqa: E402
 from scanner import BAD_RESETS, Scanner, ScannerError, use_platformio_python  # noqa: E402
 
 # In us. A finger can be on a key for only 100 ms, and the scanner has to see it twice, 20 ms apart.
@@ -143,6 +143,13 @@ class Story:
     def lost_answers(self):
         self._trouble(lose_answers=True)
 
+    def restart_pc(self):
+        """Inventatory crashes while scans are on the way, and somebody starts it again."""
+        for _ in range(self.random.randint(1, 4)):
+            self.book(*self.scan())
+        time.sleep(self.random.uniform(0, 0.3))
+        self.pc.restart()
+
     # Around it.
 
     def _see(self, done, limit):
@@ -193,13 +200,23 @@ class Story:
             uptime = int(self.scanner.hello()["uptime"])
             getattr(self, kind.replace("-", "_"))()
             self.done[kind] += 1
-            if kind in ("nothing", "standby", "lost-wifi", "silent-pc", "slow-pc", "lost-answers"):
+            if kind in ("nothing", "standby", "lost-wifi", "silent-pc", "slow-pc", "lost-answers", "restart-pc"):
                 if int(self.scanner.hello()["uptime"]) < uptime:
                     self.problems.append(f"it restarted by itself during {kind}")
             if sum(self.done.values()) % 25 == 0:
                 print(f"{len(self.stored)} stored, {len(self.maybe)} maybe, {len(self.pc.booked)} booked, "
                       f"{dict(self.done)}", flush=True)
         self._note_memory()
+
+    def scene(self):
+        """What there is to see when it can't go on."""
+        now = time.monotonic()
+        lines = [f"{at - now:7.1f} s  {line}" for at, line in self.scanner.log[-40:]]
+        try:
+            lines += [f"screen: {self.scanner.text()}", f"{self.scanner.hello()}", f"waiting on the PC: {self.pc.waiting}"]
+        except ScannerError as error:
+            lines.append(str(error))
+        return "\n".join(["", *lines, f"disturbances: {dict(self.done)}", *self.problems])
 
     def check(self):
         """Everything that was stored is there once, and nothing else."""
@@ -212,6 +229,11 @@ class Story:
             stock[code] += amount
             if kind != LABEL_SCAN:
                 self.problems.append(f"{code}: booked as {kind}")
+        totals = collections.Counter()
+        for _, code, amount in self.pc.booked.values():
+            totals[code] += amount
+        if {code: amount for code, amount in totals.items() if amount} != {c: a for c, a in self.pc.stock().items() if a}:
+            self.problems.append("the counts of the parts don't fit what was booked")
         for code, amount in self.stored.items():
             if times[code] != 1 or stock[code] != amount:
                 self.problems.append(f"{code}: booked {times[code]} times, {stock[code]} instead of {amount}")
@@ -225,18 +247,20 @@ class Story:
 
 KINDS = ("nothing", "reset", "reset-while-storing", "restart", "power-off", "standby", "lost-wifi", "silent-pc",
          "slow-pc", "lost-answers")
+# Only with the real app.
+APP_KINDS = (*KINDS, "restart-pc")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--token-file", required=True, type=Path)
+    add_pc_options(parser)
     parser.add_argument("--port")
     parser.add_argument("--scans", type=int, default=100)
-    parser.add_argument("--only", choices=KINDS, action="append")
+    parser.add_argument("--only", choices=APP_KINDS, action="append")
     parser.add_argument("--seed", type=int, default=int(time.time()))
     options = parser.parse_args()
 
-    pc = Pc(options.token_file.read_text().strip())
+    pc = open_pc(options)
     pc.announce()
     scanner = Scanner(options.port)
     story = Story(scanner, pc, options.seed)
@@ -244,7 +268,11 @@ def main():
     try:
         scanner.wait_until_up()
         memory = scanner.memory()
-        story.play(options.scans, options.only or KINDS)
+        try:
+            story.play(options.scans, options.only or (APP_KINDS if options.inventatory else KINDS))
+        except ScannerError as error:
+            print(story.scene(), flush=True)
+            sys.exit(str(error))
         problems = story.check()
         print(f"{len(story.stored)} scans stored, {len(story.maybe)} interrupted, {len(pc.booked) - len(story.old)} booked, "
               f"{len(pc.requests)} requests\n{dict(story.done)}")

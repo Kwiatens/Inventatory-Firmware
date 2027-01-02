@@ -8,6 +8,9 @@
 
     round.py quick      about 15 minutes, after a bigger change
     round.py full       about 3 hours, before a release
+    round.py quick --inventatory ../Inventatory-Software
+
+The last one runs with the real app from that checkout and a test inventory. Your own inventory is never used.
 
 It builds the bench build from this folder, installs it next to the normal firmware, runs the tests against a test PC and
 puts the normal firmware back, also after a failure or Ctrl+C. The pairing and the waiting scans stay on the scanner.
@@ -40,6 +43,9 @@ HOME = Path.home() / ".local/share/inventatory-bench"
 sys.path.insert(0, str(HERE))
 import install  # noqa: E402
 from scanner import BAD_RESETS, Scanner, find_port, use_platformio_python  # noqa: E402
+
+# What doesn't depend on the PC, and the updates, which need a package that the app doesn't trust.
+NOT_WITH_THE_APP = ("stuck-reading", "wrong-channel", "wifi", "standby", "two-pcs", "memory", "updates")
 
 # name: for the table and the file. minutes: it gets stopped after that.
 Step = namedtuple("Step", "name minutes command")
@@ -83,6 +89,10 @@ def say(text):
     """The terminal can be closed in the middle. The round goes on to put the normal firmware back."""
     with contextlib.suppress(OSError):
         print(text, flush=True)
+
+
+def pairing(checkout):
+    return Step("pairing", 15, ["pairing.py", "--copy", HOME / "flash.bin", "--checkout", checkout, "--times", 5])
 
 
 class Round:
@@ -242,6 +252,20 @@ def update_images(folder):
     return Step("updates", 40, ["updates.py", "--key", key, *passphrase, *images])
 
 
+def build_app(checkout):
+    """In a folder of its own, so the checkout stays as it is."""
+    from inventatory import check_programs
+    check_programs()
+    folder = HOME / "inventatory-build"
+    # Without --fresh CMake refuses the folder when the last checkout was another one.
+    for command in (["cmake", "--fresh", "-S", checkout, "-B", folder, "-DCMAKE_BUILD_TYPE=Release"],
+                    ["cmake", "--build", folder, "-j", "4", "--target", "inventatory", "inventatory_sample"]):
+        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if done.returncode:
+            sys.exit(f"{done.stdout[-3000:]}\nInventatory can't be built.")
+    return folder
+
+
 def healthy(seconds):
     """What the scanner's last start came after, if that was a crash in these last seconds. Fails when it doesn't get
     through a start."""
@@ -287,18 +311,34 @@ def stop(*_):
     raise KeyboardInterrupt
 
 
+def chosen_steps(length, only, checkout):
+    """The updates are only a name here, because their images have to be built first."""
+    found = steps(length)
+    if length == "full":
+        found.append(Step("updates", 0, []))
+    if checkout:
+        found = [step for step in found if step.name not in NOT_WITH_THE_APP]
+        if length == "full":
+            found.append(pairing(checkout))
+    names = [step.name for step in found]
+    unknown = set(only or ()) - set(names)
+    if unknown:
+        sys.exit(f"There is no test {', '.join(sorted(unknown))}. There are: {', '.join(names)}")
+    return [step for step in found if not only or step.name in only]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("length", choices=("quick", "full"))
+    parser.add_argument("--inventatory", type=Path, metavar="CHECKOUT", help="use the real app, built from there")
     parser.add_argument("--only", action="append", help="run only this test, can be repeated")
     options = parser.parse_args()
-    names = [step.name for step in steps(options.length)] + (["updates"] if options.length == "full" else [])
-    unknown = set(options.only or []) - set(names)
+    chosen = chosen_steps(options.length, options.only, options.inventatory)
     if shutil.which("avahi-publish-service") is None:
-        sys.exit("avahi-publish-service is missing. Without it the scanner can't find the test PC.")
-    if unknown:
-        sys.exit(f"There is no test {', '.join(unknown)}. There are: {', '.join(names)}")
-    chosen = [step for step in steps(options.length) if not options.only or step.name in options.only]
+        sys.exit("avahi-publish-service is missing. Without it the scanner can't find the PC.")
+    if any(step.name == "pairing" for step in chosen):
+        from pairing import check_computer
+        check_computer()
 
     # A closed terminal must not leave the bench build on the scanner.
     for number in STOPS:
@@ -315,23 +355,28 @@ def main():
     folder = HOME / "results" / f"{datetime.datetime.now():%Y-%m-%d-%H%M}-{options.length}-{commit}"
     folder.mkdir(parents=True)
     print(f"Building {commit} ...", flush=True)
-    # The last one, because it leaves another version on the scanner.
-    if options.length == "full" and (not options.only or "updates" in options.only):
-        chosen.append(update_images(folder))
+    # They stay the last test, because they leave another version on the scanner.
+    if chosen[-1].name == "updates":
+        chosen[-1] = update_images(folder)
     else:
         build()
+    more = ["--token-file", str(token_file())]
+    app = build_app(options.inventatory) if options.inventatory else None
     if not install.is_normal(flash.read(install.TABLE, install.TABLE_BYTES)):
         print("A round was cut off, so the normal firmware comes back first ...", flush=True)
         kept = HOME / "flash.bin"
         install.restore(flash, kept.read_bytes() if kept.exists() else None)
     copy = copy_of(flash)
-    token = token_file()
 
     began = time.monotonic()
-    plan = Round(folder, lambda step, path: run_step(step, path, ["--token-file", str(token)]), healthy)
+
+    def run(step, path):
+        with_app = ["--inventatory", str(app)] if app and step.name != "pairing" else []
+        return run_step(step, path, [*more, *with_app])
+    plan = Round(folder, run, healthy)
     try:
         install.install(flash, copy, install.bench_build())
-        install.pair_with(copy, token.read_text().strip())
+        install.pair_with(copy, token_file().read_text().strip())
         plan.play(chosen)
     except (Exception, SystemExit) as error:
         plan.results.append(Result("the round", "FAILED", 0, str(error)))
@@ -342,7 +387,8 @@ def main():
             signal.signal(number, signal.SIG_IGN)
         say("Putting the normal firmware back ...")
         plan.results.append(put_back(flash, copy))
-        text = f"{commit}, {options.length}, {(time.monotonic() - began) / 60:.0f} minutes\n\n{table(plan.results)}\n"
+        kind = options.length + (" with the real Inventatory" if app else "")
+        text = f"{commit}, {kind}, {(time.monotonic() - began) / 60:.0f} minutes\n\n{table(plan.results)}\n"
         (folder / "table.txt").write_text(text)
         say(f"\n{text}\n{folder}")
     sys.exit(any(result.outcome != "ok" for result in plan.results))

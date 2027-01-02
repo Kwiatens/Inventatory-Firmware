@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from measure import BATTERY_FULL_MV, BATTERY_PIN  # noqa: E402
-from pc import Pc  # noqa: E402
+from pc import Pc, add_pc_options, open_pc  # noqa: E402
 from scanner import BAD_RESETS, Scanner, ScannerError, use_platformio_python  # noqa: E402
 from stories import LONGEST_LOOP, Story  # noqa: E402
 
@@ -252,7 +252,7 @@ class Checks:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--token-file", required=True, type=Path)
+    add_pc_options(parser)
     parser.add_argument("--port")
     parser.add_argument("check", choices=("starts", "stuck-reading", "wrong-channel", "wifi", "standby", "two-pcs",
                                           "quick-taps", "memory"))
@@ -260,7 +260,7 @@ def main():
     parser.add_argument("--seed", type=int, default=int(time.time()))
     options = parser.parse_args()
 
-    pc = Pc(options.token_file.read_text().strip())
+    pc = open_pc(options)
     pc.announce()
     scanner = Scanner(options.port)
     print(f"seed {options.seed}")
