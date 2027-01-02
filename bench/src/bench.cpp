@@ -18,6 +18,7 @@
 #include <esp_sleep.h>
 #include <esp_system.h>
 #include <mdns.h>
+#include <soc/sens_struct.h>
 
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +39,19 @@ std::size_t gHeapUsed = 0;
 
 // The app draws the first number of a new queue at this moment too, before the radio makes it really random.
 uint32_t gRandomAtStart = 0;
+
+// Survives a reset, and holds nonsense after the power was away.
+struct WrongChannel {
+  uint32_t known;
+  int32_t channel;
+};
+constexpr uint32_t kChannelKnown = 0x57C0A11E;
+RTC_NOINIT_ATTR WrongChannel gNextWrongChannel;
+// Says that the next start leaves the battery reading stuck and starts once more.
+constexpr uint32_t kStickReading = 0x57C4ADC0;
+RTC_NOINIT_ATTR uint32_t gStickReading;
+// The channel that Wi-Fi is told until the next start. 0 leaves it alone.
+int32_t gWrongChannel = 0;
 
 Link gLink;
 char gText[2100];
@@ -183,12 +197,16 @@ bool run(const Command& command) {
     return sscanf(arguments, "%d %d", &pin, &millivolts) == 2 && setMillivolts(pin, millivolts);
   }
   if (is("dropwifi")) return WiFi.disconnect();
+  if (is("wrongchannel")) {
+    gNextWrongChannel = {kChannelKnown, static_cast<int32_t>(std::strtol(arguments, nullptr, 10))};
+    return gNextWrongChannel.channel >= 1 && gNextWrongChannel.channel <= 13;
+  }
   if (is("wakeafter")) {
     const uint64_t ms = std::strtoul(arguments, nullptr, 10);
     return ms > 0 && esp_sleep_enable_timer_wakeup(ms * 1000) == ESP_OK;
   }
   if (is("pair")) return pair(arguments);
-  return is("restart") || is("crash");
+  return is("restart") || is("crash") || is("stickreading");
 }
 
 void serve(void*) {
@@ -203,7 +221,9 @@ void serve(void*) {
         strlcpy(lastId, command.id, sizeof(lastId));
       }
       gLink.reply(command.id, done, gText);
-      if (std::strcmp(command.name, "restart") == 0) {
+      const bool stick = std::strcmp(command.name, "stickreading") == 0;
+      if (stick || std::strcmp(command.name, "restart") == 0) {
+        if (stick) gStickReading = kStickReading;
         Serial.flush();
         ESP.restart();
       }
@@ -234,6 +254,12 @@ extern "C" {
 
 // Runs before Serial.begin(), which keeps buffers that are already there.
 void initVariant() {
+  if (bench::gStickReading == bench::kStickReading) {
+    bench::gStickReading = 0;
+    // What a reset leaves behind when it hits the chip between two readings of the battery.
+    SENS.sar_peri_reset_conf.saradc_reset = 1;
+    esp_restart();
+  }
   const std::size_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   Serial.setTxBufferSize(bench::kUsbSendBytes);
   Serial.setRxBufferSize(bench::kUsbReceiveBytes);
@@ -243,6 +269,8 @@ void initVariant() {
 void __real__ZN16inventatory_scan18InventatoryScanApp5beginEv(InventatoryScanApp* app);
 void __wrap__ZN16inventatory_scan18InventatoryScanApp5beginEv(InventatoryScanApp* app) {
   bench::gRandomAtStart = esp_random();
+  if (bench::gNextWrongChannel.known == bench::kChannelKnown) bench::gWrongChannel = bench::gNextWrongChannel.channel;
+  bench::gNextWrongChannel.known = 0;
   bench::start();
   __real__ZN16inventatory_scan18InventatoryScanApp5beginEv(app);
 }
@@ -265,6 +293,14 @@ bool __wrap__ZN16inventatory_scan17InventatoryClient8postSyncERK6StringRiRS1_(In
       __real__ZN16inventatory_scan17InventatoryClient8postSyncERK6StringRiRS1_(client, payload, status, body);
   bench::note(Probe::Request, started, bench::nowUs() - started, answered ? 1 : 0);
   return answered;
+}
+
+wl_status_t __real__ZN12WiFiSTAClass5beginEPKcS1_iPKhb(WiFiSTAClass* wifi, const char* ssid, const char* password,
+                                                       int32_t channel, const uint8_t* bssid, bool connect);
+wl_status_t __wrap__ZN12WiFiSTAClass5beginEPKcS1_iPKhb(WiFiSTAClass* wifi, const char* ssid, const char* password,
+                                                       int32_t channel, const uint8_t* bssid, bool connect) {
+  if (bench::gWrongChannel != 0) channel = bench::gWrongChannel;
+  return __real__ZN12WiFiSTAClass5beginEPKcS1_iPKhb(wifi, ssid, password, channel, bssid, connect);
 }
 
 int __real__ZN10WiFiClient7connectE9IPAddressti(WiFiClient* client, IPAddress ip, uint16_t port, int32_t timeoutMs);

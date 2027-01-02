@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools/bench"))
 sys.path.insert(0, str(ROOT / "tools"))
 import install  # noqa: E402
+import measure  # noqa: E402
 import pc  # noqa: E402
 import scanner  # noqa: E402
 from ota_serve import request_mac  # noqa: E402
@@ -140,7 +141,8 @@ class CopyTest(Nvs):
 
 
 def partition_table(*parts):
-    entries = b"".join(b"\xaa\x50\x01\x02" + struct.pack("<II", start, size) + name.ljust(20, b"\0")
+    entries = b"".join(b"\xaa\x50" + (b"\x00\x10" if name.startswith(b"app") else b"\x01\x02") +
+                       struct.pack("<II", start, size) + name.ljust(20, b"\0")
                        for name, start, size in parts)
     return (entries + b"\xeb\xeb" + b"\xff" * 14 + hashlib.md5(entries).digest()).ljust(install.TABLE_BYTES, b"\xff")
 
@@ -224,6 +226,43 @@ class InstallTest(Nvs):
             flash.breaks_after = None
             install.restore(flash, None)
             self.assertEqual(copy, bytes(flash.content))
+
+
+class FakeScanner(scanner.Scanner):
+    """Answers hello with these uptimes, one after the other. None is silence."""
+
+    def __init__(self, uptimes, starts):
+        self.uptimes = list(uptimes)
+        self.log = [(0, "Inventatory Scanner R1 booting")] * starts
+
+    def hello(self):
+        uptime = self.uptimes.pop(0) if len(self.uptimes) > 1 else self.uptimes[0]
+        if uptime is None:
+            raise scanner.ScannerError("no answer")
+        return {"uptime": str(uptime)}
+
+
+class HealthTest(unittest.TestCase):
+    def test_a_scanner_that_gets_through_its_start_is_healthy(self):
+        FakeScanner([None, 300, 900, 8100], 1).check_health(5)
+
+    def test_one_that_answers_in_the_middle_of_every_start_is_not(self):
+        with self.assertRaisesRegex(scanner.ScannerError, "again and again, 3 times"):
+            FakeScanner([None, 300, None, 200, 400, None], 3).check_health(1.5)
+
+    def test_one_that_never_answers_is_not(self):
+        with self.assertRaisesRegex(scanner.ScannerError, "said nothing"):
+            FakeScanner([None], 0).check_health(0.5)
+
+
+class LimitsTest(unittest.TestCase):
+    GOOD = {"label to screen, ms": {"n": 10, "worst": 21, "lost": 0}, "bag to screen, ms": {"n": 10, "worst": 16, "lost": 0},
+            "A to amount on screen, ms": {"n": 5, "worst": 195}}
+
+    def test_a_lost_label_and_a_slow_screen_fail(self):
+        self.assertEqual([], measure.too_slow(self.GOOD))
+        self.assertEqual(1, len(measure.too_slow({**self.GOOD, "bag to screen, ms": {"n": 9, "worst": 16, "lost": 1}})))
+        self.assertEqual(1, len(measure.too_slow({**self.GOOD, "label to screen, ms": {"n": 10, "worst": 101, "lost": 0}})))
 
 
 if __name__ == "__main__":

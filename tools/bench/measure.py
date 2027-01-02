@@ -5,6 +5,8 @@
 
     measure.py --token-file token --save before.json
     measure.py --token-file token --compare before.json
+
+It fails when something is slower than the targets in LIMITS.
 """
 
 import argparse
@@ -17,10 +19,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pc import LABEL_SCAN, Pc  # noqa: E402
-from scanner import Scanner, ScannerError, passed  # noqa: E402
+from scanner import Scanner, ScannerError, passed, use_platformio_python  # noqa: E402
 
 BATTERY_PIN = 1
 BATTERY_FULL_MV = 2000  # half of the cell's voltage
+
+# The worst one of all may not be over it.
+LIMITS = {"label to screen, ms": 100, "bag to screen, ms": 100, "A to amount on screen, ms": 1000}
 
 # As long as the label on a real DigiKey bag.
 BAG = ("[)>\x1e06\x1dP311-10.0KHRCT-ND\x1d1PRC0603FR-0710KL\x1dK\x1d1K76543210\x1d10K87654321\x1d11K1\x1d4LTW\x1dQ100"
@@ -202,6 +207,14 @@ def measure(bench, times):
     yield "memory", bench.scanner.memory()
 
 
+def too_slow(result):
+    problems = [f"{name}: {result[name]['worst']}, and {limit} is the limit" for name, limit in LIMITS.items()
+                if result[name].get("worst", 0) > limit]
+    problems += [f"{name}: {values['lost']} of {values['n'] + values['lost']} got lost" for name, values in result.items()
+                 if "to screen" in name and values.get("lost")]
+    return problems
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--token-file", required=True, type=Path)
@@ -236,10 +249,15 @@ def main():
             sys.exit("A scan arrived twice.")
         if options.save:
             options.save.write_text(json.dumps({"commit": commit, "values": result}, indent=1))
+        if too_slow(result):
+            sys.exit("\n".join(too_slow(result)))
+        print(f"label on the screen after {result['label to screen, ms']['median']:.0f} ms, "
+              f"the result after {result['A to amount on screen, ms']['median']:.0f} ms, no label lost")
     finally:
         scanner.close()
         pc.close()
 
 
 if __name__ == "__main__":
+    use_platformio_python()
     main()

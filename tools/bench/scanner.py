@@ -6,13 +6,22 @@ import binascii
 import collections
 import contextlib
 import glob
+import importlib.util
+import os
+import sys
 import threading
 import time
+from pathlib import Path
 
 LINE_START = 0x01
 
 # The same order as Probe in bench/src/bench_meter.h.
 PROBES = ("label", "keys", "loop", "frame", "request", "connect", "discovery", "counter", "flash")
+
+# esp_reset_reason() of a crash, the watchdogs and a supply that broke down.
+BAD_RESETS = {4: "crash", 5: "watchdog", 6: "watchdog", 7: "watchdog", 9: "brownout"}
+# A start that has come this far doesn't hang any more.
+HEALTHY_UPTIME_MS = 8000
 
 Event = collections.namedtuple("Event", "probe started took detail")
 Total = collections.namedtuple("Total", "count sum longest")
@@ -55,6 +64,13 @@ class LineSplitter:
         return answers, lines
 
 
+def use_platformio_python():
+    """It brings pyserial along, which Python alone doesn't have."""
+    python = Path.home() / ".platformio/penv/bin/python"
+    if importlib.util.find_spec("serial") is None and python.exists():
+        os.execv(python, [str(python), *sys.argv])
+
+
 def find_port():
     """Its number changes when the scanner was off. The name under by-id doesn't."""
     ports = glob.glob("/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*")
@@ -67,7 +83,8 @@ class Scanner:
     def __init__(self, port=None):
         import serial  # only needed with a real scanner
 
-        self.port = serial.Serial(port or find_port(), 115200, timeout=0.01)
+        # A chip that hangs takes nothing, and a write without a limit would wait for it for ever.
+        self.port = serial.Serial(port or find_port(), 115200, timeout=0.01, write_timeout=1)
         self.log = []
         self._splitter = LineSplitter()
         self._answers = {}
@@ -193,11 +210,20 @@ class Scanner:
         self.ask(f"pair {ssid.encode().hex()} {password.encode().hex()} {token}", wait=3, tries=1)
         self.restart()
 
+    def _ask_for_the_last_time(self, command):
+        with contextlib.suppress(ScannerError):
+            self.ask(command, tries=1)
+
     def restart(self):
-        try:
-            self.ask("restart", tries=1)
-        except ScannerError:
-            pass
+        self._ask_for_the_last_time("restart")
+
+    def restart_with_stuck_reading(self):
+        """Like a reset that hits the chip between two readings of the battery."""
+        self._ask_for_the_last_time("stickreading")
+
+    def tell_wrong_channel(self, channel):
+        """The next start looks for the Wi-Fi there first, as if the router had moved."""
+        self.ask(f"wrongchannel {channel}")
 
     def power_off(self, off_ms):
         """Holds * until it's off. Nobody is there to press * again, so a timer wakes it."""
@@ -224,6 +250,20 @@ class Scanner:
             except ScannerError:
                 continue
         raise ScannerError("the scanner did not start")
+
+    def check_health(self, limit=30.0):
+        """Fails when it can't get through a start, or starts again and again."""
+        end, answered = time.monotonic() + limit, False
+        while time.monotonic() < end:
+            with contextlib.suppress(ScannerError):
+                if int(self.hello()["uptime"]) >= HEALTHY_UPTIME_MS:
+                    return
+                answered = True
+            time.sleep(0.2)
+        starts = sum("R1 booting" in line for _, line in self.log)
+        if answered or starts > 1:
+            raise ScannerError(f"the scanner starts again and again, {starts} times in {limit:.0f} s")
+        raise ScannerError(f"the scanner said nothing for {limit:.0f} s")
 
 
 def passed(later, earlier):

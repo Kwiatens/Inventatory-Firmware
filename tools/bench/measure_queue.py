@@ -15,7 +15,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from measure import BATTERY_FULL_MV, BATTERY_PIN  # noqa: E402
 from pc import LABEL_SCAN, Pc  # noqa: E402
-from scanner import Scanner, ScannerError  # noqa: E402
+from scanner import Scanner, ScannerError, use_platformio_python  # noqa: E402
+
+# For 128 scans, from the first request on.
+MOST_SECONDS = 60.0
 
 
 def wait(done, limit, what):
@@ -81,11 +84,14 @@ def main():
         kinds = {kind for kind, _, _ in pc.booked.values()}
         if len(pc.booked) != options.scans or kinds != {LABEL_SCAN} or pc.stock() != dict(wanted) or pc.problems:
             sys.exit(f"Wrong stock or refused requests: {pc.problems[:5]}")
-        print("The stock is right.")
+        if booked - first > MOST_SECONDS:
+            sys.exit(f"It took {booked - first:.0f} s, and {MOST_SECONDS:.0f} s is the limit.")
+        print(f"{options.scans} waiting scans booked in {booked - first:.1f} s, the stock is right")
     finally:
         scanner.close()
         pc.close()
 
 
 if __name__ == "__main__":
+    use_platformio_python()
     main()

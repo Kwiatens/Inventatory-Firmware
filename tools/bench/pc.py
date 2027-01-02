@@ -37,6 +37,8 @@ class Pc:
         self.results = collections.deque()
         self.last_counter = 0
         self.requests = []
+        # Where the scanner is in the network.
+        self.scanner_address = None
         # How many scans the scanner still had when it sent its last request.
         self.waiting = None
         self.problems = []
@@ -55,19 +57,23 @@ class Pc:
         self._open = True
         threading.Thread(target=self._serve, daemon=True).start()
 
-    def announce(self):
+    def announce(self, name="Inventatory bench"):
         """Lets the scanner find it."""
         self._announcement = subprocess.Popen(
-            ["avahi-publish-service", "Inventatory bench", SERVICE, str(self.port)],
+            ["avahi-publish-service", name, SERVICE, str(self.port)],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         # Without this it goes on after a script that failed, and the next one sees two PCs.
         atexit.register(self._announcement.terminate)
 
-    def close(self):
-        self._open = False
+    def hide(self):
         if self._announcement:
             self._announcement.terminate()
             self._announcement.wait()
+            self._announcement = None
+
+    def close(self):
+        self._open = False
+        self.hide()
         self._listener.close()
 
     def stock(self):
@@ -80,7 +86,7 @@ class Pc:
     def _serve(self):
         while self._open:
             try:
-                connection, _ = self._listener.accept()
+                connection, (self.scanner_address, _) = self._listener.accept()
             except OSError:
                 return
             threading.Thread(target=self._talk, args=(connection,), daemon=True).start()
