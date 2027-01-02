@@ -5,7 +5,8 @@
 #
 #   make -C host-tests test                             build and run
 #   make -C host-tests SANITIZE=address,undefined test  same, with sanitizers
-#   make -C host-tests SANITIZE=thread race-test        the app tests with both cores running at once
+#   make -C host-tests app-test                         only the tests of the whole firmware
+#   make -C host-tests SANITIZE=thread race-test        the same with both cores running at once
 #   make -C host-tests OLD=<checkout> update-test       an update from that version, and back to it
 #
 # Programs:
@@ -84,13 +85,16 @@ OBJS := $(sort $(UNIT_OBJS) $(FIRMWARE_OBJS) $(APP_OBJS) $(OLD_OBJS) $(UPDATE_OB
 CONFIG_KEY   := $(shell printf '%s|%s' '$(CXX)' '$(SANITIZE)' | tr -c 'A-Za-z0-9' '_')
 CONFIG_STAMP := $(BUILD)/config.$(CONFIG_KEY)
 
-.PHONY: test race-test update-test build clean coverage
+.PHONY: test app-test race-test update-test build clean coverage
 
 build: $(BUILD)/host_tests $(BUILD)/app_tests $(BUILD)/nvs_tests
 
 test: build
 	./$(BUILD)/host_tests
 	./$(BUILD)/nvs_tests
+	@$(MAKE) --no-print-directory app-test
+
+app-test: $(BUILD)/app_tests
 	./$(BUILD)/app_tests
 	./$(BUILD)/app_tests --core0-first --reverse
 

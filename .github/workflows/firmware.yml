@@ -129,5 +129,13 @@ jobs:
       - name: Run the whole firmware with both cores at once under ThreadSanitizer
         run: make -C host-tests CXX=clang++ CC=clang BUILD=build/race SANITIZE=thread race-test
 
+      - name: Run the whole firmware as a 32-bit program
+        # On the chip millis() starts again at 0 after 49.7 days, and only a 32-bit program does the same.
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y g++-multilib libssl-dev:i386
+          make -C host-tests CXX="g++ -m32" CC="gcc -m32" BUILD=build/32 app-test
+
       - name: Report host line coverage
         run: make -C host-tests coverage
