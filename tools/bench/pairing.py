@@ -85,6 +85,7 @@ class Pairing:
         done = subprocess.run([self.program], input=lines, capture_output=True, text=True, timeout=150)
         if "found after" not in done.stdout:
             raise ScannerError("this computer's Bluetooth didn't find the scanner")
+        self.said = done.stdout.splitlines()[-1]
         return done.returncode == 0
 
     def ask_for_a_code(self):
@@ -113,7 +114,9 @@ class Pairing:
             time.sleep(3)
             code = self.code_on_screen()
         if not self.send(code, token):
-            raise ScannerError("the pairing failed")
+            seen = [line for _, line in self.scanner.log[-25:]]
+            print("\n".join(seen), flush=True)
+            raise ScannerError(f"the pairing failed. The computer says: {self.said}")
         # Like Inventatory, which makes a new key each time and starts to count the requests again.
         self.pc.token, self.pc.last_counter, self.pc.silent = token, 0, False
         self.scanner.wait_for_text("PC connected", 60)
