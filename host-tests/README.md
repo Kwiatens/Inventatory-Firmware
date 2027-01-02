@@ -66,8 +66,7 @@ starts again at 0. Only a 32-bit build of the tests shows what happens then. On 
 `g++-multilib` and `libssl-dev:i386`:
 
 ```sh
-make -C host-tests CXX="g++ -m32" CC="gcc -m32" BUILD=build/32 build/32/app_tests
-host-tests/build/32/app_tests
+make -C host-tests CXX="g++ -m32" CC="gcc -m32" BUILD=build/32 app-test
 ```
 
 ## Comparing two versions
@@ -161,7 +160,7 @@ defect is fixed. Do not weaken an assertion to make a defect pass.
 ## Limits
 
 - The shims are stand-ins, not the real libraries. They do not reproduce flash wear. The
-  ESP32's 32-bit `unsigned long` shows only in the 32-bit build above, which CI does not run.
+  ESP32's 32-bit `unsigned long` shows only in the 32-bit build above.
   Rules about time in `include/` use `uint32_t`, so they behave the same everywhere.
 - The suite does not replace the on-board run (`pio test -e waveshare_esp32s3_nano_usb`),
   which is still required before a hardware release.
