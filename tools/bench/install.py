@@ -13,6 +13,7 @@ the normal partition table is kept in flash too. It's for the day when more than
 """
 
 import argparse
+import contextlib
 import hashlib
 import struct
 import subprocess
@@ -20,7 +21,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from scanner import Scanner, find_port, use_platformio_python
+from scanner import Scanner, ScannerError, find_port, use_platformio_python
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / ".pio/build/bench"
@@ -35,6 +36,10 @@ BENCH_DATA_BYTES = 0x50000
 # Where the normal partition table waits for its return.
 KEPT_TABLE = 0x760000
 BENCH_APP = 0x800000
+
+# SENS_SAR_PERI_RESET_CONF_REG, and the bit in it that holds the voltage meter in reset.
+METER_RESET = 0x60008908
+METER_RESET_BIT = 0x40000000
 
 NVS = 0x9000
 NVS_BYTES = 0x5000
@@ -82,6 +87,12 @@ def areas(table):
     return None
 
 
+def app_slots(table):
+    """Where the firmware slots of a good table start."""
+    return [struct.unpack("<I", table[offset + 4:offset + 8])[0] for offset in range(0, len(table), 32)
+            if table[offset:offset + 3] == b"\xaa\x50\x00"]
+
+
 def is_normal(table):
     parts = areas(table)
     return parts is not None and max(end for _, end in parts) <= BENCH_START
@@ -92,14 +103,40 @@ def is_bench(table):
     return parts is not None and min(start for start, _ in parts) >= BENCH_START
 
 
+class FlashError(Exception):
+    pass
+
+
 class Flash:
     def __init__(self, port):
         self.port = port
 
     def _esptool(self, *arguments):
-        subprocess.run([PLATFORMIO / "penv/bin/python", PLATFORMIO / "packages/tool-esptoolpy/esptool.py",
-                        "--chip", "esp32s3", "--port", self.port, "--baud", "921600", *map(str, arguments)],
-                       check=True, stdout=subprocess.DEVNULL)
+        command = [PLATFORMIO / "penv/bin/python", PLATFORMIO / "packages/tool-esptoolpy/esptool.py",
+                   "--chip", "esp32s3", "--port", self.port, "--baud", "921600", *map(str, arguments)]
+        for more_tries in (3, 2, 1, 0):
+            done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+            if done.returncode == 0:
+                return
+            if more_tries:
+                self._reset_by_debug_port()
+        raise FlashError(f"esptool can't reach the scanner: {done.stdout.strip()[-300:]}")
+
+    def _reset_by_debug_port(self):
+        """A scanner that hangs at every start sometimes stays in reset when esptool pulls the reset pin. Only the debug
+        port gets it out, together with one more pull. PlatformIO downloads OpenOCD if it isn't there."""
+        # `timeout` ends OpenOCD itself and not only PlatformIO in front of it. The download may take longer.
+        subprocess.run([PLATFORMIO / "penv/bin/pio", "pkg", "exec", "-p", "platformio/tool-openocd-esp32", "--",
+                        "timeout", "-k", "5", "30", "openocd", "-f", "board/esp32s3-builtin.cfg",
+                        "-c", "init; catch {reset run}; shutdown"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        import serial
+        with contextlib.suppress(OSError):
+            port = serial.Serial()
+            port.port = self.port
+            # To open it like this pulls the reset pin.
+            port.dtr = port.rts = False
+            port.open()
+            port.close()
 
     def read(self, start, count):
         with tempfile.TemporaryDirectory() as folder:
@@ -119,6 +156,18 @@ class Flash:
     def erase(self, start, count):
         self._esptool("erase_region", hex(start), hex(count))
 
+    def free_battery_reading(self):
+        """A reset between two readings can leave it stuck, and then a firmware before 0.2.13 hangs at every start."""
+        self._esptool("write_mem", hex(METER_RESET), "0", hex(METER_RESET_BIT))
+
+
+def pairing_of(flash):
+    """Says which scanner it is. It's never shown."""
+    pairing = setup_values(b"\xff" * NVS + flash.read(NVS, NVS_BYTES), ("token",))
+    if not pairing:
+        sys.exit("The scanner isn't paired. Pair it with Inventatory first. Nothing was written.")
+    return pairing
+
 
 def check_copy(flash, copy):
     """Ends the script when it isn't a full copy of this scanner."""
@@ -126,9 +175,8 @@ def check_copy(flash, copy):
         sys.exit("This is not a full copy of a scanner with its normal firmware. Nothing was written.")
     if copy[BENCH_START:].strip(b"\xff"):
         sys.exit("The scanner uses the area of the bench build for something else. Nothing was written.")
-    # The bench build leaves the pairing where it was, so both have the same one. It's never shown.
-    here = b"\xff" * NVS + flash.read(NVS, NVS_BYTES)
-    if setup_values(here, ("token",)) != setup_values(copy, ("token",)):
+    # The bench build leaves the pairing where it was, so both have the same one.
+    if pairing_of(flash) != setup_values(copy, ("token",)):
         sys.exit("The copy is from another scanner, or from before its last pairing. Nothing was written.")
 
 
@@ -164,10 +212,30 @@ def update(flash, copy, build):
 
 def restore(flash, copy):
     """Also after an install or a restore that was cut short."""
+    # First, or the scanner may hang again at each of its starts in here.
+    flash.free_battery_reading()
     if not is_normal(flash.read(TABLE, TABLE_BYTES)):
         flash.write({TABLE: normal_table(flash, copy)})
     # The Wi-Fi password was in there too.
     flash.erase(BENCH_START, FLASH_BYTES - BENCH_START)
+
+
+def bench_build():
+    build = {"app": (BUILD / "firmware.bin").read_bytes(),
+             "table": (BUILD / "partitions.bin").read_bytes().ljust(TABLE_BYTES, b"\xff")}
+    if not is_bench(build["table"]):
+        sys.exit("Build it first: pio run -e bench. Nothing was written.")
+    return build
+
+
+def pair_with(copy, token, port=None):
+    setup = setup_values(copy, ("ssid", "password"))
+    scanner = Scanner(port)
+    try:
+        scanner.wait_until_up()
+        scanner.pair(setup["ssid"], setup["password"], token)
+    finally:
+        scanner.close()
 
 
 def main():
@@ -182,11 +250,7 @@ def main():
     if options.action == "pair":
         if copy is None or options.token_file is None:
             sys.exit("Pairing needs --copy and --token-file.")
-        setup = setup_values(copy, ("ssid", "password"))
-        scanner = Scanner(options.port)
-        scanner.wait_until_up()
-        scanner.pair(setup["ssid"], setup["password"], options.token_file.read_text().strip())
-        scanner.close()
+        pair_with(copy, options.token_file.read_text().strip(), options.port)
         print("The bench build is paired with the test PC.")
         return
     flash = Flash(options.port or find_port())
@@ -194,14 +258,14 @@ def main():
         restore(flash, copy)
         print("The normal firmware starts now.")
         return
-    build = {"app": (BUILD / "firmware.bin").read_bytes(),
-             "table": (BUILD / "partitions.bin").read_bytes().ljust(TABLE_BYTES, b"\xff")}
-    if not is_bench(build["table"]):
-        sys.exit("Build it first: pio run -e bench. Nothing was written.")
+    build = bench_build()
     (install if options.action == "install" else update)(flash, copy, build)
     print("The bench build starts now.")
 
 
 if __name__ == "__main__":
     use_platformio_python()
-    main()
+    try:
+        main()
+    except (FlashError, ScannerError) as error:
+        sys.exit(str(error))

@@ -6,12 +6,17 @@
     python3 -m unittest discover -s tools -p 'test_*.py'
 """
 
+import contextlib
 import hashlib
+import io
 import json
 import re
 import struct
+import subprocess
 import sys
+import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +25,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import install  # noqa: E402
 import measure  # noqa: E402
 import pc  # noqa: E402
+import round as cable_round  # noqa: E402
 import scanner  # noqa: E402
 from ota_serve import request_mac  # noqa: E402
 
@@ -152,6 +158,7 @@ class FakeFlash:
         self.content = bytearray(content)
         # The connection breaks after this many bytes.
         self.breaks_after = None
+        self.freed = False
 
     def read(self, start, count):
         return bytes(self.content[start:start + count])
@@ -167,6 +174,9 @@ class FakeFlash:
 
     def erase(self, start, count):
         self.content[start:start + count] = b"\xff" * count
+
+    def free_battery_reading(self):
+        self.freed = True
 
 
 class InstallTest(Nvs):
@@ -195,6 +205,7 @@ class InstallTest(Nvs):
         install.update(flash, None, self.BUILD)
         install.restore(flash, None)
         self.assertEqual(copy, bytes(flash.content))
+        self.assertTrue(flash.freed)
 
     def test_a_wrong_copy_writes_nothing(self):
         older = partition_table((b"nvs", 0x9000, 0x5000), (b"app0", 0x10000, 0x190000))
@@ -227,6 +238,18 @@ class InstallTest(Nvs):
             install.restore(flash, None)
             self.assertEqual(copy, bytes(flash.content))
 
+    def test_the_version_comes_from_the_slot_that_starts(self):
+        older = partition_table((b"nvs", 0x9000, 0x5000), (b"app0", 0x10000, 0x190000), (b"app1", 0x1A0000, 0x190000))
+        flash = FakeFlash(self.scanner(table=older))
+        for start, version in ((0x10000, b"0.2.8"), (0x1A0000, b"0.2.9")):
+            text = b"\xe9 code IVFWID1;version=" + version + b";product=x"
+            flash.content[start:start + len(text)] = text
+        for numbers, wanted in (((0xFFFFFFFF, 0xFFFFFFFF), "0.2.8"), ((1, 2), "0.2.9"), ((3, 2), "0.2.8")):
+            for index, number in enumerate(numbers):
+                at = cable_round.OTADATA + index * 0x1000
+                flash.content[at:at + 4] = struct.pack("<I", number)
+            self.assertEqual(wanted, cable_round.normal_version(flash))
+
 
 class FakeScanner(scanner.Scanner):
     """Answers hello with these uptimes, one after the other. None is silence."""
@@ -253,6 +276,87 @@ class HealthTest(unittest.TestCase):
     def test_one_that_never_answers_is_not(self):
         with self.assertRaisesRegex(scanner.ScannerError, "said nothing"):
             FakeScanner([None], 0).check_health(0.5)
+
+
+class RoundTest(unittest.TestCase):
+    STEPS = [cable_round.Step(name, 1, []) for name in ("first", "second", "third")]
+
+    def play(self, outcomes, healths):
+        healths = iter(healths)
+
+        def healthy(seconds):
+            health = next(healths)
+            if isinstance(health, str):
+                return health
+            if health is not True:
+                raise health or scanner.ScannerError("the scanner starts again and again")
+        played = cable_round.Round(Path("/nowhere"), lambda step, path: outcomes[step.name], healthy)
+        with contextlib.redirect_stdout(io.StringIO()):
+            played.play(self.STEPS)
+        return [(result.name, result.outcome) for result in played.results]
+
+    def test_it_goes_on_after_a_failed_test(self):
+        outcomes = {"first": ("ok", ""), "second": ("FAILED", "a lost scan"), "third": ("ok", "")}
+        self.assertEqual([("first", "ok"), ("second", "FAILED"), ("third", "ok")],
+                         self.play(outcomes, [True, True, True]))
+
+    def test_it_stops_when_the_scanner_hangs_at_every_start(self):
+        outcomes = {name: ("ok", "") for name in ("first", "second", "third")}
+        self.assertEqual([("first", "ok"), ("second", "FAILED"), ("third", "not run")],
+                         self.play(outcomes, [True, False]))
+
+    def test_a_crash_that_the_test_has_not_seen_fails_it(self):
+        outcomes = {"first": ("ok", ""), "second": ("ok", ""), "third": ("ok", "")}
+        self.assertEqual([("first", "ok"), ("second", "FAILED"), ("third", "ok")],
+                         self.play(outcomes, [True, "crash", True]))
+
+    def test_it_stops_when_the_cable_is_gone(self):
+        outcomes = {name: ("ok", "") for name in ("first", "second", "third")}
+        self.assertEqual([("first", "FAILED"), ("second", "not run"), ("third", "not run")],
+                         self.play(outcomes, [OSError("no such device")]))
+
+    def test_nothing_of_a_test_that_takes_too_long_stays_behind(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hangs = Path(folder) / "hangs.py"
+            hangs.write_text("import atexit, pathlib, subprocess, sys, time\n"
+                             "child = subprocess.Popen(['sleep', '60'])\n"
+                             "atexit.register(pathlib.Path(sys.argv[1]).write_text, str(child.pid))\n"
+                             "time.sleep(60)\n")
+            closed = Path(folder) / "closed"
+            outcome, text = cable_round.run_step(cable_round.Step("hangs", 0.02, [hangs, closed]),
+                                                 Path(folder) / "hangs.txt", [])
+            self.assertEqual(("FAILED", "not done after 0.02 minutes"), (outcome, text))
+            self.assertFalse(Path(f"/proc/{closed.read_text()}/cmdline").exists()
+                             and Path(f"/proc/{closed.read_text()}/cmdline").read_bytes())
+
+    def test_it_tries_twice_to_put_the_normal_firmware_back(self):
+        tries = []
+
+        def restore(flash, copy):
+            tries.append(copy)
+            raise subprocess.TimeoutExpired("openocd", 300) if len(tries) == 1 else SystemExit("no table")
+        with unittest.mock.patch.object(cable_round.install, "restore", restore):
+            result = cable_round.put_back(None, b"copy")
+        self.assertEqual(([b"copy"] * 2, "FAILED"), (tries, result.outcome))
+        self.assertIn("install.py restore", result.text)
+
+    def test_the_last_line_of_a_test_is_its_result(self):
+        with tempfile.TemporaryDirectory() as folder:
+            step = cable_round.Step("help", 1, ["measure.py", "--help"])
+            outcome, text = cable_round.run_step(step, Path(folder) / "help.txt", [])
+            self.assertEqual("ok", outcome)
+            self.assertEqual((Path(folder) / "help.txt").read_text().strip().splitlines()[-1], text)
+            step = cable_round.Step("wrong", 1, ["measure.py", "--no-such-option"])
+            self.assertEqual("FAILED", cable_round.run_step(step, Path(folder) / "wrong.txt", [])[0])
+
+    def test_every_step_is_a_script_that_knows_its_options(self):
+        for length in ("quick", "full"):
+            for step in cable_round.steps(length):
+                script, *more = map(str, step.command)
+                with self.subTest(step.name):
+                    # Without a token each script stops at its options, and names nothing else it doesn't know.
+                    done = subprocess.run([sys.executable, ROOT / "tools/bench" / script, *more], capture_output=True, text=True)
+                    self.assertIn("the following arguments are required: --token-file", done.stderr)
 
 
 class LimitsTest(unittest.TestCase):
