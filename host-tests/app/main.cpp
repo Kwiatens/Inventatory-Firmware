@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,22 @@ void stayOnThisCpu() {
 void runCurrent() {
   try {
     current->body();
+  } catch (const TestAbandoned&) {
+  }
+}
+
+// Texts that end in "..." on the display. The first one is the part number of a test, the others are texts of the
+// firmware that are still too long.
+const std::set<std::string> kKnownCutTexts = {"Part RC0603FR-0710...", "Settings / Inventatory ...",
+                                             "bag. Add the part by ...", "Queued scans cannot...",
+                                             "Repair deletes them fo..."};
+
+// Runs after all the other tests, because they bring the screens.
+void noOtherTextIsCut() {
+  try {
+    for (const auto& text : hostCutTexts()) {
+      if (kKnownCutTexts.count(text) == 0) TEST_FAIL_MESSAGE(("too long for the display: " + text).c_str());
+    }
   } catch (const TestAbandoned&) {
   }
 }
@@ -118,6 +135,10 @@ int main(int argc, char** argv) {
       UnityDefaultTestRun(runCurrent, test->name, test->line);
       if (recorder) recorder->end();
     }
+  }
+  if (wanted.empty()) {
+    Unity.TestFile = __FILE__;
+    UnityDefaultTestRun(noOtherTextIsCut, "test_app_no_other_text_is_cut", __LINE__);
   }
   return UNITY_END() == 0 ? 0 : 1;
 }

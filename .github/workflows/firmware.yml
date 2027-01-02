@@ -68,6 +68,9 @@ jobs:
         # It puts its own functions in front of some of the firmware's, and a renamed one breaks that.
         run: pio run -e bench
 
+      - name: Check that the host tests know how wide the letters are
+        run: python3 tools/make_letter_widths.py --check
+
       - name: Check that the image fits every scanner
         run: python3 tools/check_firmware_size.py .pio/build/waveshare_esp32s3_nano_usb/firmware.bin
 

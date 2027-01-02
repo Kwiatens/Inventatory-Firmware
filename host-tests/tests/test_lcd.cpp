@@ -102,3 +102,18 @@ void test_host_only_the_bytes_for_the_lcd_go_past_u8g2() {
   TEST_ASSERT_EQUAL_UINT8(1, wires->send(wires, kSetDataOrCommand, 1, nullptr));
   TEST_ASSERT_EQUAL_UINT32(1, hostLcdMessages.size());
 }
+
+// The numbers on the left are from u8g2_GetStrWidth() of the real library.
+void test_host_a_text_is_as_wide_as_on_the_display() {
+  U8G2 lcd;
+  lcd.setFont(u8g2_font_helvR08_tf);
+  TEST_ASSERT_EQUAL_INT(65, lcd.getStrWidth("Ready to scan"));
+  TEST_ASSERT_EQUAL_INT(128, lcd.getStrWidth("Settings / Inventatory Scan"));
+  TEST_ASSERT_EQUAL_INT(0, lcd.getStrWidth(""));
+  lcd.setFont(u8g2_font_helvB08_tf);
+  TEST_ASSERT_EQUAL_INT(145, lcd.getStrWidth("Queued scans cannot be read"));
+  lcd.setFont(u8g2_font_profont15_tf);
+  TEST_ASSERT_EQUAL_INT(104, lcd.getStrWidth("RC0603FR-0710KL"));
+  lcd.setFont(u8g2_font_helvB14_tn);
+  TEST_ASSERT_EQUAL_INT(50, lcd.getStrWidth("10000"));
+}

@@ -133,7 +133,9 @@ only what it calls. `tools/dev-harness/lcd` uses them too. The ones with behavio
 - `hostnet.h`: access point, mDNS and TCP.
 - `host_firmware_slots.h`: the update slots and the bootloader's rollback.
 - `BLEDevice.h`: Bluetooth pairing, and the PC on the other side of it.
-- `U8g2lib.h`: records the text of every screen. Text widths are approximate.
+- `U8g2lib.h`: records the text of every screen. Every text is as wide as on the display, so a
+  text that is too long is cut in the tests too. After a change of a font run
+  `tools/make_letter_widths.py`.
 - `mbedtls/`: HMAC-SHA-256 and signatures backed by OpenSSL.
 
 Every test starts from empty stand-ins, so no test depends on another.
