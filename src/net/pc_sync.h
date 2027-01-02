@@ -102,6 +102,8 @@ class PcSync {
   unsigned long lastSentAt_ = 0;
   // Requests in a row without an answer. Stops at kQuickTries.
   uint8_t unanswered_ = 0;
+  // How many more times it asks for the result of a new scan without the usual pause.
+  uint8_t resultTries_ = 0;
   uint32_t requestSequence_ = 1;
   // The oldest scan of the last request. A refusal counts only while it is still the oldest.
   String sentOldestId_;

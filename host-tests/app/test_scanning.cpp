@@ -371,7 +371,9 @@ APP_TEST(test_app_the_pc_may_take_only_the_first_scans) {
   bench.pcRunning(true);
   const int before = bench.pc.requests();
   TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.requests() == before + 1; }));
-  bench.run(100);
+  // It doesn't hurry for the result of a scan that has others behind it.
+  bench.run(800);
+  TEST_ASSERT_EQUAL_INT(before + 1, bench.pc.requests());
   EXPECT_TEXT("0002:+1 0003:+1", bench.queue());
 }
 
@@ -417,6 +419,30 @@ APP_TEST(test_app_a_failure_is_confirmed_only_after_it_was_on_the_screen) {
   bench.run(5000);
   TEST_ASSERT_TRUE(bench.shows("Not enough stock"));
   TEST_ASSERT_EQUAL_UINT32(1, bench.pc.confirmedResults().size());
+}
+
+// Like the real Inventatory, which books a scan just after it has answered.
+APP_TEST(test_app_the_result_comes_soon_after_the_scan) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.delayBooking = true; });
+  bench.scanAndPress("1234", "7A");
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.queued() == 0; }, 1000));
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.delayBooking = false; });
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.pc.confirmedResults().size() == 1; }, 600));
+  EXPECT_TEXT("1234:+7", bench.pc.stock());
+}
+
+// An update of Inventatory or a question on its screen can hold the scans back for hours, and every request costs battery.
+APP_TEST(test_app_a_pc_that_books_nothing_is_not_asked_all_the_time) {
+  Bench bench;
+  bench.powerOnAndConnect();
+  bench.pc.set([](FakePc::Behaviour& pc) { pc.delayBooking = true; });
+  bench.scanAndPress("1234", "A");
+  TEST_ASSERT_TRUE(bench.runUntil([&] { return bench.queued() == 0; }, 1000));
+  const int before = bench.pc.requests();
+  bench.run(20000);
+  TEST_ASSERT_LESS_OR_EQUAL_INT(23, bench.pc.requests() - before);
 }
 
 // "Not saved" means: scan it again. The result of the scan before must not cover it.

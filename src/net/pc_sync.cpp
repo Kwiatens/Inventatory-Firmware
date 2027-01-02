@@ -15,6 +15,10 @@ namespace {
 
 constexpr unsigned long kBusyIntervalMs = 1000UL;
 constexpr unsigned long kIdleIntervalMs = 5000UL;
+// Inventatory books a scan up to 0.1 s after it has accepted it, so the result is never in the same answer. The user is
+// looking at the screen, so the first few times the scanner asks for it sooner.
+constexpr unsigned long kResultIntervalMs = 250UL;
+constexpr uint8_t kResultTries = 3;
 // Bad Wi-Fi can lose everything for a few seconds. After these tries the PC is probably off, and every further one
 // costs battery.
 constexpr uint8_t kQuickTries = 5;
@@ -51,7 +55,11 @@ void PcSync::sendWhenDue(const char* mode, bool labelsOnScreen) {
   const bool hurry = unanswered_ > 0 || moreToSend() || (labelsOnScreen && !labels_.received);
   // The user waits in front of a print, and it ends with the next failed request.
   const bool pcIsOff = unanswered_ >= kQuickTries && print_.requestId.length() == 0;
-  const unsigned long interval = pcIsOff ? kPcOffIntervalMs : hurry ? kBusyIntervalMs : kIdleIntervalMs;
+  const bool resultIsNear = resultTries_ > 0 && outbox_.desktopPending();
+  const unsigned long interval = pcIsOff        ? kPcOffIntervalMs
+                                 : resultIsNear ? kResultIntervalMs
+                                 : hurry        ? kBusyIntervalMs
+                                                : kIdleIntervalMs;
   if (link_.requestOpen() || (lastSentAt_ != 0 && millis() - lastSentAt_ < interval)) return;
   if (outbox_.loaded() && outbox_.deviceId() != link_.deviceId()) {
     useDeviceIdOfQueue();
@@ -76,7 +84,9 @@ void PcSync::sendWhenDue(const char* mode, bool labelsOnScreen) {
       buildSyncRequestJson(requestId, link_.deviceId(), kFirmwareVersion, mode, link_.wifiSignal(), waiting, events,
                            eventCount, &acknowledgedResultId_, acknowledgedResultId_.length() > 0 ? 1U : 0U, lookupId_,
                            lookupCode_, print_.requestId.length() > 0 ? &print_ : nullptr);
-  if (link_.send(requestId, payload)) lastSentAt_ = millis();
+  if (!link_.send(requestId, payload)) return;
+  lastSentAt_ = millis();
+  if (resultTries_ > 0) --resultTries_;
 }
 
 // The queue can load late, after a repair or a flash failure. Its scans keep the id they were made under, and the PC
@@ -185,6 +195,8 @@ bool PcSync::takeAcceptedScans(const SyncResponse& response) {
     acceptFailed_ = true;
     return false;
   }
+  // With more scans behind them, nobody waits for the result of these.
+  if (taken > 0 && outbox_.empty()) resultTries_ = kResultTries;
   if (taken > 0 || outbox_.empty()) {
     refusals_.recordProgress();
     acceptFailed_ = false;
